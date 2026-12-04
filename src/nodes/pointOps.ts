@@ -1544,6 +1544,15 @@ export const mergePrimitives = standardNode<
     for (const domain of ["point", "vertex", "primitive"] as const) {
       unionColumns("mergePrimitives", items, domain, out.attrs[domain]);
     }
+    // The union gives `primtype` an empty default, so a primitive from an
+    // input with no tag column never inherits another input's tag. When
+    // every input carries the column under ONE default there is no such
+    // primitive, and the default is put back: it is all that says what an
+    // output with no primitives left in it was (`isEmptyMesh`). Reset after
+    // the column exists, so the stored string codes are what they were.
+    const kinds = new Set(items.map(({ geo }) => geo.attrs.primitive.get(PRIMTYPE_ATTR)?.defaultValue));
+    const kind = [...kinds][0];
+    if (kinds.size === 1 && typeof kind === "string") out.attrs.primitive.require(PRIMTYPE_ATTR)._setDefault(kind);
 
     let totalPoints = 0;
     let totalVerts = 0;

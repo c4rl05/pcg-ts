@@ -44,6 +44,17 @@ waiting for anything. Its body stays because the analysis under it is
 what the outcome tested — several of these scored badly, and a survey
 that guessed wrong is worth more to the next survey than a deleted one.
 
+### A pooled level starves the levels below it — found 2026-12-04
+
+`World.update` visits its levels in order and awaits each pooled level's
+whole dispatched batch before the next level gets a turn. The budget clock
+starts once per update and runs through that wait, so a locally cooked level
+under a pooled one finds its budget already spent for as long as the pooled
+one has work; `maxCooksPerUpdate` is shared the same way. `demos/terrain`
+works around it with one `World` per level on one pool. The price is
+`ctx.parent`, and a `cellFilter` that also has to ask whether the parent has
+landed.
+
 ### A world-space box name — found 2026-10-26
 
 A point's box is now an extent in its own frame (world = P + rot *

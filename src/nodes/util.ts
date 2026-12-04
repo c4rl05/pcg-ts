@@ -1385,6 +1385,32 @@ function noPolylines(geo: Geometry, nodeType: string): Error {
   );
 }
 
+/**
+ * A MESH WITH NOTHING IN IT, as opposed to something that is not a mesh.
+ *
+ * A streamed cell no surface crosses hands its readers one — `meshFromField`
+ * contours to nothing, `filterPrimitivesByBounds` cuts everything away — and
+ * a node with an answer for "no triangles" should give it rather than fail
+ * the cell. A point cloud or a path has no triangles either, and there the
+ * refusal is the useful answer, so the two have to be told apart when there
+ * is no primitive left to look at.
+ *
+ * The TAG COLUMN tells them apart. Every mesh builder adds `primtype` with
+ * "poly" as its default and the path builders with "polyline"; a point cloud
+ * has no such column, and a filter that drops topology leaves none behind.
+ * The default outlives the last primitive, so it still names the kind.
+ *
+ * Points do not matter: `filterPrimitivesByBounds` leaves them behind unless
+ * told to drop them. A merge keeps the default its inputs agree on; one whose
+ * inputs differ (a mesh and a path, a mesh and a point cloud) has no one kind
+ * to read once it is empty, and is not accepted here.
+ */
+export function isEmptyMesh(geo: Geometry): boolean {
+  if (geo.primitiveCount > 0) return false;
+  const kind = geo.attrs.primitive.get(PRIMTYPE_ATTR);
+  return kind !== undefined && kind.defaultValue === "poly";
+}
+
 /** One polyline's vertex walk, without any of its measurements. */
 export interface PolylineWalk {
   /** Index of this primitive in the source geometry. */

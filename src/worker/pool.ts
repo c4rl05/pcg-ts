@@ -174,7 +174,11 @@ async function defaultCreateWorker(): Promise<CookWorkerLike> {
     );
   }
   const { Worker } = await import(/* @vite-ignore */ "node:worker_threads");
-  return new Worker(new URL("./entryNode.js", import.meta.url)) as unknown as CookWorkerLike;
+  // Named apart from the URL on purpose: a bundler reads a literal inside
+  // `new URL(..., import.meta.url)` as a file to ship, so a browser page that
+  // brings its own worker would carry this Node one as a second, unused copy.
+  const entry = "./entryNode.js";
+  return new Worker(new URL(entry, import.meta.url)) as unknown as CookWorkerLike;
 }
 
 let nextGraphKey = 0;

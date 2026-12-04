@@ -9,6 +9,7 @@ import { standardNode } from "./registry.js";
 import {
   carryPrimitiveAttributes,
   gatherPoints,
+  isEmptyMesh,
   locateOnArcLength,
   optionalGeometry,
   polylineArcTables,
@@ -48,7 +49,7 @@ export const surfaceSample = standardNode<
   type: "surfaceSample",
   category: "sampler",
   description:
-    "Scatters points on a triangle mesh: each of `count` candidates picks a triangle with probability proportional to its area, then a uniform position on it (uniform barycentric placement). densityField (0..1) is then evaluated once over the candidate cloud and each candidate is accepted when a per-candidate hashed random < density — so the output count is at most `count` and exactly `count` when density is 1. Output points carry P, a flat per-triangle `normal` (f32 tuple 3), density 1, and a hashed per-point seed. They ALSO carry every attribute of the triangle's own PRIMITIVE, gathered onto each sample — a per-face value written upstream survives the sampling instead of dying at it. `primtype` is the one exception, being a type tag rather than a value, and there is no opt-out: a carried name that collides with one this node writes is refused with an error naming the attribute and the fix.",
+    "Scatters points on a triangle mesh: each of `count` candidates picks a triangle with probability proportional to its area, then a uniform position on it (uniform barycentric placement). densityField (0..1) is then evaluated once over the candidate cloud and each candidate is accepted when a per-candidate hashed random < density — so the output count is at most `count` and exactly `count` when density is 1. A MESH WITH NOTHING LEFT IN IT (a meshFromField no surface crosses, a filterPrimitivesByBounds that kept nothing) gives an empty cloud with the same attributes; a point cloud or a path, which never had a surface, is refused. Output points carry P, a flat per-triangle `normal` (f32 tuple 3), density 1, and a hashed per-point seed. They ALSO carry every attribute of the triangle's own PRIMITIVE, gathered onto each sample — a per-face value written upstream survives the sampling instead of dying at it. `primtype` is the one exception, being a type tag rather than a value, and there is no opt-out: a carried name that collides with one this node writes is refused with an error naming the attribute and the fix.",
   inputs: [{ name: "in", kind: "geometry" }],
   outputs: [{ name: "out", kind: "geometry" }],
   params: {
@@ -131,14 +132,18 @@ export const surfaceSample = standardNode<
       const inv = 1 / twiceArea;
       normals.push(nx * inv, ny * inv, nz * inv);
     }
-    if (tris.length === 0 || total <= 0) {
+    // A mesh with nothing in it has no surface to land on and is not a
+    // mistake. It takes the ordinary path below with no candidates, which is
+    // what gives the empty cloud the columns a full one has.
+    const nothing = isEmptyMesh(geo);
+    if (!nothing && (tris.length === 0 || total <= 0)) {
       throw new Error(
         "surfaceSample: input has no triangles with non-zero area (needs 3-vertex poly primitives; build meshes with createTriangleMesh)",
       );
     }
 
     // Place candidates: area-weighted triangle, uniform barycentric point.
-    const n = params.count;
+    const n = nothing ? 0 : params.count;
     const candidates = createPointCloud(n);
     const cp = candidates.attrs.point.require("P").writable();
     const cn = candidates.attrs.point.add("normal", "f32", 3, [0, 1, 0]).writable();
