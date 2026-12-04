@@ -285,13 +285,16 @@ describe("the demos are wired to it", () => {
   const DEMOS = [
     "brick-build",
     "cave",
+    "city",
     "eiffel",
     "galaxy",
     "gpu-world",
     "infinite-world",
     "lanterns",
+    "planet",
     "racetrack",
     "road",
+    "terrain",
   ];
 
   it.each(DEMOS)("%s attaches the graph panel", (demo) => {

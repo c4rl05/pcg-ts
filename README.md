@@ -84,7 +84,7 @@ All of this runs in a browser. Nothing to check out, nothing to build.
   through the mental model, the JSON format, the field grammar, errors as
   an API, and a full agent loop.
 
-And nine demos, each one something a single graph cannot be on its own:
+And twelve demos, each one something a single graph cannot be on its own:
 
 <table>
 <tr>
@@ -107,11 +107,17 @@ And nine demos, each one something a single graph cannot be on its own:
 <td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/eiffel/"><img alt="The eiffel demo, shown small: a brown iron lattice tower on four pale stone pedestals under a pale grey-blue sky, seen three-quarters on, its shadow thrown back and to the right across sand-coloured ground. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/eiffel.jpg" width="100%"></a></td>
 <td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/cave/"><img alt="The cave demo, shown small: a warm-lit rock interior of smooth bulging walls and dark openings receding into shadow, lit from the camera. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/cave.jpg" width="100%"></a></td>
 <td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/brick-build/"><img alt="The brick build demo, shown small: a short terrace of brick houses in pale yellow and cream, half built on a green baseplate, with one red stepped roof and its chimney on and the courses above the cream block still to come. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/brick-build.jpg" width="100%"></a></td>
+<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/city/"><img alt="The city demo, shown small: a dense downtown of lit towers at dusk beside a square park, with brick blocks running to the horizon. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/city.jpg" width="100%"></a></td>
+<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/terrain/"><img alt="The terrain demo, shown small: green headlands and pale terraced cliffs around a blue-green bay with rock stacks standing in it. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/terrain.jpg" width="100%"></a></td>
+<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/planet/"><img alt="The planet demo, shown small: a globe of green continents and blue sea under white cloud, its night side dotted with town lights. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/planet.jpg" width="100%"></a></td>
 </tr>
 <tr>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/eiffel/">eiffel</a></b><br>The tower as built in 1889: Eiffel's own plates for the large structure, rules for everything smaller. Three depths — skeleton, laced, riveted — each a different graph.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/cave/">cave</a></b><br>One node with no inputs makes the whole world: a noise contoured into triangles, cell by cubic cell, with no seam between neighbours.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/brick-build/">brick build</a></b><br>A house packed into bricks and given a build order, played back course by course. Cooked once; scrubbing runs on the page's own clock.</td>
+<td><b><a href="https://c4rl05.github.io/pcg-ts/demos/city/">city</a></b><br>An endless city cut from rules: districts, blocks, lots, towers and windows, each level reading the one above.</td>
+<td><b><a href="https://c4rl05.github.io/pcg-ts/demos/terrain/">terrain</a></b><br>One density field makes the whole coast, overhangs and caves included. Workers contour it and a GPU device helps dress it.</td>
+<td><b><a href="https://c4rl05.github.io/pcg-ts/demos/planet/">planet</a></b><br>One fall from orbit to the rooftops of a town, through five levels that agree about where everything is.</td>
 </tr>
 </table>
 
@@ -1132,7 +1138,7 @@ only its terminal.
 
 ## Examples
 
-`demos/` holds the nine vite pages [pictured at the
+`demos/` holds the twelve vite pages [pictured at the
 top](#in-the-browser), each one something a serialized graph cannot be on
 its own, because what it shows needs a running page around the graph:
 an infinite streaming world
@@ -1155,6 +1161,13 @@ contoured from noise cell by cubic cell, with no seam between
 neighbours ([live](https://c4rl05.github.io/pcg-ts/demos/cave/)); a
 brick house played back course by course on the page's own clock
 without recooking ([live](https://c4rl05.github.io/pcg-ts/demos/brick-build/));
+a city with no edge, cut into blocks, lots, towers and windows by rules
+on three streamed levels
+([live](https://c4rl05.github.io/pcg-ts/demos/city/)); a coast of
+overhangs and sea caves contoured from one density field on a worker
+pool ([live](https://c4rl05.github.io/pcg-ts/demos/terrain/)); a planet
+you fall into, from orbit to the rooftops of one town
+([live](https://c4rl05.github.io/pcg-ts/demos/planet/));
 and the Eiffel tower as built in 1889, its large structure from Eiffel's
 own plates and everything smaller placed by rule
 ([live](https://c4rl05.github.io/pcg-ts/demos/eiffel/)).

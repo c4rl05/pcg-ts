@@ -70,13 +70,16 @@ describe("the wordmark", () => {
     for (const demo of [
       "brick-build",
       "cave",
+      "city",
       "eiffel",
       "galaxy",
       "gpu-world",
       "infinite-world",
       "lanterns",
+      "planet",
       "racetrack",
       "road",
+      "terrain",
     ]) {
       expect(readFileSync(`${ROOT}demos/${demo}/main.ts`, "utf8")).toContain("attachWordmark()");
     }

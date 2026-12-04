@@ -137,6 +137,9 @@ const SIZES = {
   cave: { css: [1454, 783], out: [1454, 783] },
   eiffel: { css: [1454, 783], out: [1454, 783] },
   "brick-build": { css: [1454, 783], out: [1454, 783] },
+  city: { css: [1454, 783], out: [1454, 783] },
+  terrain: { css: [1454, 783], out: [1454, 783] },
+  planet: { css: [1454, 783], out: [1454, 783] },
 };
 
 /**
@@ -499,6 +502,23 @@ const DEMOS = [
     // is the corpus graph's own picture.
     path: "demos/brick-build/?still&step=20",
     ready: (s, has) => document.body.dataset.ready === "1" && has(s["bricks"]),
+  },
+  {
+    id: "city",
+    // `?still` stops the glide and the traffic; `cam` names the view.
+    path: "demos/city/?still&cam=skyline",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
+    id: "terrain",
+    path: "demos/terrain/?still&cam=overview",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
+    id: "planet",
+    // Orbit, with the clouds parked.
+    path: "demos/planet/?still",
+    ready: () => document.body.dataset.ready === "1",
   },
 ];
 

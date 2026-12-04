@@ -277,6 +277,27 @@ const SHOTS = [
     pose: [{ wheel: -240, n: 3 }, 500, { drag: [640, 420, 640, 300], button: "right" }],
   },
   {
+    // Thousands of lit windows are the worst case for a lossy codec: 134 KB at
+    // quality 0.5 against the usual 120, so this one gets a budget of its own.
+    ...TILE,
+    maxKB: 190,
+    id: "city",
+    path: "demos/city/?still&cam=skyline",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
+    ...TILE,
+    id: "terrain",
+    path: "demos/terrain/?still&cam=overview",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
+    ...TILE,
+    id: "planet",
+    path: "demos/planet/?still",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
     // The riveted depth, close enough that the legs and both floors fill the
     // height, which costs the top of the tower; shot whole, the tower is a thin
     // upright in a wide frame and two thirds of the tile is paper. The sun is
