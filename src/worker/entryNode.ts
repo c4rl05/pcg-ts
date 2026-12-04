@@ -4,6 +4,9 @@
  * (`new URL("./entryNode.js", import.meta.url)`, resolving to the built
  * `dist/worker/entryNode.js`). All behavior lives in `createCookWorkerHost`;
  * this file only wires `parentPort`.
+ *
+ * To cook node types of your own, spawn a module that registers them and
+ * then imports this one as `pcg-ts/worker/node`; see `createWorker`.
  */
 import { parentPort } from "node:worker_threads";
 import { createCookWorkerHost } from "./host.js";

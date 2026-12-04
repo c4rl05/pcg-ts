@@ -141,16 +141,16 @@ export interface WorkerCookStats {
 /** Messages the pool sends to a worker. */
 export type MainToWorkerMessage =
   | {
-      /** Register a serialized graph under a key; cached until released. */
-      readonly t: "graph";
-      readonly key: string;
-      readonly graph: SerializedGraph;
-    }
-  | {
-      /** Cook a registered graph with per-cook patches. */
+      /** Cook a graph with per-cook patches. */
       readonly t: "cook";
       readonly id: number;
       readonly key: string;
+      /**
+       * The graph itself, on the first cook of `key` on this worker; cached
+       * there until released. In the same message as the cook, so that a
+       * worker still loading cannot miss one and receive the other.
+       */
+      readonly graph?: SerializedGraph;
       readonly patches: readonly ParamPatch[];
       readonly seed?: number;
       readonly outputs?: readonly string[];
@@ -159,6 +159,15 @@ export type MainToWorkerMessage =
       /** Drop a registered graph (and its warm caches). */
       readonly t: "release";
       readonly key: string;
+    }
+  | {
+      /**
+       * The pool's answer to a worker's `ready`: the cook it had already
+       * posted. A browser worker whose module awaits before the entry loads
+       * has dropped the original; a worker that did receive it ignores this.
+       */
+      readonly t: "resend";
+      readonly cook: Extract<MainToWorkerMessage, { t: "cook" }>;
     };
 
 /** Messages a worker sends back to the pool. */
@@ -173,6 +182,10 @@ export type WorkerToMainMessage =
       readonly t: "err";
       readonly id: number;
       readonly error: EncodedError;
+    }
+  | {
+      /** Sent once by the browser entry, when its message listener is in place. */
+      readonly t: "ready";
     };
 
 function encodeDomain(set: AttributeSet, transfer: ArrayBuffer[]): EncodedDomain {

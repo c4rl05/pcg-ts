@@ -15,7 +15,8 @@
 import "../index.js";
 import "../primitives/index.js";
 import { cook, type Graph } from "../graph/index.js";
-import { deserializeGraph, type SerializedGraph } from "../nodes/serialize.js";
+import type { Diagnostic } from "../diagnostics/index.js";
+import { GraphSerializationError, deserializeGraph, type SerializedGraph } from "../nodes/serialize.js";
 import { applyParamPatches } from "../runtime/patches.js";
 import {
   encodeError,
@@ -28,6 +29,34 @@ interface GraphEntry {
   readonly json: SerializedGraph;
   /** Deserialized lazily on first cook, so a bad graph fails a COOK (with the full library error) rather than a fire-and-forget register. */
   graph?: Graph;
+}
+
+/** What to do about a name this worker's registry does not hold; appended to the loader's own message. */
+const UNREGISTERED_IN_WORKER =
+  "this graph was loaded in a cook worker, which has a registry of its own: it holds the standard nodes and the shipped primitives, " +
+  "and not what your app registered on the main thread. If the name is one of yours, import the module that registers it in the worker too, " +
+  'before "pcg-ts/worker/browser" (or "pcg-ts/worker/node"), and start that worker module from CookWorkerPool\'s createWorker; ' +
+  'see "Custom nodes in workers" in docs/authoring.md';
+
+/**
+ * Load a graph, and when it names a node type or subgraph this worker does
+ * not know, say why that happens here. The loader's records keep their code,
+ * `didYouMean` and every other field; only the first such record's message
+ * grows, and the error's own message stays the records' messages joined.
+ */
+function loadGraph(json: SerializedGraph): Graph {
+  try {
+    return deserializeGraph(json);
+  } catch (err) {
+    if (!(err instanceof GraphSerializationError)) throw err;
+    const at = err.diagnostics.findIndex(
+      (d) => d.code === "unknown-node-type" || d.code === "unknown-subgraph",
+    );
+    if (at < 0) throw err;
+    const records: Diagnostic[] = [...err.diagnostics];
+    records[at] = { ...records[at], message: `${records[at].message}. ${UNREGISTERED_IN_WORKER}` };
+    throw new GraphSerializationError(records.map((r) => r.message).join("\n"), records);
+  }
 }
 
 /**
@@ -44,6 +73,7 @@ export function createCookWorkerHost(
 ): (msg: MainToWorkerMessage) => void {
   const graphs = new Map<string, GraphEntry>();
   let chain: Promise<void> = Promise.resolve();
+  let sawCook = false;
 
   async function handleCook(
     msg: Extract<MainToWorkerMessage, { t: "cook" }>,
@@ -52,10 +82,10 @@ export function createCookWorkerHost(
       const entry = graphs.get(msg.key);
       if (entry === undefined) {
         throw new Error(
-          `cook worker: no graph is registered under key "${msg.key}"; send a { t: "graph" } message carrying the serialized graph before cooking it (CookWorkerPool does this automatically — seeing this from the pool is a bug worth reporting)`,
+          `cook worker: no graph is registered under key "${msg.key}"; the first cook of a key must carry the serialized graph (CookWorkerPool does this automatically — seeing this from the pool is a bug worth reporting)`,
         );
       }
-      if (entry.graph === undefined) entry.graph = deserializeGraph(entry.json);
+      if (entry.graph === undefined) entry.graph = loadGraph(entry.json);
       const graph = entry.graph;
       applyParamPatches(graph, msg.patches, "cook patches");
       if (msg.seed !== undefined) graph.setSeed(msg.seed);
@@ -86,13 +116,18 @@ export function createCookWorkerHost(
     }
   }
 
-  return (msg: MainToWorkerMessage): void => {
-    if (msg.t === "graph") {
-      graphs.set(msg.key, { json: msg.graph });
-    } else if (msg.t === "release") {
+  const handle = (msg: MainToWorkerMessage): void => {
+    if (msg.t === "release") {
       graphs.delete(msg.key);
+    } else if (msg.t === "resend") {
+      // The pool posts one cook at a time, so before `ready` there was at
+      // most one: having seen any cook means having seen this one.
+      if (!sawCook) handle(msg.cook);
     } else {
+      sawCook = true;
+      if (msg.graph !== undefined) graphs.set(msg.key, { json: msg.graph });
       chain = chain.then(() => handleCook(msg));
     }
   };
+  return handle;
 }

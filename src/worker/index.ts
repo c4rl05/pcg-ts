@@ -17,6 +17,9 @@
  * The worker entries themselves ship as `pcg-ts/worker/node`
  * (`worker_threads`, what the default factory spawns) and
  * `pcg-ts/worker/browser` (module `Worker`; see `CookWorkerPoolOptions.createWorker`).
+ * Neither knows node types your app registered: import your registrations
+ * and the entry in a worker module of your own. See docs/authoring.md,
+ * "Custom nodes in workers".
  */
 export {
   CookWorkerPool,

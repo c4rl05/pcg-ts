@@ -316,6 +316,77 @@ describe("World with bindPatches", () => {
     }
   });
 
+  it("a later cell failing before an earlier one lands rejects update() and nothing else", async () => {
+    const { def } = patchScatterLevel({ name: "l", cellSize: 10, generationRadius: 12 });
+    const unhandled: unknown[] = [];
+    const listen = (err: unknown): void => void unhandled.push(err);
+    process.on("unhandledRejection", listen);
+    let sent = 0;
+    const world = new World({
+      seed: 1,
+      levels: [def],
+      pool: {
+        cookCell: () =>
+          sent++ === 0
+            ? new Promise((_, reject) => setTimeout(() => reject(new Error("first")), 30))
+            : Promise.reject(new Error("later")),
+      },
+    });
+    await expect(world.update([5, 0, 5])).rejects.toThrow("first");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    process.off("unhandledRejection", listen);
+    expect(sent).toBeGreaterThan(1);
+    expect(unhandled).toEqual([]);
+  });
+
+  it("a cell that keeps failing stops neither the other cells, nor the level below, nor eviction", async () => {
+    const coarse = patchScatterLevel({ name: "coarse", cellSize: 20, generationRadius: 24 }).def;
+    const fine = patchScatterLevel({ name: "fine", cellSize: 10, generationRadius: 12 }).def;
+    let sent = 0;
+    const world = new World({
+      seed: 1,
+      levels: [coarse, fine],
+      // The first cell of every update fails: the nearest coarse one.
+      pool: {
+        cookCell: (req) => (++sent === 1 ? Promise.reject(new Error("bad cell")) : pool.cookCell(req)),
+      },
+    });
+    const update = (x: number): Promise<UpdateStats> => {
+      sent = 0;
+      return world.update([x, 0, 5]);
+    };
+    await expect(update(5)).rejects.toThrow("bad cell");
+    const landed = coordKeys(world.cells("coarse"));
+    expect(landed.length).toBeGreaterThan(1);
+    expect(landed).not.toContain("0,0");
+    // Under the coarse cells that landed; those under the failed one wait for it.
+    const below = coordKeys(world.cells("fine"));
+    expect(below.length).toBeGreaterThan(0);
+    expect(below).not.toContain("0,0");
+
+    // Only the failed cell is sent again.
+    await expect(update(5)).rejects.toThrow("bad cell");
+    expect(sent).toBe(1);
+
+    await expect(update(1005)).rejects.toThrow("bad cell");
+    expect(coordKeys(world.cells("coarse")).filter((c) => landed.includes(c))).toEqual([]);
+  });
+
+  it("a bindPatches that throws for one cell does not drop the cells already sent", async () => {
+    const { def } = patchScatterLevel({ name: "l", cellSize: 10, generationRadius: 12 });
+    let bound = 0;
+    const level: LevelDef = {
+      ...def,
+      bindPatches(ctx) {
+        if (++bound === 2) throw new Error("no patches for this one");
+        return (def.bindPatches as NonNullable<LevelDef["bindPatches"]>)(ctx);
+      },
+    };
+    const world = new World({ seed: 1, levels: [level], pool });
+    await expect(world.update([5, 0, 5])).rejects.toThrow("no patches for this one");
+    expect(world.cells("l")).toHaveLength(bound - 1);
+  });
+
   it("refuses a level with both bind and bindPatches, or neither", () => {
     const both = patchScatterLevel({ name: "l", cellSize: 10, generationRadius: 12 });
     expect(

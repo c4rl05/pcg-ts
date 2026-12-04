@@ -1825,7 +1825,9 @@ computation in a **node** rather than in a field. A registered
 `standardNode`'s params are plain values, so nothing about it has to be
 describable as a field expression, and a graph using it serializes like
 any other. The field stays inside the node's `execute`, where the
-boundary never sees it.
+boundary never sees it. To cook that graph off-thread, the workers must
+register the node too: see
+[Custom nodes in workers](#custom-nodes-in-workers).
 
 ## Recipes
 
@@ -4603,6 +4605,189 @@ The rivet level's bind reads only its own box, never
 `ctx.parent.outputs`, which is what lets the laced level above it drop
 its outputs too. `tests/eiffelBands.test.ts` holds the envelope to every
 element of the whole cooks.
+
+## Custom nodes in workers
+
+A worker has its own registry. The library's worker fills it with the
+standard nodes and the shipped primitives, and nothing else: a node type
+your app registers with `standardNode`, or a subgraph it registers with
+`registerSubgraph`, exists only on the thread that registered it. To cook a
+graph that uses one on a `CookWorkerPool`, register it in the workers too.
+That takes a worker module of your own, two imports long.
+
+Put the registrations in a module that the page and the worker both import:
+
+```ts
+// nodes.ts: your own node types. The page imports this module, and so does the worker.
+import { createPointCloud, hashCombine, makeGeometryItem, standardNode } from "pcg-ts";
+
+interface SunflowerParams {
+  count: number;
+  spacing: number;
+  center: readonly [number, number, number];
+}
+
+export const sunflower = standardNode<SunflowerParams>({
+  type: "sunflower",
+  description: "Points on a sunflower spiral around a centre, in the XZ plane.",
+  inputs: [],
+  outputs: [{ name: "out", kind: "geometry" }],
+  params: {
+    count: { type: "i32", default: 100, min: 0, description: "Number of points." },
+    spacing: { type: "f32", default: 0.5, min: 0, description: "Distance between points, roughly." },
+    center: { type: "vec3", default: [0, 0, 0], description: "Centre of the spiral." },
+  },
+  execute({ params, seed }) {
+    const geo = createPointCloud(params.count);
+    const P = geo.attrs.point.require("P").writable();
+    const seeds = geo.attrs.point.require("seed").writable();
+    for (let i = 0; i < params.count; i++) {
+      const radius = params.spacing * Math.sqrt(i + 0.5);
+      const angle = i * 2.399963229728653;
+      P[i * 3] = params.center[0] + radius * Math.cos(angle);
+      P[i * 3 + 1] = params.center[1];
+      P[i * 3 + 2] = params.center[2] + radius * Math.sin(angle);
+      seeds[i] = hashCombine(seed, i);
+    }
+    return { out: [makeGeometryItem(geo)] };
+  },
+});
+```
+
+```ts
+// cookWorker.ts: the module each browser worker runs. Your nodes, then the library's worker.
+import "./nodes.js";
+import "pcg-ts/worker/browser";
+```
+
+```ts
+// pool.ts: a pool of those workers, on the main thread.
+import { CookWorkerPool } from "pcg-ts/worker";
+
+export const pool = new CookWorkerPool({
+  createWorker: () => new Worker(new URL("./cookWorker.js", import.meta.url), { type: "module" }),
+});
+```
+
+Nothing else changes. Build graphs and worlds as usual:
+
+```ts
+// world.ts: a graph that uses the node, and a World that cooks its cells on the pool.
+import { Graph, type LevelDef, World, jitterPoints } from "pcg-ts";
+import { sunflower } from "./nodes.js";
+import { pool } from "./pool.js";
+
+export const graph = new Graph(7);
+const flower = graph.add(sunflower, { count: 200 }, "flower");
+const jitter = graph.add(jitterPoints, { amount: [0.1, 0, 0.1] }, "jitter");
+graph.connect(flower, "out", jitter, "in");
+graph.output(jitter, "out", "points");
+
+export const flowers: LevelDef = {
+  name: "flowers",
+  cellSize: 32,
+  generationRadius: 40,
+  graph,
+  // `bindPatches`, not `bind`: only a level that uses it cooks on the pool.
+  bindPatches(ctx) {
+    if (ctx.cellMode !== "xz") throw new Error("flowers: expected an xz cell");
+    const center = [(ctx.min[0] + ctx.max[0]) / 2, 0, (ctx.min[1] + ctx.max[1]) / 2];
+    return { seed: ctx.seed, patches: [{ node: "flower", param: "center", value: center }] };
+  },
+};
+
+export const world = new World({ seed: 1, pool, levels: [flowers] });
+```
+
+`await world.update([x, y, z])` then cooks those cells in the workers, and
+`pool.cook({ graph: serializeGraph(graph) })` cooks one graph. Either gives
+the bytes a main-thread cook gives. Call `await pool.close()` when you are
+done with the pool: it stops the workers, and a Node script does not exit
+until they have stopped.
+
+**In Node**, two files differ. Without a `createWorker`, the pool starts the
+library's own worker, which does not know your nodes. Compile the `.ts` files
+to JavaScript first, as ES modules: `./cookWorker.js` is the compiled file.
+
+```ts
+// cookWorker.ts, in Node.
+import "./nodes.js";
+import "pcg-ts/worker/node";
+```
+
+```ts
+// pool.ts, in Node.
+import { Worker } from "node:worker_threads";
+import { CookWorkerPool } from "pcg-ts/worker";
+
+export const pool = new CookWorkerPool({
+  createWorker: () => new Worker(new URL("./cookWorker.js", import.meta.url)),
+});
+```
+
+**Without a bundler**, import PCG-TS by URL in `nodes.js` and
+`cookWorker.js`, because an import map does not apply inside a worker. Use
+the same URLs on the page, and serve the whole `dist` folder, since its
+files share code:
+
+```js
+// cookWorker.js, with no bundler
+import "./nodes.js";
+import "/node_modules/pcg-ts/dist/worker/entryBrowser.js";
+```
+
+**If registering has to wait** for something, such as a WASM file or a table
+to fetch, import the two in turn. With two plain imports the worker can
+start cooking before your nodes exist:
+
+```ts
+// cookWorker.ts, when registering your nodes has to wait for something.
+await import("./lateNodes.js");
+await import("pcg-ts/worker/browser");
+export {}; // top-level await needs a module
+```
+
+With vite this one also needs `worker: { format: "es" }` in the config,
+since vite's default worker format does not allow `await` there.
+
+### When it does not work
+
+- **`unknown node type "sunflower"`**, followed by "this graph was loaded in
+  a cook worker, which has a registry of its own": the worker module does
+  not import the registrations, or the pool was not given that module.
+- **The same message although the worker does import them**, or **`cannot
+  serialize node "flower": type "sunflower" is not registered`** on the
+  page: PCG-TS is loaded twice, and each copy has its own registry. In vite's
+  dev server this happens when `optimizeDeps.exclude` lists one entry, such
+  as `pcg-ts/worker/browser`, and not the others. Exclude `pcg-ts` itself or
+  nothing.
+- **`the worker script, or a module it imports, could not be loaded`**: a
+  wrong URL, or a `"pcg-ts"` import in an unbundled worker.
+- **The page reloads once** the first time vite's dev server runs it: vite
+  found `pcg-ts/worker/browser` only when the worker started. Add it to
+  `optimizeDeps.include` to avoid that.
+
+`nodes.ts` runs in the worker as well, so it must not use `document` or
+`window`. Each worker also has its own copy of the module's variables: what
+a node needs to know must reach it through its params.
+
+### What cannot be sent to a worker
+
+The pool sends a serialized graph and, for a `World`, each cell's patches.
+So:
+
+- A level that uses `bind` cooks on the main thread even with a pool. Only
+  `bindPatches` levels cook in workers.
+- A field made with [`makeField`](#hand-authoring-a-field-makefield) is
+  refused, naming the node and the param. So is a node type that was never
+  registered with `standardNode`.
+- Items bound into a `dataInput` node do not cross. A `World` level whose
+  cook would read some is refused, naming the node: use `bind` for that
+  level, or send the data as ordinary params, such as point positions in a
+  `pointList`. It is refused even when the items would change nothing, such
+  as an empty cloud that is only merged. `pool.cook` is given a graph already serialized, with those
+  items gone, so it cannot check: there the node emits nothing.
+- Workers cook on the CPU. A GPU resolver is not sent.
 
 ## GPU evaluation of field expressions (pcg-ts/gpu)
 

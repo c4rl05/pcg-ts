@@ -10,12 +10,21 @@
  * // createWorker: () => new Worker("<url to it>", { type: "module" }).
  * ```
  *
+ * Spawned directly, the worker knows the standard nodes and the shipped
+ * primitives only. For node types of your own, spawn a module of yours
+ * instead, which registers them and then imports this one:
+ *
+ * ```ts
+ * import "./nodes.js"; // your standardNode(...) calls
+ * import "pcg-ts/worker/browser";
+ * ```
+ *
  * All behavior lives in `createCookWorkerHost` — the exact code the Node
  * entry runs and the test suite pins byte-for-byte; this file is the
  * `postMessage` glue for a `DedicatedWorkerGlobalScope`.
  */
 import { createCookWorkerHost } from "./host.js";
-import type { MainToWorkerMessage } from "./protocol.js";
+import type { MainToWorkerMessage, WorkerToMainMessage } from "./protocol.js";
 
 /** The dedicated-worker global, typed to just the surface used here. */
 interface WorkerScope {
@@ -31,3 +40,6 @@ if (typeof scope.postMessage !== "function" || typeof scope.addEventListener !==
 }
 const handle = createCookWorkerHost((msg, transfer) => scope.postMessage(msg, transfer));
 scope.addEventListener("message", (ev: MessageEvent) => handle(ev.data as MainToWorkerMessage));
+// After the listener, never before: see `resend` in the protocol. The Node
+// entry sends none, because a worker thread's port queues until it has one.
+scope.postMessage({ t: "ready" } satisfies WorkerToMainMessage, []);

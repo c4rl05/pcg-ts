@@ -443,17 +443,6 @@ function normalizeBindPatches(bound: readonly ParamPatch[] | BindPatches): BindP
 }
 
 /**
- * Attach no-op rejection handlers to in-flight pooled cooks the update is
- * abandoning (abort, or an earlier cell's failure): their outcomes are
- * irrelevant now, but an unobserved rejection would crash the process.
- */
-function settleQuietly(dispatched: readonly { result: Promise<unknown> }[]): void {
-  for (const d of dispatched) {
-    d.result.catch(() => undefined);
-  }
-}
-
-/**
  * Viewpoint-driven hierarchical cell streamer.
  *
  * Each level partitions the XZ plane into square cells (default), space
@@ -1002,7 +991,9 @@ export class World {
    * data. Rejects with `CookCancelledError` when `opts.signal` aborts
    * (the store keeps every completed cell and the next update resumes),
    * and with `WorldValidationError` on a non-finite viewpoint or invalid
-   * options.
+   * options. On a pooled level a cell that fails does not stop the others:
+   * the update finishes, eviction included, and then rejects with the first
+   * failure. That cell is tried again by the next update.
    *
    * Overlapping calls are serialized per World: a call waits for the
    * in-flight update to settle before starting, so binds and cooks of
@@ -1056,6 +1047,7 @@ export class World {
     const vz = viewpoint[2];
     const cooked: CellId[] = [];
     const evicted: CellId[] = [];
+    const failures: unknown[] = [];
     let pending = 0;
 
     for (const level of this.levels) {
@@ -1082,7 +1074,7 @@ export class World {
         // then land results in queue (nearest-first) order — completion
         // order is wall-clock and must not leak into storage, callback,
         // or stats order.
-        pending += await this.cookLevelPooled(level, queue, this.pool, opts, start, cooked);
+        pending += await this.cookLevelPooled(level, queue, this.pool, opts, start, cooked, failures);
         continue;
       }
       for (const w of queue) {
@@ -1121,6 +1113,7 @@ export class World {
       }
     }
 
+    if (failures.length > 0) throw failures[0];
     return { cooked, evicted, pending, elapsedMs: performance.now() - start };
   }
 
@@ -1615,7 +1608,8 @@ export class World {
    * cook cap meter here (the cooks run off-thread); landing stores each
    * cell, cascades staleness to its stored children, and fires
    * `onCellReady` — in the same deterministic order a local cook loop
-   * would have. Returns the pending count.
+   * would have. Returns the pending count. A cell that fails is pushed onto
+   * `failures` and the rest still land; only a cancellation throws.
    */
   private async cookLevelPooled(
     level: LevelState,
@@ -1624,6 +1618,7 @@ export class World {
     opts: UpdateOptions,
     start: number,
     cooked: CellId[],
+    failures: unknown[],
   ): Promise<number> {
     const { budgetMs, signal, maxCooksPerUpdate } = opts;
     const def = level.def;
@@ -1634,10 +1629,7 @@ export class World {
     level.baselineVersion = def.graph.version;
     const dispatched: { coord: CellCoord; result: Promise<CellOutputs> }[] = [];
     for (const w of queue) {
-      if (signal?.aborted) {
-        settleQuietly(dispatched);
-        throw new CookCancelledError();
-      }
+      if (signal?.aborted) throw new CookCancelledError();
       if (
         (maxCooksPerUpdate !== undefined && cooked.length + dispatched.length >= maxCooksPerUpdate) ||
         (budgetMs !== undefined && performance.now() - start >= budgetMs)
@@ -1650,32 +1642,38 @@ export class World {
         pending++;
         continue;
       }
-      const ctx = this.cellContext(level, w.coord, parent);
-      const { patches, seed } = normalizeBindPatches(
-        (def.bindPatches as NonNullable<LevelDef["bindPatches"]>)(ctx),
-      );
-      dispatched.push({
-        coord: w.coord,
-        result: pool.cookCell({
+      // Async, so a bind that throws fails its own cell like any other.
+      const send = async (): Promise<CellOutputs> => {
+        const ctx = this.cellContext(level, w.coord, parent);
+        const { patches, seed } = normalizeBindPatches(
+          (def.bindPatches as NonNullable<LevelDef["bindPatches"]>)(ctx),
+        );
+        return pool.cookCell({
           graph: def.graph,
           patches,
           ...(seed !== undefined ? { seed } : {}),
           ...(def.cookOutputs !== undefined ? { outputs: def.cookOutputs } : {}),
           ...(signal !== undefined ? { signal } : {}),
-        }),
-      });
+        });
+      };
+      const result = send();
+      // Results are awaited in order, so one can reject while an earlier one is
+      // still cooking, or after this update has given up on the rest. Observed
+      // here, or that rejection would crash the process; the await below still
+      // sees it. A cell that did not land recooks next update.
+      result.catch(() => undefined);
+      dispatched.push({ coord: w.coord, result });
     }
-    for (let i = 0; i < dispatched.length; i++) {
+    for (const { coord, result } of dispatched) {
       let outputs: CellOutputs;
       try {
-        outputs = await dispatched[i].result;
+        outputs = await result;
       } catch (err) {
-        // Keep the later results from becoming unhandled rejections;
-        // their cells simply recook next update (nothing was stored).
-        settleQuietly(dispatched.slice(i + 1));
-        throw err;
+        if (signal?.aborted) throw err;
+        failures.push(err);
+        continue;
       }
-      this.storeCell(level, dispatched[i].coord, outputs, cooked);
+      this.storeCell(level, coord, outputs, cooked);
     }
     return pending;
   }
