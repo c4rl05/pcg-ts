@@ -1,0 +1,16 @@
+{
+  "state": "running",
+  "completed": 1,
+  "total": 2,
+  "wakeReasons": [],
+  "campaign": "estate-ab2-B-reserve",
+  "sleepUntil": null,
+  "blockedSince": null,
+  "infraSince": null,
+  "updatedAt": "2026-10-25T13:01:47.720Z",
+  "pid": 93288,
+  "currentSlot": "r0.estate-division.B",
+  "attempt": 1,
+  "lastSlot": "r0.estate-division.B",
+  "note": "stopped at --max-slots"
+}

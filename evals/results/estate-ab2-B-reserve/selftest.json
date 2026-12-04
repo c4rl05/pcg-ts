@@ -1,0 +1,14 @@
+{
+  "at": "2026-10-25T12:47:19.262Z",
+  "ok": true,
+  "problems": [],
+  "version": "2.1.310",
+  "probe": {
+    "cached": true,
+    "key": "137cf0f2954032a66f17c9b1646f6c6696dc93763e6eddeaf7b695d812bdb4ca",
+    "at": "2026-10-25T08:29:08.020Z",
+    "cleanHits": [],
+    "controlHitCount": 70
+  },
+  "limited": null
+}

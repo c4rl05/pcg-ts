@@ -1,0 +1,25 @@
+{
+  "state": "done",
+  "completed": 6,
+  "total": 6,
+  "wakeReasons": [],
+  "campaign": "facade-ab-B",
+  "sleepUntil": null,
+  "blockedSince": null,
+  "infraSince": null,
+  "updatedAt": "2026-10-25T15:07:00.662Z",
+  "pid": 77028,
+  "currentSlot": null,
+  "attempt": 1,
+  "lastSlot": "r5.facade-windows.B",
+  "note": "stopped at --max-slots",
+  "wakeDetail": null,
+  "gate": {
+    "decision": "stop",
+    "reasons": [
+      "gate arms not in the campaign: , stripped; configure gate.baselineArms, gate.strippedArm and gate.strippedRefArm"
+    ],
+    "replaceTasks": [],
+    "proposedReplacement": null
+  }
+}

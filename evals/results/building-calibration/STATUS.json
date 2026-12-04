@@ -1,0 +1,23 @@
+{
+  "state": "done",
+  "completed": 3,
+  "total": 3,
+  "wakeReasons": [],
+  "campaign": "building-calibration",
+  "sleepUntil": null,
+  "blockedSince": null,
+  "infraSince": null,
+  "updatedAt": "2026-10-28T04:06:01.781Z",
+  "pid": 22572,
+  "currentSlot": null,
+  "attempt": 1,
+  "lastSlot": "r2.building-plan.A",
+  "gate": {
+    "decision": "stop",
+    "reasons": [
+      "gate arms not in the campaign: , stripped; configure gate.baselineArms, gate.strippedArm and gate.strippedRefArm"
+    ],
+    "replaceTasks": [],
+    "proposedReplacement": null
+  }
+}

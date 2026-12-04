@@ -1,0 +1,223 @@
+{
+  "campaign": "building-calibration",
+  "generatedAt": "2026-10-28T04:06:31.365Z",
+  "reclassified": null,
+  "progress": {
+    "done": 3,
+    "total": 3,
+    "complete": true
+  },
+  "model": "claude-sonnet-5",
+  "claudeVersion": "2.1.312",
+  "claudeVersionsSeen": [
+    "2.1.312"
+  ],
+  "arms": [
+    "A"
+  ],
+  "tasks": [
+    "building-plan"
+  ],
+  "summary": {
+    "cell": {
+      "building-plan": {
+        "A": {
+          "n": 3,
+          "solved": 3,
+          "contaminated": 0,
+          "infra": 0,
+          "p": 1,
+          "lo": 0.4385029682449546,
+          "hi": 1
+        }
+      }
+    },
+    "byArm": {
+      "A": {
+        "n": 3,
+        "solved": 3,
+        "contaminated": 0,
+        "infra": 0,
+        "p": 1,
+        "lo": 0.4385029682449546,
+        "hi": 1
+      }
+    },
+    "byTask": {
+      "building-plan": {
+        "n": 3,
+        "solved": 3,
+        "p": 1,
+        "lo": 0.4385029682449546,
+        "hi": 1
+      }
+    }
+  },
+  "pairedDeltas": [],
+  "processMetrics": {
+    "A": {
+      "runs": 3,
+      "turnsMean": 57,
+      "turnsMedian": 55,
+      "toolCallsMean": 56,
+      "validateCallsMean": 2.6666666666666665,
+      "validateFailureRate": 0.125,
+      "probeGraphsMean": 0,
+      "outputTokensMean": 88032,
+      "wallMinutesMean": 17.01993333333333,
+      "capsHit": {},
+      "readShare": {
+        "llms": 1,
+        "docs": 1,
+        "skills": 1,
+        "graphs": 0
+      },
+      "graphProducedRate": 1
+    }
+  },
+  "effort": {
+    "byArm": {
+      "A": {
+        "runs": 3,
+        "validateFailureRate": 0.125,
+        "capsHit": {},
+        "capsHitRate": 0,
+        "readShare": {
+          "llms": 1,
+          "docs": 1,
+          "skills": 1,
+          "graphs": 0
+        },
+        "graphProducedRate": 1,
+        "metrics": {
+          "turns": {
+            "n": 3,
+            "mean": 57,
+            "median": 55,
+            "p25": 45,
+            "p75": 71
+          },
+          "toolCalls": {
+            "n": 3,
+            "mean": 56,
+            "median": 54,
+            "p25": 44,
+            "p75": 70
+          },
+          "wallMinutes": {
+            "n": 3,
+            "mean": 17.01993333333333,
+            "median": 16.435433333333332,
+            "p25": 14.981066666666667,
+            "p75": 19.6433
+          },
+          "outputTokens": {
+            "n": 3,
+            "mean": 88032,
+            "median": 85329,
+            "p25": 79303,
+            "p75": 99464
+          },
+          "validateCalls": {
+            "n": 3,
+            "mean": 2.6666666666666665,
+            "median": 3,
+            "p25": 2,
+            "p75": 3
+          },
+          "probeGraphs": {
+            "n": 3,
+            "mean": 0,
+            "median": 0,
+            "p25": 0,
+            "p75": 0
+          }
+        }
+      }
+    },
+    "cell": {
+      "building-plan": {
+        "A": {
+          "runs": 3,
+          "metrics": {
+            "turns": {
+              "n": 3,
+              "mean": 57,
+              "median": 55,
+              "p25": 45,
+              "p75": 71
+            },
+            "toolCalls": {
+              "n": 3,
+              "mean": 56,
+              "median": 54,
+              "p25": 44,
+              "p75": 70
+            },
+            "wallMinutes": {
+              "n": 3,
+              "mean": 17.01993333333333,
+              "median": 16.435433333333332,
+              "p25": 14.981066666666667,
+              "p75": 19.6433
+            },
+            "outputTokens": {
+              "n": 3,
+              "mean": 88032,
+              "median": 85329,
+              "p25": 79303,
+              "p75": 99464
+            },
+            "validateCalls": {
+              "n": 3,
+              "mean": 2.6666666666666665,
+              "median": 3,
+              "p25": 2,
+              "p75": 3
+            },
+            "probeGraphs": {
+              "n": 3,
+              "mean": 0,
+              "median": 0,
+              "p25": 0,
+              "p75": 0
+            }
+          }
+        }
+      }
+    }
+  },
+  "effortPaired": [],
+  "effortRef": "A",
+  "budgets": {
+    "building-plan": {
+      "turns": 120,
+      "wallMinutes": 60,
+      "varied": false,
+      "values": [
+        120
+      ],
+      "wallValues": [
+        60
+      ]
+    }
+  },
+  "effortMethod": "Effort is summarised as the MEDIAN over runs, not the mean: one run that hits its turn cap would otherwise move an arm on its own. Each comparison is PAIRED BY TASK — per task, the difference of the two arms' medians, and that difference as a fraction of the REFERENCE arm's median, since a task's turn count is set by the task. The stripped arm's reference is the tarball it was cut from, not the baseline: against a build from another commit, losing the docs and changing the library would be one effect. The aggregate is the mean of those per-task values, with a 95% percentile bootstrap over TASKS (2000 resamples, seeded per arm/reference/metric — so the same runs.jsonl always prints the same interval, and the metric rows are independent draws rather than one draw repeated) and an exact two-sided sign test on the per-task signs. The bootstrap treats the tasks as the sample: it answers 'would another set of tasks like these show the same difference', which is the question a campaign of a handful of tasks can ask. The A/A pair is the noise floor: whatever separates the same tarball under two labels is what run-to-run wobble looks like here, and an effect smaller than that is not an effect.",
+  "calibration": null,
+  "contaminated": [],
+  "infraErrors": [],
+  "scorerErrors": [],
+  "gate": {
+    "decision": "stop",
+    "complete": true,
+    "label": "none (single-arm calibration; read by hand)",
+    "reasons": [
+      "gate arms not in the campaign: , stripped; configure gate.baselineArms, gate.strippedArm and gate.strippedRefArm"
+    ],
+    "a": null,
+    "b": null,
+    "c": null
+  },
+  "proposedReplacement": null,
+  "caveat": "n = 3 runs per arm. A Wilson interval this wide detects only large effects; pass rates are not significance tests, and the gate is a go/stop rule, not a hypothesis test."
+}
