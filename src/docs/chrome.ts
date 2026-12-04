@@ -79,6 +79,7 @@ export const SITE_INDEX: readonly ChromeGroup[] = [
       { label: "Dressing a roadside", href: "guides/racetrack.html" },
       { label: "One number per lantern", href: "guides/lanterns.html" },
       { label: "The tower from its plates", href: "guides/eiffel.html" },
+      { label: "A city cut from boxes", href: "guides/city.html" },
     ],
   },
   {

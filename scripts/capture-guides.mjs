@@ -186,6 +186,21 @@ const GUIDES = {
       { id: "page-ui", query: "cam=360,167.3,470,0,137.3,0", out: [1720, 968], ui: true },
     ],
   },
+  // The city reads `?cam=<named view>` or `?at=x,y,z,heading,pitch` (metres
+  // and radians, heading 0 looks along +x), `?hour=` (0 noon, 1 deep night)
+  // and `?seed=`; `?still` stops the glide and the traffic. It sets
+  // `data-ready` once nothing in reach is left to cook, near or far.
+  city: {
+    page: "demos/city/",
+    css: [1600, 900],
+    always: "still",
+    ready: () => document.body.dataset.ready === "1",
+    failed: () => false,
+    shots: [
+      { id: "hero", query: "at=-600,300,-450,0.62,-0.27&hour=0.45", out: [1720, 968], quality: 0.72 },
+      { id: "street", query: "at=-11,13,42,0.9,-0.27&hour=0", out: [1720, 968], quality: 0.72 },
+    ],
+  },
 };
 
 /**

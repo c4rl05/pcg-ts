@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>PCG-TS — city</title>
+<link rel="icon" href="../icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="../site.css" />
+<link rel="stylesheet" href="../chrome.css" />
+</head>
+<body>
+<!--
+  THE CITY GUIDE — one building cut from a box, then the three levels
+  that put a city round it.
+
+  THE DRAWINGS ARE COOKED, NOT SKETCHED. The six step figures are the
+  boxes `building.mjs` (the listing on this page) cooks, projected to SVG;
+  the two plans are the real outputs of `demos/city` at its home seed. If
+  the listing or the demo's rules change, they have to be redrawn. The two
+  photographs are shots in `scripts/capture-guides.mjs`
+  (`npm run capture:guides -- --only=city`).
+
+  THE NUMBERS. 234 panes is what the listing prints on pcg-ts 0.19.0. The
+  1408 shared roads were compared across four seeds, 256 of them between
+  two district cells; with `ctx.seed` in place of `ctx.worldSeed` in
+  `makeDistrictLevel`, 19 of those 256 no longer match.
+
+  The style rules are `../site.css` plus the figure ink the other guides
+  carry; what is new here is `.cut`, a drawing beside its step.
+-->
+<style>
+  .sec-head { display: flex; flex-direction: column; gap: 10px; margin-bottom: 22px; }
+  .sec-body { display: flex; flex-direction: column; gap: 16px; }
+  .sec-body > * { min-width: 0; }
+  .sec-body .codeblock, .sec-body .plate { margin: 0; }
+  .sec-body ul { margin: 0; padding-left: 20px; max-width: var(--measure); }
+  .sec-body li { margin: 6px 0; }
+  p code, li code { font-family: var(--mono); font-size: 0.9em; }
+  p a code, li a code { font-size: 0.9em; }
+
+  figure { margin: 0; }
+  figure .plate svg { display: block; width: 100%; height: auto; min-width: 640px; }
+  figcaption {
+    font-family: var(--mono); font-size: 12px; line-height: 1.5;
+    color: var(--faint); letter-spacing: 0.04em; margin: 8px 0 0;
+  }
+  .shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: var(--plate); }
+
+  /* Labels inside a .plate: site.css themes every <text> there for mermaid
+     and marks it !important, so these have to be as well. */
+  .plate svg .s-lbl-s { font-family: var(--mono); font-size: 12px; fill: var(--muted) !important; }
+  .plate svg .s-name  { font-family: var(--mono); font-size: 14px; font-weight: 600; fill: var(--ink) !important; }
+  .plate svg .s-ok    { font-family: var(--mono); font-size: 14px; font-weight: 600; fill: var(--g) !important; }
+  .w, .s-dim { stroke: var(--muted); stroke-width: 1.1; fill: none; }
+
+  /* The plans: ground, blocks, masses, then whatever the figure is about. */
+  .cr { fill: #141414; }
+  .cb { fill: #2a2a2a; }
+  .cm { fill: #4c4c4c; stroke: #777; stroke-width: 0.5; }
+  .cm2 { fill: #6a6a6a; stroke: #999; stroke-width: 0.5; }
+  .ck0 { fill: #5c5c5c; } .ck1 { fill: #454545; } .ck2 { fill: #303030; } .ck3 { fill: #202020; } .ck4 { fill: #0b2f0b; }
+  .mk { fill: #c8c8c8; }
+  .hot { fill: none; stroke: var(--g); stroke-width: 1.5; }
+  .hotf, .car { fill: var(--g); }
+  .hoto { fill: none; stroke: var(--g); }
+
+  /* One step: the drawing, and what made it. The green piece is the one
+     the next step cuts. */
+  .cut {
+    display: grid; grid-template-columns: 250px 1fr; gap: 32px; align-items: center;
+    padding: 14px 0; border-top: 1px solid var(--line);
+  }
+  .cut svg { display: block; width: 100%; height: auto; }
+  .cut h3 { margin-bottom: 8px; }
+  .cut h3 span { color: var(--faint); margin-right: 10px; }
+  .cut p:last-child { margin-bottom: 0; }
+  @media (max-width: 640px) {
+    .cut { grid-template-columns: 1fr; gap: 12px; padding: 20px 0; }
+    .cut svg { max-width: 240px; }
+  }
+  .bp { fill: none; stroke: var(--line-hi); stroke-dasharray: 3 4; }
+  .bt, .bl, .br { stroke: var(--faint); stroke-width: 0.9; stroke-linejoin: round; }
+  .bt { fill: #2e2e2e; } .bl { fill: #1d1d1d; } .br { fill: #121212; }
+  .gl1 { fill: #686868; } .gr1 { fill: #474747; }
+  .bh, .bh2, .bh3 { stroke: var(--g); stroke-width: 1.1; stroke-linejoin: round; }
+  .bh { fill: #0a4a0a; } .bh2 { fill: #0d620d; } .bh3 { fill: #063206; }
+</style>
+
+<!--pcg:chrome-header-->
+<a class="skip-to-main" href="#main">Skip to content</a>
+<header class="sitehdr">
+  <div class="sitehdr-row">
+    <a class="sitehdr-home" href="../index.html" aria-label="PCG-TS — home"><svg class="sitehdr-mark" viewBox="0 0 1055 128" aria-hidden="true" focusable="false"><g fill-rule="nonzero" transform="translate(-9.14,127.96)"><path d="M147.76,-95.97L147.76,-127.96L9.14,-127.96L9.14,-95.97L147.76,-95.97ZM147.762,-95.97L147.762,-63.98L41.13,-63.98L9.14,-31.99L9.14,0L41.13,0L41.13,-31.99L147.762,-31.99L179.752,-63.98L179.752,-95.97L147.762,-95.97Z"/><path d="M368.768,-95.97L368.768,-127.96L230.145,-127.96L198.155,-95.97L198.155,-31.99L230.139,-31.99L230.139,0L368.768,0L368.768,-31.99L230.145,-31.99L230.145,-95.97L368.768,-95.97Z"/><path d="M557.783,-95.97L557.783,-127.96L419.16,-127.96L387.17,-95.97L387.17,-31.99L419.16,-31.99L419.16,-95.97L557.783,-95.97ZM478.925,0L510.917,-31.99L525.793,-31.99L525.793,0L557.783,0L557.783,-63.98L497.696,-63.98L465.706,-31.99L419.16,-31.99L419.16,0L478.925,0Z"/><rect x="576.186" y="-63.98" width="127.96" height="31.99"/><g transform="translate(-18.4628,0)"><path d="M823.908,0L823.908,-95.97L791.918,-95.97L791.918,0L823.908,0ZM893.218,-95.97L893.218,-127.96L823.911,-127.96L823.911,-95.97L893.218,-95.97ZM791.912,-95.97L791.912,-127.96L722.608,-127.96L722.608,-95.97L791.912,-95.97Z"/></g><g transform="translate(884.017944,0)"><path d="M41.13,-95.97L147.762,-95.97L147.762,-127.96L41.13,-127.96L9.14,-95.97L9.14,-63.98L179.752,0L179.752,-34.149L41.13,-86.156L41.13,-95.97ZM41.13,0L41.13,-31.99L9.14,-31.99L9.14,0L41.13,0ZM179.755,-63.986L179.755,-95.97L147.765,-95.97L147.765,-63.986L179.755,-63.986Z"/></g></g></svg></a>
+    <nav class="sitehdr-crumb" aria-label="Breadcrumb"><span class="sep" aria-hidden="true">/</span><span>Guides</span><span class="sep" aria-hidden="true">/</span><span aria-current="page">A city cut from boxes</span></nav>
+    <nav class="sitehdr-sections" aria-label="Sections">
+      <a href="../manual.html">Docs</a>
+      <a href="../guides/racetrack.html" class="here" aria-current="true">Guides</a>
+      <a href="../demos/infinite-world/">Demos</a>
+      <a href="../gallery.html">Reference</a>
+      <a href="../editor/">Tool</a>
+    </nav>
+    <div class="sitehdr-meta">
+      <span class="sitehdr-ver">v0.19.0</span>
+      <a href="https://www.npmjs.com/package/pcg-ts">npm</a>
+      <a href="https://github.com/C4RL05/pcg-ts" aria-label="Source on GitHub"><svg class="sitehdr-gh" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
+    </div>
+  </div>
+</header>
+<!--/pcg:chrome-header-->
+
+<div class="shell">
+<!--pcg:chrome-rail-->
+<nav class="rail" aria-label="Site index">
+  <div class="rail-grp">
+    <p class="rail-lbl" aria-hidden="true">Docs</p>
+    <ul aria-label="Docs">
+      <li><a href="../manual.html">User manual</a></li>
+      <li><a href="../architecture.html">Architecture</a></li>
+      <li><a href="../roadmap.html">Roadmap</a></li>
+    </ul>
+  </div>
+  <div class="rail-grp">
+    <p class="rail-lbl" aria-hidden="true">Guides</p>
+    <ul aria-label="Guides">
+      <li><a href="../guides/racetrack.html">Dressing a roadside</a></li>
+      <li><a href="../guides/lanterns.html">One number per lantern</a></li>
+      <li><a href="../guides/eiffel.html">The tower from its plates</a></li>
+      <li><a href="../guides/city.html" class="here" aria-current="page">A city cut from boxes</a></li>
+    </ul>
+  </div>
+  <div class="rail-grp">
+    <p class="rail-lbl" aria-hidden="true">Demos</p>
+    <ul aria-label="Demos">
+      <li><a href="../demos/infinite-world/">Infinite world</a></li>
+      <li><a href="../demos/galaxy/">Galaxy</a></li>
+      <li><a href="../demos/gpu-world/">GPU world</a></li>
+      <li><a href="../demos/racetrack/">Racetrack</a></li>
+      <li><a href="../demos/road/">Road</a></li>
+      <li><a href="../demos/lanterns/">Lanterns</a></li>
+      <li><a href="../demos/cave/">Cave</a></li>
+      <li><a href="../demos/brick-build/">Brick build</a></li>
+      <li><a href="../demos/eiffel/">Eiffel</a></li>
+      <li><a href="../demos/city/">City</a></li>
+      <li><a href="../demos/terrain/">Terrain</a></li>
+      <li><a href="../demos/planet/">Planet</a></li>
+    </ul>
+  </div>
+  <div class="rail-grp">
+    <p class="rail-lbl" aria-hidden="true">Reference</p>
+    <ul aria-label="Reference">
+      <li><a href="../gallery.html">Corpus gallery</a></li>
+      <li><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md">Node reference <span class="md">md</span></a></li>
+      <li><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/primitives.md">Primitives <span class="md">md</span></a></li>
+      <li><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/graphs.md">Graph corpus <span class="md">md</span></a></li>
+      <li><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/authoring.md">Authoring &amp; parity <span class="md">md</span></a></li>
+      <li><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/design.md">Design notes <span class="md">md</span></a></li>
+    </ul>
+  </div>
+  <div class="rail-grp">
+    <p class="rail-lbl" aria-hidden="true">Tool</p>
+    <ul aria-label="Tool">
+      <li><a href="../editor/">Editor</a></li>
+    </ul>
+  </div>
+  <div class="rail-grp rail-toc">
+    <p class="rail-lbl" aria-hidden="true">On this page</p>
+    <ul aria-label="On this page">
+      <li><a href="#one-building">One building</a></li>
+      <li><a href="#the-program">The program</a></li>
+      <li><a href="#three-levels">Three levels</a></li>
+      <li><a href="#one-road">One road, two cells</a></li>
+      <li><a href="#what-goes-where">What goes where</a></li>
+      <li><a href="#limits">Page and limits</a></li>
+      <li><a href="#where-to-go-from-here">Next</a></li>
+    </ul>
+  </div>
+</nav>
+<!--/pcg:chrome-rail-->
+<main id="main">
+  <h1 class="page-title">A city cut from boxes</h1>
+  <p class="lead">The <a href="../demos/city/">city demo</a> builds a city around you as you fly. Most
+  of what you see started as a box cut out of a bigger box: a block from a superblock, a building from a
+  block, a window from a wall. This guide makes one building that way, then shows how three streamed
+  levels build the rest.</p>
+
+  <figure class="shot">
+    <img src="city/hero.jpg" width="1720" height="968" alt="The city demo from the air in late afternoon: stepped towers standing over a tree-filled park, wide avenues with cars between them, low red-roofed houses behind, and a second group of towers on the horizon." />
+    <figcaption>The demo at its opening seed. <a href="../demos/city/">Run it</a>: W A S D to move, drag to look.</figcaption>
+  </figure>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">One building</p>
+      <h2 id="one-building" data-toc="One building">Six steps, from a plot to its windows</h2>
+    </div>
+    <div class="sec-body">
+      <p>In PCG-TS a box is a point with a size: the point says where, and two attributes,
+      <code>boundsMin</code> and <code>boundsMax</code>, say how far the box reaches from it. Cut a box in
+      two and you get two points, each with a smaller box and a copy of every attribute the first one had.
+      So a window still knows which building it was cut from, and the two sides of a cut meet exactly.</p>
+      <p>These are the boxes the program below makes. In each drawing, the green box is the one to follow:
+      the next step cuts it again.</p>
+
+      <div>
+      <div class="cut">
+        <svg viewBox="-20 -14 360 424" role="img" aria-label="One tall box standing on a plot."><path class="bp" d="M141.2,219.4L354.7,327.5L178.8,416.6L-34.7,308.5Z"/><path class="bh2" d="M141.2,-2.9L304.4,79.8L178.8,143.4L15.6,60.7Z"/><path class="bh" d="M15.6,308.5L178.8,391.2L178.8,143.4L15.6,60.7Z"/><path class="bh3" d="M178.8,391.2L304.4,327.5L304.4,79.8L178.8,143.4Z"/></svg>
+        <div>
+          <h3><span>1</span>Plot</h3>
+          <p><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#pointlist"><code>pointList</code></a> makes one point.
+          <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#setbounds"><code>setBounds</code></a> stands a box on it, 26 by 20 metres and 36
+          high. An attribute called <code>piece</code> labels the box <code>tier</code>.</p>
+        </div>
+      </div>
+      <div class="cut">
+        <svg viewBox="-20 -14 360 424" role="img" aria-label="Three boxes, each narrower than the one below; the lowest is green."><path class="bp" d="M141.2,219.4L354.7,327.5L178.8,416.6L-34.7,308.5Z"/><path class="bh2" d="M141.2,120.9L304.4,203.7L178.8,267.3L15.6,184.6Z"/><path class="bh" d="M15.6,308.5L178.8,391.2L178.8,267.3L15.6,184.6Z"/><path class="bh3" d="M178.8,391.2L304.4,327.5L304.4,203.7L178.8,267.3Z"/><path class="bt" d="M134.2,62.1L273.8,132.9L185.8,177.5L46.2,106.7Z"/><path class="bl" d="M46.2,181.1L185.8,251.8L185.8,177.5L46.2,106.7Z"/><path class="br" d="M185.8,251.8L273.8,207.2L273.8,132.9L185.8,177.5Z"/><path class="bt" d="M129.3,28.9L241.7,85.8L190.7,111.6L78.3,54.7Z"/><path class="bl" d="M78.3,104.2L190.7,161.2L190.7,111.6L78.3,54.7Z"/><path class="br" d="M190.7,161.2L241.7,135.4L241.7,85.8L190.7,111.6Z"/></svg>
+        <div>
+          <h3><span>2</span>Setbacks</h3>
+          <p><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#applyrules"><code>applyRules</code></a> takes every box labelled
+          <code>tier</code> and runs a small graph on it. If the tier is over 12 metres tall and 8 across,
+          <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#splitbox"><code>splitBox</code></a> cuts it into a <code>mass</code> with a new
+          <code>tier</code> on top, and <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#offsetbox"><code>offsetBox</code></a> pulls the new
+          tier in from the edges. If not, the tier is relabelled <code>mass</code>.</p>
+          <p>The new tier goes through the rule again. No rule is named <code>mass</code>, so a mass is
+          finished. Here the rule ran three times.</p>
+        </div>
+      </div>
+      <div class="cut">
+        <svg viewBox="-20 -14 360 424" role="img" aria-label="The same three boxes as open shells of four walls; one wall is green."><path class="bp" d="M141.2,219.4L354.7,327.5L178.8,416.6L-34.7,308.5Z"/><path class="bt" d="M138.6,122.2L141.2,123.5L20.6,184.6L18.1,183.3Z"/><path class="bl" d="M18.1,307.2L20.6,308.5L20.6,184.6L18.1,183.3Z"/><path class="br" d="M20.6,308.5L141.2,247.4L141.2,123.5L20.6,184.6Z"/><path class="bt" d="M141.2,120.9L304.4,203.7L301.9,204.9L138.6,122.2Z"/><path class="bl" d="M138.6,246.1L301.9,328.8L301.9,204.9L138.6,122.2Z"/><path class="br" d="M301.9,328.8L304.4,327.5L304.4,203.7L301.9,204.9Z"/><path class="bh2" d="M18.1,183.3L181.4,266L178.8,267.3L15.6,184.6Z"/><path class="bh" d="M15.6,308.5L178.8,391.2L178.8,267.3L15.6,184.6Z"/><path class="bh3" d="M178.8,391.2L181.4,389.9L181.4,266L178.8,267.3Z"/><path class="bt" d="M299.4,203.7L301.9,204.9L181.4,266L178.8,264.8Z"/><path class="bl" d="M178.8,388.6L181.4,389.9L181.4,266L178.8,264.8Z"/><path class="br" d="M181.4,389.9L301.9,328.8L301.9,204.9L181.4,266Z"/><path class="bt" d="M131.7,63.4L134.2,64.7L51.2,106.7L48.7,105.5Z"/><path class="bl" d="M48.7,179.8L51.2,181.1L51.2,106.7L48.7,105.5Z"/><path class="br" d="M51.2,181.1L134.2,139L134.2,64.7L51.2,106.7Z"/><path class="bt" d="M134.2,62.1L273.8,132.9L271.3,134.1L131.7,63.4Z"/><path class="bl" d="M131.7,137.7L271.3,208.5L271.3,134.1L131.7,63.4Z"/><path class="br" d="M271.3,208.5L273.8,207.2L273.8,132.9L271.3,134.1Z"/><path class="bt" d="M48.7,105.5L188.3,176.2L185.8,177.5L46.2,106.7Z"/><path class="bl" d="M46.2,181.1L185.8,251.8L185.8,177.5L46.2,106.7Z"/><path class="br" d="M185.8,251.8L188.3,250.5L188.3,176.2L185.8,177.5Z"/><path class="bt" d="M268.8,132.9L271.3,134.1L188.3,176.2L185.8,174.9Z"/><path class="bl" d="M185.8,249.3L188.3,250.5L188.3,176.2L185.8,174.9Z"/><path class="br" d="M188.3,250.5L271.3,208.5L271.3,134.1L188.3,176.2Z"/><path class="bt" d="M126.8,30.1L129.3,31.4L83.4,54.7L80.9,53.4Z"/><path class="bl" d="M80.9,103L83.4,104.2L83.4,54.7L80.9,53.4Z"/><path class="br" d="M83.4,104.2L129.3,81L129.3,31.4L83.4,54.7Z"/><path class="bt" d="M129.3,28.9L241.7,85.8L239.1,87.1L126.8,30.1Z"/><path class="bl" d="M126.8,79.7L239.1,136.6L239.1,87.1L126.8,30.1Z"/><path class="br" d="M239.1,136.6L241.7,135.4L241.7,85.8L239.1,87.1Z"/><path class="bt" d="M80.9,53.4L193.2,110.3L190.7,111.6L78.3,54.7Z"/><path class="bl" d="M78.3,104.2L190.7,161.2L190.7,111.6L78.3,54.7Z"/><path class="br" d="M190.7,161.2L193.2,159.9L193.2,110.3L190.7,111.6Z"/><path class="bt" d="M236.6,85.8L239.1,87.1L193.2,110.3L190.7,109.1Z"/><path class="bl" d="M190.7,158.6L193.2,159.9L193.2,110.3L190.7,109.1Z"/><path class="br" d="M193.2,159.9L239.1,136.6L239.1,87.1L193.2,110.3Z"/></svg>
+        <div>
+          <h3><span>3</span>Walls</h3>
+          <p><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#shellsplit"><code>shellSplit</code></a> breaks each mass into its four walls. It
+          also writes down which way each wall runs and which way it faces. The last two steps read that, so
+          one set of numbers works on all four sides.</p>
+        </div>
+      </div>
+      <div class="cut">
+        <svg viewBox="-20 -14 360 424" role="img" aria-label="The walls cut into storeys; one storey is green."><path class="bp" d="M141.2,219.4L354.7,327.5L178.8,416.6L-34.7,308.5Z"/><path class="bt" d="M141.2,120.9L304.4,203.7L178.8,267.3L15.6,184.6Z"/><path class="bl" d="M15.6,308.5L178.8,391.2L178.8,366.4L15.6,283.7ZM15.6,283.7L178.8,366.4L178.8,341.6L15.6,258.9ZM15.6,234.1L178.8,316.9L178.8,292.1L15.6,209.4ZM15.6,209.4L178.8,292.1L178.8,267.3L15.6,184.6Z"/><path class="br" d="M181.4,389.9L301.9,328.8L301.9,304L181.4,365.1ZM181.4,365.1L301.9,304L301.9,279.3L181.4,340.4ZM181.4,340.4L301.9,279.3L301.9,254.5L181.4,315.6ZM181.4,315.6L301.9,254.5L301.9,229.7L181.4,290.8ZM181.4,290.8L301.9,229.7L301.9,204.9L181.4,266Z"/><path class="bh" d="M15.6,258.9L178.8,341.6L178.8,316.9L15.6,234.1Z"/><path class="bt" d="M134.2,62.1L273.8,132.9L185.8,177.5L46.2,106.7Z"/><path class="bl" d="M46.2,181.1L185.8,251.8L185.8,227L46.2,156.3ZM46.2,156.3L185.8,227L185.8,202.3L46.2,131.5ZM46.2,131.5L185.8,202.3L185.8,177.5L46.2,106.7Z"/><path class="br" d="M188.3,250.5L271.3,208.5L271.3,183.7L188.3,225.8ZM188.3,225.8L271.3,183.7L271.3,158.9L188.3,201ZM188.3,201L271.3,158.9L271.3,134.1L188.3,176.2Z"/><path class="bt" d="M129.3,28.9L241.7,85.8L190.7,111.6L78.3,54.7Z"/><path class="bl" d="M78.3,104.2L190.7,161.2L190.7,136.4L78.3,79.5ZM78.3,79.5L190.7,136.4L190.7,111.6L78.3,54.7Z"/><path class="br" d="M193.2,159.9L239.1,136.6L239.1,111.9L193.2,135.1ZM193.2,135.1L239.1,111.9L239.1,87.1L193.2,110.3Z"/></svg>
+        <div>
+          <h3><span>4</span>Storeys</h3>
+          <p><code>splitBox</code> again, upwards. The unit <code>repeat</code> means: equal
+          pieces, each as near 3.6 metres as possible.</p>
+        </div>
+      </div>
+      <div class="cut">
+        <svg viewBox="-20 -14 360 424" role="img" aria-label="The storeys cut into bays; one bay is green."><path class="bp" d="M141.2,219.4L354.7,327.5L178.8,416.6L-34.7,308.5Z"/><path class="bt" d="M141.2,120.9L304.4,203.7L178.8,267.3L15.6,184.6Z"/><path class="bl" d="M15.6,308.5L36,318.8L36,294L15.6,283.7ZM36,318.8L56.4,329.1L56.4,304.4L36,294ZM56.4,329.1L76.8,339.5L76.8,314.7L56.4,304.4ZM76.8,339.5L97.2,349.8L97.2,325L76.8,314.7ZM97.2,349.8L117.6,360.2L117.6,335.4L97.2,325ZM117.6,360.2L138,370.5L138,345.7L117.6,335.4ZM138,370.5L158.4,380.8L158.4,356.1L138,345.7ZM158.4,380.8L178.8,391.2L178.8,366.4L158.4,356.1ZM15.6,283.7L36,294L36,269.2L15.6,258.9ZM36,294L56.4,304.4L56.4,279.6L36,269.2ZM56.4,304.4L76.8,314.7L76.8,289.9L56.4,279.6ZM76.8,314.7L97.2,325L97.2,300.3L76.8,289.9ZM97.2,325L117.6,335.4L117.6,310.6L97.2,300.3ZM117.6,335.4L138,345.7L138,321L117.6,310.6ZM138,345.7L158.4,356.1L158.4,331.3L138,321ZM158.4,356.1L178.8,366.4L178.8,341.6L158.4,331.3ZM15.6,258.9L36,269.2L36,244.5L15.6,234.1ZM36,269.2L56.4,279.6L56.4,254.8L36,244.5ZM56.4,279.6L76.8,289.9L76.8,265.2L56.4,254.8ZM76.8,289.9L97.2,300.3L97.2,275.5L76.8,265.2ZM117.6,310.6L138,321L138,296.2L117.6,285.8ZM138,321L158.4,331.3L158.4,306.5L138,296.2ZM158.4,331.3L178.8,341.6L178.8,316.9L158.4,306.5ZM15.6,234.1L36,244.5L36,219.7L15.6,209.4ZM36,244.5L56.4,254.8L56.4,230L36,219.7ZM56.4,254.8L76.8,265.2L76.8,240.4L56.4,230ZM76.8,265.2L97.2,275.5L97.2,250.7L76.8,240.4ZM97.2,275.5L117.6,285.8L117.6,261.1L97.2,250.7ZM117.6,285.8L138,296.2L138,271.4L117.6,261.1ZM138,296.2L158.4,306.5L158.4,281.7L138,271.4ZM158.4,306.5L178.8,316.9L178.8,292.1L158.4,281.7ZM15.6,209.4L36,219.7L36,194.9L15.6,184.6ZM36,219.7L56.4,230L56.4,205.3L36,194.9ZM56.4,230L76.8,240.4L76.8,215.6L56.4,205.3ZM76.8,240.4L97.2,250.7L97.2,225.9L76.8,215.6ZM97.2,250.7L117.6,261.1L117.6,236.3L97.2,225.9ZM117.6,261.1L138,271.4L138,246.6L117.6,236.3ZM138,271.4L158.4,281.7L158.4,257L138,246.6ZM158.4,281.7L178.8,292.1L178.8,267.3L158.4,257Z"/><path class="br" d="M281.8,339L301.9,328.8L301.9,304L281.8,314.2ZM261.7,349.2L281.8,339L281.8,314.2L261.7,324.4ZM241.6,359.4L261.7,349.2L261.7,324.4L241.6,334.6ZM221.5,369.5L241.6,359.4L241.6,334.6L221.5,344.8ZM201.5,379.7L221.5,369.5L221.5,344.8L201.5,355ZM181.4,389.9L201.5,379.7L201.5,355L181.4,365.1ZM281.8,314.2L301.9,304L301.9,279.3L281.8,289.5ZM261.7,324.4L281.8,314.2L281.8,289.5L261.7,299.6ZM241.6,334.6L261.7,324.4L261.7,299.6L241.6,309.8ZM221.5,344.8L241.6,334.6L241.6,309.8L221.5,320ZM201.5,355L221.5,344.8L221.5,320L201.5,330.2ZM181.4,365.1L201.5,355L201.5,330.2L181.4,340.4ZM281.8,289.5L301.9,279.3L301.9,254.5L281.8,264.7ZM261.7,299.6L281.8,289.5L281.8,264.7L261.7,274.9ZM241.6,309.8L261.7,299.6L261.7,274.9L241.6,285ZM221.5,320L241.6,309.8L241.6,285L221.5,295.2ZM201.5,330.2L221.5,320L221.5,295.2L201.5,305.4ZM181.4,340.4L201.5,330.2L201.5,305.4L181.4,315.6ZM281.8,264.7L301.9,254.5L301.9,229.7L281.8,239.9ZM261.7,274.9L281.8,264.7L281.8,239.9L261.7,250.1ZM241.6,285L261.7,274.9L261.7,250.1L241.6,260.3ZM221.5,295.2L241.6,285L241.6,260.3L221.5,270.4ZM201.5,305.4L221.5,295.2L221.5,270.4L201.5,280.6ZM181.4,315.6L201.5,305.4L201.5,280.6L181.4,290.8ZM281.8,239.9L301.9,229.7L301.9,204.9L281.8,215.1ZM261.7,250.1L281.8,239.9L281.8,215.1L261.7,225.3ZM241.6,260.3L261.7,250.1L261.7,225.3L241.6,235.5ZM221.5,270.4L241.6,260.3L241.6,235.5L221.5,245.7ZM201.5,280.6L221.5,270.4L221.5,245.7L201.5,255.9ZM181.4,290.8L201.5,280.6L201.5,255.9L181.4,266Z"/><path class="bh" d="M97.2,300.3L117.6,310.6L117.6,285.8L97.2,275.5Z"/><path class="bt" d="M134.2,62.1L273.8,132.9L185.8,177.5L46.2,106.7Z"/><path class="bl" d="M46.2,181.1L66.1,191.2L66.1,166.4L46.2,156.3ZM66.1,191.2L86,201.3L86,176.5L66.1,166.4ZM86,201.3L106,211.4L106,186.6L86,176.5ZM106,211.4L125.9,221.5L125.9,196.7L106,186.6ZM125.9,221.5L145.9,231.6L145.9,206.8L125.9,196.7ZM145.9,231.6L165.8,241.7L165.8,216.9L145.9,206.8ZM165.8,241.7L185.8,251.8L185.8,227L165.8,216.9ZM46.2,156.3L66.1,166.4L66.1,141.6L46.2,131.5ZM66.1,166.4L86,176.5L86,151.7L66.1,141.6ZM86,176.5L106,186.6L106,161.8L86,151.7ZM106,186.6L125.9,196.7L125.9,171.9L106,161.8ZM125.9,196.7L145.9,206.8L145.9,182L125.9,171.9ZM145.9,206.8L165.8,216.9L165.8,192.1L145.9,182ZM165.8,216.9L185.8,227L185.8,202.3L165.8,192.1ZM46.2,131.5L66.1,141.6L66.1,116.8L46.2,106.7ZM66.1,141.6L86,151.7L86,127L66.1,116.8ZM86,151.7L106,161.8L106,137.1L86,127ZM106,161.8L125.9,171.9L125.9,147.2L106,137.1ZM125.9,171.9L145.9,182L145.9,157.3L125.9,147.2ZM145.9,182L165.8,192.1L165.8,167.4L145.9,157.3ZM165.8,192.1L185.8,202.3L185.8,177.5L165.8,167.4Z"/><path class="br" d="M250.6,219L271.3,208.5L271.3,183.7L250.6,194.2ZM229.8,229.5L250.6,219L250.6,194.2L229.8,204.7ZM209,240L229.8,229.5L229.8,204.7L209,215.2ZM188.3,250.5L209,240L209,215.2L188.3,225.8ZM250.6,194.2L271.3,183.7L271.3,158.9L250.6,169.4ZM229.8,204.7L250.6,194.2L250.6,169.4L229.8,179.9ZM209,215.2L229.8,204.7L229.8,179.9L209,190.5ZM188.3,225.8L209,215.2L209,190.5L188.3,201ZM250.6,169.4L271.3,158.9L271.3,134.1L250.6,144.6ZM229.8,179.9L250.6,169.4L250.6,144.6L229.8,155.2ZM209,190.5L229.8,179.9L229.8,155.2L209,165.7ZM188.3,201L209,190.5L209,165.7L188.3,176.2Z"/><path class="bt" d="M129.3,28.9L241.7,85.8L190.7,111.6L78.3,54.7Z"/><path class="bl" d="M78.3,104.2L100.8,115.6L100.8,90.9L78.3,79.5ZM100.8,115.6L123.3,127L123.3,102.2L100.8,90.9ZM123.3,127L145.8,138.4L145.8,113.6L123.3,102.2ZM145.8,138.4L168.2,149.8L168.2,125L145.8,113.6ZM168.2,149.8L190.7,161.2L190.7,136.4L168.2,125ZM78.3,79.5L100.8,90.9L100.8,66.1L78.3,54.7ZM100.8,90.9L123.3,102.2L123.3,77.5L100.8,66.1ZM123.3,102.2L145.8,113.6L145.8,88.8L123.3,77.5ZM145.8,113.6L168.2,125L168.2,100.2L145.8,88.8ZM168.2,125L190.7,136.4L190.7,111.6L168.2,100.2Z"/><path class="br" d="M216.2,148.3L239.1,136.6L239.1,111.9L216.2,123.5ZM193.2,159.9L216.2,148.3L216.2,123.5L193.2,135.1ZM216.2,123.5L239.1,111.9L239.1,87.1L216.2,98.7ZM193.2,135.1L216.2,123.5L216.2,98.7L193.2,110.3Z"/></svg>
+        <div>
+          <h3><span>5</span>Bays</h3>
+          <p>And again, along the wall. Asking for 3 metres gives eight bays of 3.25 on the long side, because
+          the bays always fill the wall.</p>
+        </div>
+      </div>
+      <div class="cut">
+        <svg viewBox="-20 -14 360 424" role="img" aria-label="The finished building with a window in every bay; one pane is green."><path class="bp" d="M141.2,219.4L354.7,327.5L178.8,416.6L-34.7,308.5Z"/><path class="bt" d="M141.2,120.9L304.4,203.7L178.8,267.3L15.6,184.6Z"/><path class="bl" d="M15.6,308.5L178.8,391.2L178.8,267.3L15.6,184.6Z"/><path class="br" d="M178.8,391.2L304.4,327.5L304.4,203.7L178.8,267.3Z"/><path class="gl1" d="M19.3,305.7L31.6,311.9L31.6,297.1L19.3,290.9ZM39.7,316.1L52,322.3L52,307.4L39.7,301.2ZM60.1,326.4L72.4,332.6L72.4,317.7L60.1,311.5ZM80.6,336.8L92.8,343L92.8,328.1L80.6,321.9ZM101,347.1L113.2,353.3L113.2,338.4L101,332.2ZM121.4,357.4L133.6,363.6L133.6,348.8L121.4,342.6ZM141.8,367.8L154,374L154,359.1L141.8,352.9ZM162.2,378.1L174.4,384.3L174.4,369.5L162.2,363.3ZM19.3,281L31.6,287.2L31.6,272.3L19.3,266.1ZM39.7,291.3L52,297.5L52,282.6L39.7,276.4ZM60.1,301.6L72.4,307.8L72.4,293L60.1,286.8ZM80.6,312L92.8,318.2L92.8,303.3L80.6,297.1ZM101,322.3L113.2,328.5L113.2,313.7L101,307.5ZM121.4,332.7L133.6,338.9L133.6,324L121.4,317.8ZM141.8,343L154,349.2L154,334.3L141.8,328.1ZM162.2,353.3L174.4,359.5L174.4,344.7L162.2,338.5ZM19.3,256.2L31.6,262.4L31.6,247.5L19.3,241.3ZM39.7,266.5L52,272.7L52,257.9L39.7,251.7ZM60.1,276.9L72.4,283.1L72.4,268.2L60.1,262ZM80.6,287.2L92.8,293.4L92.8,278.5L80.6,272.3ZM121.4,307.9L133.6,314.1L133.6,299.2L121.4,293ZM141.8,318.2L154,324.4L154,309.6L141.8,303.4ZM162.2,328.6L174.4,334.8L174.4,319.9L162.2,313.7ZM19.3,231.4L31.6,237.6L31.6,222.7L19.3,216.5ZM39.7,241.7L52,247.9L52,233.1L39.7,226.9ZM60.1,252.1L72.4,258.3L72.4,243.4L60.1,237.2ZM80.6,262.4L92.8,268.6L92.8,253.8L80.6,247.6ZM101,272.8L113.2,279L113.2,264.1L101,257.9ZM121.4,283.1L133.6,289.3L133.6,274.4L121.4,268.2ZM141.8,293.4L154,299.7L154,284.8L141.8,278.6ZM162.2,303.8L174.4,310L174.4,295.1L162.2,288.9ZM19.3,206.6L31.6,212.8L31.6,198L19.3,191.8ZM39.7,217L52,223.2L52,208.3L39.7,202.1ZM60.1,227.3L72.4,233.5L72.4,218.6L60.1,212.4ZM80.6,237.7L92.8,243.9L92.8,229L80.6,222.8ZM101,248L113.2,254.2L113.2,239.3L101,233.1ZM121.4,258.3L133.6,264.5L133.6,249.7L121.4,243.5ZM141.8,268.7L154,274.9L154,260L141.8,253.8ZM162.2,279L174.4,285.2L174.4,270.4L162.2,264.2Z"/><path class="gr1" d="M286.2,332.2L298.2,326.1L298.2,311.2L286.2,317.3ZM266.1,342.4L278.1,336.2L278.1,321.4L266.1,327.5ZM246,352.5L258,346.4L258,331.6L246,337.7ZM225.9,362.7L237.9,356.6L237.9,341.7L225.9,347.9ZM205.8,372.9L217.8,366.8L217.8,351.9L205.8,358ZM185.7,383.1L197.7,377L197.7,362.1L185.7,368.2ZM286.2,307.4L298.2,301.3L298.2,286.4L286.2,292.5ZM266.1,317.6L278.1,311.5L278.1,296.6L266.1,302.7ZM246,327.8L258,321.6L258,306.8L246,312.9ZM225.9,337.9L237.9,331.8L237.9,317L225.9,323.1ZM205.8,348.1L217.8,342L217.8,327.1L205.8,333.3ZM185.7,358.3L197.7,352.2L197.7,337.3L185.7,343.4ZM286.2,282.6L298.2,276.5L298.2,261.6L286.2,267.8ZM266.1,292.8L278.1,286.7L278.1,271.8L266.1,277.9ZM246,303L258,296.9L258,282L246,288.1ZM225.9,313.2L237.9,307.1L237.9,292.2L225.9,298.3ZM205.8,323.3L217.8,317.2L217.8,302.4L205.8,308.5ZM185.7,333.5L197.7,327.4L197.7,312.6L185.7,318.7ZM286.2,257.8L298.2,251.7L298.2,236.9L286.2,243ZM266.1,268L278.1,261.9L278.1,247.1L266.1,253.2ZM246,278.2L258,272.1L258,257.2L246,263.3ZM225.9,288.4L237.9,282.3L237.9,267.4L225.9,273.5ZM205.8,298.6L217.8,292.5L217.8,277.6L205.8,283.7ZM185.7,308.8L197.7,302.6L197.7,287.8L185.7,293.9ZM286.2,233.1L298.2,227L298.2,212.1L286.2,218.2ZM266.1,243.3L278.1,237.1L278.1,222.3L266.1,228.4ZM246,253.4L258,247.3L258,232.5L246,238.6ZM225.9,263.6L237.9,257.5L237.9,242.6L225.9,248.8ZM205.8,273.8L217.8,267.7L217.8,252.8L205.8,258.9ZM185.7,284L197.7,277.9L197.7,263L185.7,269.1Z"/><path class="bh" d="M101,297.5L113.2,303.7L113.2,288.9L101,282.7Z"/><path class="bt" d="M134.2,62.1L273.8,132.9L185.8,177.5L46.2,106.7Z"/><path class="bl" d="M46.2,181.1L185.8,251.8L185.8,177.5L46.2,106.7Z"/><path class="br" d="M185.8,251.8L273.8,207.2L273.8,132.9L185.8,177.5Z"/><path class="gl1" d="M49.8,178.3L61.8,184.4L61.8,169.5L49.8,163.4ZM69.8,188.4L81.7,194.5L81.7,179.6L69.8,173.5ZM89.7,198.5L101.7,204.6L101.7,189.7L89.7,183.6ZM109.7,208.6L121.6,214.7L121.6,199.8L109.7,193.7ZM129.6,218.7L141.6,224.8L141.6,209.9L129.6,203.8ZM149.6,228.8L161.5,234.9L161.5,220L149.6,214ZM169.5,238.9L181.5,245L181.5,230.1L169.5,224.1ZM49.8,153.5L61.8,159.6L61.8,144.7L49.8,138.7ZM69.8,163.6L81.7,169.7L81.7,154.8L69.8,148.8ZM89.7,173.7L101.7,179.8L101.7,164.9L89.7,158.9ZM109.7,183.8L121.6,189.9L121.6,175L109.7,169ZM129.6,193.9L141.6,200L141.6,185.1L129.6,179.1ZM149.6,204L161.5,210.1L161.5,195.2L149.6,189.2ZM169.5,214.1L181.5,220.2L181.5,205.3L169.5,199.3ZM49.8,128.7L61.8,134.8L61.8,119.9L49.8,113.9ZM69.8,138.8L81.7,144.9L81.7,130L69.8,124ZM89.7,149L101.7,155L101.7,140.2L89.7,134.1ZM109.7,159.1L121.6,165.1L121.6,150.3L109.7,144.2ZM129.6,169.2L141.6,175.2L141.6,160.4L129.6,154.3ZM149.6,179.3L161.5,185.3L161.5,170.5L149.6,164.4ZM169.5,189.4L181.5,195.4L181.5,180.6L169.5,174.5Z"/><path class="gr1" d="M255,212.1L267.5,205.8L267.5,190.9L255,197.2ZM234.3,222.6L246.7,216.3L246.7,201.4L234.3,207.7ZM213.5,233.1L226,226.8L226,211.9L213.5,218.2ZM192.7,243.6L205.2,237.3L205.2,222.5L192.7,228.8ZM255,187.3L267.5,181L267.5,166.1L255,172.4ZM234.3,197.8L246.7,191.5L246.7,176.6L234.3,183ZM213.5,208.3L226,202L226,187.2L213.5,193.5ZM192.7,218.9L205.2,212.5L205.2,197.7L192.7,204ZM255,162.5L267.5,156.2L267.5,141.3L255,147.7ZM234.3,173L246.7,166.7L246.7,151.9L234.3,158.2ZM213.5,183.6L226,177.2L226,162.4L213.5,168.7ZM192.7,194.1L205.2,187.8L205.2,172.9L192.7,179.2Z"/><path class="bt" d="M129.3,28.9L241.7,85.8L190.7,111.6L78.3,54.7Z"/><path class="bl" d="M78.3,104.2L190.7,161.2L190.7,111.6L78.3,54.7Z"/><path class="br" d="M190.7,161.2L241.7,135.4L241.7,85.8L190.7,111.6Z"/><path class="gl1" d="M82.5,101.7L96,108.6L96,93.7L82.5,86.9ZM105,113.1L118.5,119.9L118.5,105.1L105,98.2ZM127.5,124.5L141,131.3L141,116.5L127.5,109.6ZM149.9,135.9L163.4,142.7L163.4,127.8L149.9,121ZM172.4,147.3L185.9,154.1L185.9,139.2L172.4,132.4ZM82.5,76.9L96,83.8L96,68.9L82.5,62.1ZM105,88.3L118.5,95.2L118.5,80.3L105,73.5ZM127.5,99.7L141,106.6L141,91.7L127.5,84.9ZM149.9,111.1L163.4,117.9L163.4,103.1L149.9,96.2ZM172.4,122.5L185.9,129.3L185.9,114.5L172.4,107.6Z"/><path class="gr1" d="M221.1,141.1L234.9,134.2L234.9,119.3L221.1,126.3ZM198.1,152.8L211.9,145.8L211.9,130.9L198.1,137.9ZM221.1,116.4L234.9,109.4L234.9,94.5L221.1,101.5ZM198.1,128L211.9,121L211.9,106.2L198.1,113.1Z"/></svg>
+        <div>
+          <h3><span>6</span>Panes</h3>
+          <p><a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#placebox"><code>placeBox</code></a> puts one pane in each bay: 60% of its width
+          and height, centred, standing 5 centimetres out of the wall.
+          <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#boxestomesh"><code>boxesToMesh</code></a> then turns boxes into triangles.</p>
+        </div>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">Run it yourself</p>
+      <h2 id="the-program" data-toc="The program">The whole program</h2>
+    </div>
+    <div class="sec-body">
+      <p>Save this as <code>building.mjs</code>. The numbered comments match the steps above.
+      <code>F</code> turns a line of text into a field, a value worked out separately for each box.</p>
+      <div class="codeblock"><pre><code>import { writeFileSync } from "node:fs";
+import {
+  Graph, applyRulesNode, boxesToMesh, cook, fieldFromJson, offsetBox, parseFieldText,
+  placeBox, pointList, serializeGraph, setAttribute, setBounds, shellSplit, splitBox,
+} from "pcg-ts";
+
+const F = (text) =&gt; fieldFromJson(parseFieldText(text));
+const g = new Graph(4);
+const then = (from, node, params, id) =&gt; {
+  const to = g.add(node, params, id);
+  g.connect(from, "out", to, "in");
+  return to;
+};
+
+<span class="c">// 1. One point, with a box standing on it: 26 x 20 m and 36 m high.</span>
+const plot = g.add(pointList, { positions: [0, 0, 0] }, "plot");
+const block = then(plot, setBounds, { anchor: "baseCenter", size: [26, 36, 20] }, "block");
+const tier = then(block, setAttribute, {
+  name: "piece", type: "string", stringValue: "tier",
+}, "tier");
+
+<span class="c">// 2. Setbacks: a rule that turns a "tier" into a "mass" with a narrower "tier" on top.</span>
+const rule = new Graph();
+const tall = rule.add(setAttribute, {
+  name: "piece", type: "string", values: ["mass", "tier"],
+  value: F(`(box("sy") &gt; 12) * (min(box("sx"), box("sz")) &gt; 8)`),
+}, "tallEnough");
+const cut = rule.add(splitBox, {
+  axis: "y", labels: ["mass", "tier"], sizes: [1, 1], units: ["relative", "relative"],
+  snap: [0, 3.6, 0], where: F(`attributeIs("piece", "tier")`),
+}, "cut");
+const stepIn = rule.add(offsetBox, {
+  margin: F(`vec(-1.5, 0, -1.5) - 1.5 * vec(randomField("x"), 0, randomField("z"))`),
+  where: F(`attributeIs("piece", "tier")`),
+}, "stepIn");
+rule.connect(tall, "out", cut, "in");
+rule.connect(cut, "out", stepIn, "in");
+const masses = then(tier, applyRulesNode(
+  rule,
+  [{ name: "tier", node: tall, pin: "in" }],
+  [{ name: "tier", node: stepIn, pin: "out" }],
+), { maxDepth: 8 }, "setbacks");
+
+<span class="c">// 3. The four walls of every mass.</span>
+const walls = then(masses, shellSplit, {
+  faces: ["south", "north", "west", "east"],
+  labels: ["wall", "wall", "wall", "wall"],
+  thickness: [0.4],
+}, "walls");
+
+<span class="c">// 4. Storeys, 3.6 m each.</span>
+const storeys = then(walls, splitBox, {
+  axis: "y", labels: ["storey"], sizes: [3.6], units: ["repeat"], repeatRound: "round",
+}, "storeys");
+
+<span class="c">// 5. Bays, about 3 m each, along whichever way the wall runs.</span>
+const bays = then(storeys, splitBox, {
+  axis: "perCell", axisIndex: F(`attribute("alongAxis")`),
+  labels: ["bay"], sizes: [3], units: ["repeat"],
+}, "bays");
+
+<span class="c">// 6. A pane in every bay, standing 5 cm out of the wall. Sizes are [along, up, out].</span>
+const panes = then(bays, placeBox, {
+  frame: "face", size: [0.6, 0.6, 0.1], units: ["relative", "relative", "absolute"],
+  anchor: [0.5, 0.5, 1], offset: [0, 0, 0.05], fit: "allow",
+}, "panes");
+
+<span class="c">// Boxes to faces: one mesh of stone, one of glass.</span>
+g.output(then(masses, boxesToMesh, { normals: true }, "stone"), "out", "stone");
+g.output(then(panes, boxesToMesh, { normals: true }, "glass"), "out", "glass");
+
+writeFileSync("building.json", JSON.stringify(serializeGraph(g), null, 2));
+const { outputs } = await cook(g);
+for (const name of ["stone", "glass"]) {
+  console.log(name, outputs[name][0].geo.primitiveCount / 12, "boxes");
+}</code></pre></div>
+      <p>Then, in the same folder:</p>
+      <div class="codeblock"><pre><code>npm install pcg-ts
+node building.mjs
+npx pcg render building.json --out building.png --view hero --extent 90</code></pre></div>
+      <p>The program prints <code>stone 3 boxes</code> and <code>glass 234 boxes</code>, and the last line
+      draws the building to a PNG. It also writes the graph as <code>building.json</code>, which you can
+      paste into the <a href="../editor/">editor</a> with its Import button. Change the
+      <code>4</code> in <code>new Graph(4)</code> for different setbacks. For more
+      of them, make the box taller and wider.</p>
+      <p>The demo's buildings are made the same way, in
+      <a href="https://github.com/C4RL05/pcg-ts/blob/main/demos/city/levels.ts"><code>levels.ts</code></a>: look for <code>tierRules</code> and
+      <code>facadeWindows</code>. The rules there read their sizes from tables, one column for each kind of
+      district, so the same nodes make towers, flats, houses and sheds.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">The city around it</p>
+      <h2 id="three-levels" data-toc="Three levels">Three levels, each reading the one above</h2>
+    </div>
+    <div class="sec-body">
+      <p>The city has no edge, so it is built in square cells near the camera. There are three sizes of cell,
+      and each has its own graph. The middle one is the superblock, the 320 metre square between four major
+      roads.</p>
+      <figure>
+        <div class="plate">
+          <svg viewBox="0 0 1000 356" role="img" aria-label="Three square plans side by side. The first is a district of sixteen superblocks, each labelled core, mid-rise, houses, industry or park. The second is one of those superblocks, cut by streets into ten blocks with buildings on them. The third is a quarter of that superblock, with trees and lamps round the pavements and parked cars along a street."><rect class="cr" x="20" y="44" width="300" height="300"/><path class="ck0" d="M23.5,47.5H93.1V117.1H23.5ZM96.9,47.5H166.5V117.1H96.9ZM23.5,120.9H93.1V190.5H23.5Z"/><path class="ck1" d="M173.5,47.5H243.1V117.1H173.5ZM96.9,120.9H166.5V190.5H96.9ZM23.5,197.5H93.1V267.1H23.5Z"/><path class="ck2" d="M173.5,120.9H243.1V192.1H173.5ZM96.9,197.5H168.1V267.1H96.9ZM171.9,195.9H243.1V267.1H171.9ZM96.9,270.9H168.1V342.1H96.9ZM171.9,270.9H243.1V342.1H171.9ZM246.9,270.9H318.1V342.1H246.9Z"/><path class="ck3" d="M246.9,45.9H318.1V117.1H246.9ZM246.9,120.9H318.1V192.1H246.9ZM246.9,195.9H318.1V267.1H246.9Z"/><path class="ck4" d="M21.9,270.9H93.1V340.5H21.9Z"/><text class="s-lbl-s" x="57.5" y="84.5" text-anchor="middle">core</text><text class="s-lbl-s" x="132.5" y="84.5" text-anchor="middle">core</text><text class="s-lbl-s" x="207.5" y="84.5" text-anchor="middle">mid-rise</text><text class="s-lbl-s" x="282.5" y="84.5" text-anchor="middle">industry</text><text class="s-lbl-s" x="57.5" y="159.5" text-anchor="middle">core</text><text class="s-lbl-s" x="132.5" y="159.5" text-anchor="middle">mid-rise</text><text class="s-lbl-s" x="207.5" y="159.5" text-anchor="middle">houses</text><text class="s-lbl-s" x="282.5" y="159.5" text-anchor="middle">industry</text><text class="s-lbl-s" x="57.5" y="234.5" text-anchor="middle">mid-rise</text><text class="s-lbl-s" x="132.5" y="234.5" text-anchor="middle">houses</text><text class="s-lbl-s" x="207.5" y="234.5" text-anchor="middle">houses</text><text class="s-lbl-s" x="282.5" y="234.5" text-anchor="middle">industry</text><text class="s-lbl-s" x="57.5" y="309.5" text-anchor="middle">park</text><text class="s-lbl-s" x="132.5" y="309.5" text-anchor="middle">houses</text><text class="s-lbl-s" x="207.5" y="309.5" text-anchor="middle">houses</text><text class="s-lbl-s" x="282.5" y="309.5" text-anchor="middle">houses</text><rect class="hot" x="20" y="44" width="75" height="75"/><rect class="cr" x="350" y="44" width="300" height="300"/><path class="cb" d="M364.1,58.1H472.6V112.7H364.1ZM364.1,120.2H472.6V198.9H364.1ZM364.1,209.2H472.6V261.4H364.1ZM364.1,268.9H472.6V336.5H364.1ZM485.8,58.1H566.1V168.6H485.8ZM573.6,58.1H642.5V168.6H573.6ZM485.8,178.9H558.5V264.9H485.8ZM566,178.9H642.5V264.9H566ZM485.8,272.4H566.9V336.5H485.8ZM574.4,272.4H642.5V336.5H574.4Z"/><path class="cm" d="M368.3,62.3H418.4V85.4H368.3ZM418.4,124.4H468.4V159.6H418.4ZM368.3,273.1H418.4V302.7H368.3ZM368.3,302.7H418.4V332.3H368.3ZM525.9,113.3H561.9V164.4H525.9ZM577.8,113.3H608V164.4H577.8ZM490,221.9H522.1V260.7H490ZM522.1,183.1H554.3V260.7H522.1ZM604.2,183.1H638.3V221.9H604.2ZM604.2,221.9H638.3V260.7H604.2ZM526.3,304.4H562.6V332.3H526.3ZM418.4,159.6H468.4V194.7H418.4ZM401.7,213.4H435V235.3H401.7ZM435,213.4H468.4V235.3H435ZM435,235.3H468.4V257.2H435ZM418.4,273.1H468.4V302.7H418.4ZM490,113.3H525.9V164.4H490ZM525.9,62.3H561.9V113.3H525.9ZM608,62.3H638.3V113.3H608ZM608,113.3H638.3V164.4H608ZM490,183.1H522.1V221.9H490ZM570.2,183.1H604.2V221.9H570.2ZM490,276.6H562.6V304.4H490ZM490,304.4H526.3V332.3H490ZM578.6,304.4H608.4V332.3H578.6ZM418.4,62.3H468.4V85.4H418.4ZM368.3,85.4H418.4V108.5H368.3ZM418.4,85.4H468.4V108.5H418.4ZM368.3,124.4H418.4V159.6H368.3ZM368.3,159.6H418.4V194.7H368.3ZM368.3,213.4H401.7V235.3H368.3ZM368.3,235.3H401.7V257.2H368.3ZM401.7,235.3H435V257.2H401.7ZM418.4,302.7H468.4V332.3H418.4ZM490,62.3H525.9V113.3H490ZM577.8,62.3H608V113.3H577.8ZM570.2,221.9H604.2V260.7H570.2ZM578.6,276.6H638.3V304.4H578.6ZM608.4,304.4H638.3V332.3H608.4Z"/><path class="cm2" d="M581.6,307.5H605.4V329.2H581.6ZM495.4,227.3H516.7V255.2H495.4ZM372,163.3H414.6V191H372ZM580.2,64.7H605.6V90.5H580.2ZM530.1,117.5H557.7V160.2H530.1ZM527.7,188.7H548.7V255.1H527.7ZM496.2,119.5H519.7V158.2H496.2ZM492.4,185.5H519.7V219.5H492.4ZM373.2,90.3H413.5V103.6H373.2ZM584,309.9H603V326.8H584ZM506.5,307.9H522.9V328.8H506.5ZM580.2,90.5H605.6V110.9H580.2ZM424.7,309H462.1V326H424.7ZM375,166.3H411.6V187.9H375ZM422.3,89.4H464.4V104.5H422.3ZM375.3,92.4H411.3V101.5H375.3ZM500,123.3H516V154.4H500ZM582.4,117.9H603.5V159.8H582.4ZM609.3,188.2H633.2V216.8H609.3ZM610.5,115.8H635.8V161.9H610.5ZM530.1,191.1H546.3V252.7H530.1ZM376.7,93.8H409.9V100H376.7ZM502.5,125.9H513.4V151.8H502.5ZM587.2,313H599.8V323.7H587.2ZM437.8,216.1H465.7V232.6H437.8ZM531.2,282.7H556.5V298.3H531.2ZM498.4,230.3H513.7V252.3H498.4ZM393.1,278.8H412.6V297H393.1ZM496.1,282.7H531.2V298.3H496.1ZM405.5,239.1H431.3V253.4H405.5ZM378,169.2H408.7V185H378ZM581.7,66.2H604.2V89H581.7ZM533.6,121H554.2V156.7H533.6ZM585.7,121.3H600.1V156.4H585.7ZM613.1,192H629.4V213H613.1ZM444.2,164H464V190.2H444.2ZM501.7,66.8H514.3V108.8H501.7ZM584.3,282.4H632.5V298.7H584.3ZM440.4,218.8H463.1V230H440.4ZM496,189.1H516.1V215.9H496ZM374.7,68.7H411.9V79H374.7ZM371.3,305.7H415.3V329.2H371.3ZM533.3,194.3H543.1V249.5H533.3ZM615.7,194.6H626.8V210.4H615.7ZM437.6,237.8H465.9V254.6H437.6ZM372.7,128.8H414V155.2H372.7ZM396,281.7H409.7V294.1H396ZM588,123.6H597.8V154.1H588ZM427.2,311.6H459.6V323.4H427.2ZM500,231.9H512.1V250.6H500ZM589.6,125.1H596.2V152.6H589.6ZM423.4,67.3H463.4V80.4H423.4ZM611.7,307.7H635.1V329.1H611.7ZM612.4,117.7H633.9V160H612.4ZM442.2,220.6H461.3V228.2H442.2ZM375.1,309.5H411.5V325.5H375.1ZM586.9,285H629.9V296.1H586.9ZM398,283.7H407.8V292.1H398ZM443.4,221.8H460.1V227H443.4ZM399.4,285H406.4V290.8H399.4ZM424.9,92H461.9V101.9H424.9ZM376.4,70.4H410.3V77.3H376.4ZM376.9,133H409.8V151H376.9ZM493.4,307.9H506.5V328.8H493.4ZM536.9,124.3H550.9V153.4H536.9ZM498.3,191.5H513.8V213.6H498.3ZM425.5,69.4H461.3V78.3H425.5ZM440.3,240.5H463.2V252H440.3ZM377.6,312.1H409V322.9H377.6ZM588.7,286.7H628.1V294.3H588.7ZM615.7,121H630.6V156.7H615.7ZM379.4,313.8H407.3V321.2H379.4ZM589.9,288H626.9V293.1H589.9ZM615.1,311.1H631.6V325.6H615.1ZM379.8,135.9H406.9V148.1H379.8ZM612.2,84.3H634.1V109.1H612.2ZM377.5,71.5H409.2V76.2H377.5ZM381.7,137.8H404.9V146.1H381.7ZM442.1,242.4H461.4V250.1H442.1ZM423.9,130H462.9V154H423.9ZM422.8,164H444.2V190.2H422.8ZM372.9,218.1H397V230.6H372.9ZM534.7,286.2H553V294.8H534.7ZM426.9,70.8H459.9V76.9H426.9ZM617.4,313.4H629.3V323.3H617.4ZM443.3,243.6H460.1V248.9H443.3ZM619,315H627.7V321.7H619ZM529.9,308.1H559V328.7H529.9ZM408.1,219.8H428.7V228.9H408.1ZM533.2,311.4H555.7V325.4H533.2ZM374,278.8H393.1V297H374ZM535.5,313.6H553.5V323.1H535.5ZM373.7,240.8H396.2V251.7H373.7ZM426,132.1H460.7V151.9H426ZM498.5,285.1H528.7V295.9H498.5ZM537,315.1H552V321.6H537ZM530.8,67.1H557V108.5H530.8ZM610.2,227.8H632.3V254.7H610.2ZM612.2,66.5H634.1V84.3H612.2ZM376.9,281.7H390.2V294.1H376.9ZM420.9,275.7H465.9V300.1H420.9ZM581,225.9H593.5V256.7H581ZM535,71.3H552.8V104.3H535ZM378.9,283.7H388.2V292.1H378.9ZM613.7,231.4H628.8V251.2H613.7ZM380.2,285H386.9V290.8H380.2ZM424.8,279.6H462V296.2H424.8ZM537.8,74.2H550V101.4H537.8ZM427.5,133.6H459.3V150.4H427.5ZM616.1,233.8H626.4V248.8H616.1ZM539.8,76.1H548V99.5H539.8ZM427.5,282.2H459.3V293.6H427.5ZM617.8,235.4H624.7V247.1H617.8ZM429.3,284.1H457.5V291.8H429.3ZM580,186.1H594.4V218.9H580ZM582.3,188.4H592.1V216.6H582.3ZM583.9,190H590.6V215H583.9ZM584.9,191.1H589.5V214H584.9Z"/><rect class="hot" x="350" y="44" width="150" height="150"/><rect class="cr" x="680" y="44" width="300" height="300"/><path class="cb" d="M708.1,72.1H925.3V181.4H708.1ZM708.1,196.4H925.3V344H708.1ZM951.5,72.1H980V293.2H951.5ZM951.5,313.8H980V344H951.5Z"/><path class="cm" d="M716.6,80.6H816.7V126.8H716.6ZM816.7,204.9H916.9V275.1H816.7ZM816.7,275.1H916.9V344H816.7ZM960,182.7H980V284.7H960ZM960,322.2H980V344H960ZM816.7,80.6H916.9V126.8H816.7ZM716.6,126.8H816.7V173H716.6ZM816.7,126.8H916.9V173H816.7ZM716.6,204.9H816.7V275.1H716.6ZM716.6,275.1H816.7V344H716.6ZM960,80.6H980V182.7H960Z"/><path class="cm2" d="M724,282.6H809.2V337.9H724ZM972.4,195.1H980V272.3H972.4ZM964.8,327H980V344H964.8ZM726.3,136.5H807V163.2H726.3ZM730.1,288.6H803.2V331.9H730.1ZM824.7,134.7H908.9V165H824.7ZM730.6,140.8H802.7V159H730.6ZM979.9,202.6H980V264.8H979.9ZM733.5,143.7H799.8V156H733.5ZM735.9,294.5H797.3V326H735.9ZM868.4,284.1H907.9V336.4H868.4ZM972,334.3H980V344H972ZM729.4,93.4H803.8V113.9H729.4ZM725.3,213.6H808V266.4H725.3ZM826.8,90.6H906.8V116.7H826.8ZM829.9,139.9H903.7V159.8H829.9ZM732.7,96.7H800.6V110.6H732.7ZM733.8,222.1H799.5V257.9H733.8ZM976.6,338.9H980V344H976.6ZM830.9,94.8H902.6V112.5H830.9ZM739.5,227.8H793.8V252.2H739.5ZM734.9,98.9H798.3V108.4H734.9ZM743.4,231.7H789.9V248.3H743.4ZM827.9,216H905.7V264H827.9ZM825.7,284.1H868.4V336.4H825.7ZM833.8,97.6H899.8V109.7H833.8ZM832.1,220.2H901.5V259.7H832.1ZM835.1,223.2H898.5V256.8H835.1Z"/><path class="hotf" d="M902.8,181.8H910.9V185.1H902.8ZM892.2,181.8H900.3V185.1H892.2ZM849.8,181.8H857.9V185.1H849.8ZM839.2,181.8H847.3V185.1H839.2ZM828.6,181.8H836.7V185.1H828.6ZM786.2,181.8H794.2V185.1H786.2ZM775.6,181.8H783.6V185.1H775.6ZM754.3,181.8H762.4V185.1H754.3ZM743.7,181.8H751.8V185.1H743.7ZM722.5,181.8H730.6V185.1H722.5ZM743.7,192.7H751.8V196H743.7ZM764.9,192.7H773V196H764.9ZM775.6,192.7H783.6V196H775.6ZM796.8,192.7H804.8V196H796.8ZM807.4,192.7H815.4V196H807.4ZM839.2,192.7H847.3V196H839.2ZM860.4,192.7H868.5V196H860.4Z"/><path class="hotf" d="M890,73.5a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M874.8,73.5a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M798.4,73.5a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M783.2,73.5a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M737.4,73.5a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M737.4,180a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M783.2,180a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M844.2,180a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M706.5,126.8a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M706.5,160.7a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M920.9,143.8a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M920.9,126.8a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M920.9,92.8a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M783.2,197.8a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M737.4,197.8a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M706.5,233.5a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M706.5,283.4a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M706.5,333.3a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M920.9,316.7a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M920.9,300.1a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M920.9,266.8a3,3 0 1 0 6,0a3,3 0 1 0 -6,0M920.9,216.9a3,3 0 1 0 6,0a3,3 0 1 0 -6,0"/><path class="hoto" d="M906.3,73.5a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M860.5,73.5a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M814.7,73.5a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M768.9,73.5a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M723.1,73.5a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M723.1,180a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M768.9,180a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M814.7,180a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M860.5,180a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M906.3,180a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M707.5,92.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M707.5,143.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M921.9,160.7a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M921.9,109.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M906.3,197.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M860.5,197.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M814.7,197.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M768.9,197.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M723.1,197.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M707.5,216.9a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M707.5,266.8a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M707.5,316.7a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M921.9,333.3a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M921.9,283.4a2,2 0 1 0 4,0a2,2 0 1 0 -4,0M921.9,233.5a2,2 0 1 0 4,0a2,2 0 1 0 -4,0"/><text class="s-name" x="20" y="18">districts</text><text class="s-lbl-s" x="20" y="34">one cell, 1280 m</text><text class="s-name" x="350" y="18">blocks</text><text class="s-lbl-s" x="350" y="34">the outlined superblock, 320 m</text><text class="s-name" x="680" y="18">street</text><text class="s-lbl-s" x="680" y="34">the outlined quarter, 160 m</text><path class="w" d="M326,194h16m-5,-4l5,4l-5,4"/><path class="w" d="M656,194h16m-5,-4l5,4l-5,4"/></svg>
+        </div>
+        <figcaption>Cooked by the demo's own levels. In the last plan, dots are trees, rings are lamps and
+        bars are parked cars.</figcaption>
+      </figure>
+      <ul>
+        <li><b>Districts</b> draws nothing. It makes one point per superblock and decides what kind of place
+        it is, how wide its four major roads are, and whether the river runs through it.</li>
+        <li><b>Blocks</b> reads its superblock's point. It cuts the streets with a rule like the setbacks
+        above, then lots, buildings and windows. The superblock outlined here has 22,760 panes.</li>
+        <li><b>Street</b> reads the finished blocks, buildings and panes, and adds what you only see up
+        close: window sills, shopfront frames, lamps, trees, parked cars.</li>
+      </ul>
+      <p>A <code>World</code> always cooks the parent first, and hands the child whatever the parent declared
+      as an output. The README has <a href="https://github.com/C4RL05/pcg-ts#hierarchical-streaming">a complete
+      <code>World</code> to start from</a>. The blocks level picks up its plan like this:</p>
+      <div class="codeblock"><pre><code>bind(graph, ctx) {
+  const { min, max } = xzCell(ctx);
+  graph.setSeed(ctx.seed);
+  <span class="c">// "plan" is a dataInput node: it takes the parent's sixteen points.</span>
+  graph.setParam(plan, "items", ctx.parent?.outputs["plan"] ?? []);
+  <span class="c">// "mine" is a filterByBounds node: it keeps the one inside this cell.</span>
+  graph.setParam(mine, "boundsMin", [min[0], -1, min[1]]);
+  graph.setParam(mine, "boundsMax", [max[0], 1, max[1]]);
+}</code></pre></div>
+      <p>The street level never works out where a building is. It puts a sill under a pane it was given, so
+      the sill and the pane cannot disagree.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">Neighbours</p>
+      <h2 id="one-road" data-toc="One road, two cells">How two cells agree on one road</h2>
+    </div>
+    <div class="sec-body">
+      <p>A superblock builds out to the centre of the road on each side, so every major road is made of two
+      halves from two cells. The cells never talk to each other, and either one may be cooked first.</p>
+      <figure>
+        <div class="plate">
+          <svg viewBox="0 0 1000 316" role="img" aria-label="Plans of two neighbouring superblocks, drawn slightly apart. Each has its own half of the avenue between them, with matching lane dashes, and both halves measure 15 metres. Beside each, a side street opens onto the avenue, with no parked car across its mouth."><rect class="cr" x="20" y="40" width="460" height="230"/><path class="cb" d="M43.3,40H405V133.3H43.3ZM20,173.3H77.8V270H20ZM117.8,173.3H405V270H117.8Z"/><path class="cm" d="M65.8,40H382.5V110.8H65.8ZM20,195.8H55.3V270H20ZM140.3,195.8H261.4V270H140.3ZM261.4,195.8H382.5V270H261.4Z"/><path class="mk" d="M477.8,40H479.1V270H477.8ZM458.4,242.3H459.6V257.8H458.4ZM458.4,197H459.6V212.5H458.4ZM458.4,151.6H459.6V167.1H458.4ZM458.4,106.3H459.6V121.8H458.4ZM458.4,61H459.6V76.5H458.4ZM440.3,242.3H441.5V257.8H440.3ZM440.3,197H441.5V212.5H440.3ZM440.3,151.6H441.5V167.1H440.3ZM440.3,106.3H441.5V121.8H440.3ZM440.3,61H441.5V76.5H440.3ZM422.2,242.3H423.4V257.8H422.2ZM422.2,197H423.4V212.5H422.2ZM422.2,151.6H423.4V167.1H422.2ZM422.2,106.3H423.4V121.8H422.2ZM422.2,61H423.4V76.5H422.2ZM20,152.7H32.1V153.8H20ZM54.9,152.7H68.4V153.8H54.9ZM91.2,152.7H104.7V153.8H91.2ZM127.5,152.7H141V153.8H127.5ZM163.7,152.7H177.2V153.8H163.7ZM200,152.7H213.5V153.8H200ZM236.3,152.7H249.8V153.8H236.3ZM272.6,152.7H286.1V153.8H272.6ZM308.8,152.7H322.3V153.8H308.8ZM345.1,152.7H358.6V153.8H345.1ZM22.8,40H23.9V45.4H22.8ZM22.8,71.7H23.9V85.2H22.8ZM97.2,220.1H98.4V233.6H97.2ZM97.2,257.2H98.4V270H97.2Z"/><path class="car" d="M464.2,239.3H473.3V260.7H464.2ZM464.2,199.3H473.3V220.7H464.2ZM464.2,79.3H473.3V100.7H464.2ZM464.2,40H473.3V60.7H464.2ZM446.7,239.3H455.8V260.7H446.7ZM446.7,119.3H455.8V140.7H446.7ZM446.7,40H455.8V60.7H446.7ZM407,199.3H416V220.7H407Z"/><rect class="cr" x="520" y="40" width="460" height="230"/><path class="cb" d="M595,40H980V116.4H595ZM595,156.4H980V270H595Z"/><path class="cm" d="M617.5,40H884.6V93.9H617.5ZM884.6,40H980V93.9H884.6ZM617.5,178.9H884.6V270H617.5ZM884.6,178.9H980V270H884.6Z"/><path class="mk" d="M520.9,40H522.2V270H520.9ZM540.4,61H541.6V76.5H540.4ZM540.4,106.3H541.6V121.8H540.4ZM540.4,151.6H541.6V167.1H540.4ZM540.4,197H541.6V212.5H540.4ZM540.4,242.3H541.6V257.8H540.4ZM558.5,61H559.7V76.5H558.5ZM558.5,106.3H559.7V121.8H558.5ZM558.5,151.6H559.7V167.1H558.5ZM558.5,197H559.7V212.5H558.5ZM558.5,242.3H559.7V257.8H558.5ZM576.6,61H577.8V76.5H576.6ZM576.6,106.3H577.8V121.8H576.6ZM576.6,151.6H577.8V167.1H576.6ZM576.6,197H577.8V212.5H576.6ZM576.6,242.3H577.8V257.8H576.6ZM641.4,135.9H654.9V137H641.4ZM677.8,135.9H691.3V137H677.8ZM714.2,135.9H727.7V137H714.2ZM750.5,135.9H764V137H750.5ZM786.9,135.9H800.4V137H786.9ZM823.3,135.9H836.8V137H823.3ZM859.6,135.9H873.1V137H859.6ZM896,135.9H909.5V137H896ZM932.4,135.9H945.9V137H932.4ZM968.7,135.9H980V137H968.7Z"/><path class="car" d="M526.7,119.3H535.8V140.7H526.7ZM544.2,159.3H553.3V180.7H544.2ZM544.2,199.3H553.3V220.7H544.2ZM584,199.3H593V220.7H584ZM584,239.3H593V260.7H584Z"/><path class="s-dim" d="M405,284v8M480,284v8M405,288H480"/><text class="s-ok" x="442.5" y="306" text-anchor="middle">15 m</text><path class="s-dim" d="M520,284v8M595,284v8M520,288H595"/><text class="s-ok" x="557.5" y="306" text-anchor="middle">15 m</text><text class="s-name" x="20" y="18">superblock -1, 0</text><text class="s-lbl-s" x="20" y="34">plan from district cell -1, 0</text><text class="s-name" x="520" y="18">superblock 0, 0</text><text class="s-lbl-s" x="520" y="34">plan from district cell 0, 0</text></svg>
+        </div>
+        <figcaption>One avenue, pulled apart at its centre line. Cars are green.</figcaption>
+      </figure>
+      <p>They agree because the width is drawn from the road, not from the cell. Roads are numbered across
+      the city: the road at x = 0 is line 0, the next is line 1. Both superblocks ask for the width of the same
+      line, so both get the same answer. Outside the centre an avenue narrows, and that is judged at the middle
+      of the edge they share.</p>
+      <div class="codeblock"><pre><code>randomFrom(line, "x")          <span class="c">// the same number wherever this line is asked about</span>
+graph.setSeed(ctx.worldSeed)   <span class="c">// districts: one seed for the whole city, not one per cell</span></code></pre></div>
+      <p>The second line matters as much as the first. A random draw also depends on the graph's seed and on
+      the node that makes it, so the districts graph uses the city's seed in every cell, and one node writes all
+      four widths. Checked over 1,408 shared roads in four cities, the two sides always matched. With a seed per cell
+      instead, 19 of them did not.</p>
+      <p>Cars come from their line, lane and place in the lane, so a car that leaves one superblock enters the
+      next. They use noise seeded by the city rather than <code>randomFrom</code>, because the blocks graph has a
+      new seed in every cell.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">What goes where</p>
+      <h2 id="what-goes-where" data-toc="What goes where">Shops at the bottom, no cars in the way</h2>
+    </div>
+    <div class="sec-body">
+      <figure class="shot">
+        <img src="city/street.jpg" width="1720" height="968" loading="lazy" alt="An avenue seen from above the traffic. Shopfronts with coloured signs line the ground floors, under plain office storeys. A side street opens on the left, with cars parked before and after its mouth and none across it." />
+      </figure>
+      <ul>
+        <li><b>Shops need the ground.</b> A wall gets a tall ground storey only if its box starts at street
+        level: <code>box("y0") &lt; 1</code>. The upper tiers of a tower never do, so they get windows all the
+        way down.</li>
+        <li><b>Side streets keep their ends clear.</b> The row of parking spaces is cut as 7 metres, spaces,
+        7 metres. The end pieces have an empty label, which makes them gaps.</li>
+        <li><b>Major roads keep the openings clear.</b>
+        <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#samplenearestpoint"><code>sampleNearestPoint</code></a> measures how far each parked car
+        is from the nearest side street, and cars too close are dropped.</li>
+      </ul>
+      <p>Few things here have to compete for space, because most were cut from a space of their own. When your props can
+      overlap, give each one a box and a priority:
+      <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#pruneboxes"><code>pruneBoxes</code></a> keeps the more important of two that collide, and
+      <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/nodes.md#boxcontact"><code>boxContact</code></a> tells you whether a box touches anything in another
+      set. The demo uses neither. To see them at work, open the graph that fits
+      <a href="../editor/?graph=basics-claim-a-wall">cabinets, pipes and signs on one wall</a>
+      (<code>pruneBoxes</code>) or the one that draws a
+      <a href="../editor/?graph=examples-floorplan">floor plan</a> (<code>boxContact</code>).</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <p class="eyebrow">The rest</p>
+      <h2 id="limits" data-toc="Page and limits">What the page does, and what the city cannot do</h2>
+    </div>
+    <div class="sec-body">
+      <p>The graphs decide what stands where and what colour it is. The page does the rest: the sky, sun, haze
+      and water, the lit windows and the glazing bars in them, the tree, car and lamp models, and the moving
+      traffic. Far away it draws only plain building shapes, and a shader paints the windows on.</p>
+      <ul>
+        <li>Major roads lie on a 320 metre grid. There are no curved or diagonal avenues.</li>
+        <li>Buildings are boxes, with pitched roofs on the houses. They have no insides.</li>
+        <li>A superblock cannot see its neighbour's buildings, only the plan they share.</li>
+        <li>Cars on a road repeat every 160 metres, and they never turn.</li>
+        <li>A dense superblock takes real time: about 85 milliseconds for the one above, in Node on a fast
+        desktop. The page spreads that over several frames.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Next</p>
+    <h2 id="where-to-go-from-here" data-toc="Next">Where to go from here</h2>
+    <p>The demo's source is <a href="https://github.com/C4RL05/pcg-ts/blob/main/demos/city">demos/city</a>. Two small graphs show
+    <code>applyRules</code>, and both open in the editor: <a href="../editor/?graph=basics-apply-rules">three
+    small facades</a> and
+    <a href="../editor/?graph=examples-facade">a wall halved until its pieces are small</a>.</p>
+    <p><a href="../index.html">&larr; back to the landing page</a></p>
+  </section>
+</main>
+</div>
+
+<footer>
+  <div class="wrap" style="display:flex; flex-wrap:wrap; gap:8px 28px;">
+    <span>PCG-TS <!--pcg:version-->v0.19.0<!--/pcg:version--></span>
+    <span>MIT license</span>
+    <a href="../manual.html">user manual</a>
+    <a href="../architecture.html">architecture</a>
+    <a href="../roadmap.html">roadmap</a>
+    <a href="../gallery.html">corpus gallery</a>
+    <a href="https://github.com/C4RL05/pcg-ts">github.com/C4RL05/pcg-ts</a>
+    <span>ESM · TypeScript strict · three.js optional</span>
+  </div>
+</footer>
+
+<!-- The twelve tracks, drawn over the page, for checking that a new
+     figure lines up with the column the prose is set in. Hidden until
+     the script below is asked for it by `?grid` or the `g` key. -->
+<div class="grid-guide" aria-hidden="true"><div class="wrap"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></div>
+
+<script>
+(() => {
+  // `g` toggles the grid; `?grid` opens with it up. Ignored while a field
+  // has focus, for the same reason the racetrack guide ignores it.
+  const root = document.documentElement;
+  let note = null;
+  function show(on) {
+    root.classList.toggle("show-grid", on);
+    if (on && note === null) {
+      note = document.createElement("div");
+      note.className = "grid-note";
+      // MEASURED off a track, not read off the property: a custom
+      // property returns the token it was written as, so reading --track
+      // hands back the calc() rather than the px it comes to.
+      const cell = document.querySelector(".grid-guide span");
+      const track = Math.round(cell.getBoundingClientRect().width * 10) / 10;
+      const gutter = getComputedStyle(document.querySelector(".grid-guide .wrap")).columnGap;
+      note.textContent = `12 x ${track}px · gutter ${gutter} · prose 9 · g to hide`;
+      document.body.appendChild(note);
+    }
+    if (note !== null) note.style.display = on ? "" : "none";
+  }
+  if (new URLSearchParams(location.search).has("grid")) show(true);
+  addEventListener("keydown", (e) => {
+    const t = e.target;
+    const typing = t instanceof HTMLElement &&
+      (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "g" || e.key === "G") show(!root.classList.contains("show-grid"));
+  });
+})();
+</script>
+</body>
+</html>
+

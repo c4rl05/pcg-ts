@@ -37,6 +37,7 @@ export const SITE_PAGES = [
   "guides/racetrack.html",
   "guides/lanterns.html",
   "guides/eiffel.html",
+  "guides/city.html",
 ] as const;
 
 /* ------------------------------------------------------------------ *
