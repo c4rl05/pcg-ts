@@ -138,6 +138,40 @@ scene.add(water);
 const painted = new MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
 
 /**
+ * A FACADE IS AVERAGED OVER THE PIXEL, NOT SAMPLED AT ITS CENTRE. It is a
+ * grid, and a grid sampled once a pixel turns to moiré as soon as its bars
+ * are thinner than one. So the grids of the two window shaders are overlaps
+ * of lengths: how much of this pixel's footprint is glass, and whose lamp is
+ * behind it. Doors and shopfronts are few and large, and keep plain edges.
+ */
+const FOOTPRINT = /* glsl */ `
+  // How far a coordinate runs across one pixel.
+  float span(float x) { return max(length(vec2(dFdx(x), dFdy(x))), 1e-3); }
+  // The length that [a, b] and [lo, hi] share.
+  float overlap(float a, float b, float lo, float hi) { return max(0.0, min(b, hi) - max(a, lo)); }
+  // The share of a footprint w wide about x that the bars [lo, hi] of every unit cell cover.
+  // Past half a cell a pixel the bars cannot be drawn at all, only their mean.
+  float bars(float x, float w, float lo, float hi) {
+    float a = x - 0.5 * w; float b = x + 0.5 * w;
+    float ia = floor(a) * (hi - lo) + clamp(fract(a) - lo, 0.0, hi - lo);
+    float ib = floor(b) * (hi - lo) + clamp(fract(b) - lo, 0.0, hi - lo);
+    return mix(clamp((ib - ia) / w, 0.0, 1.0), hi - lo, smoothstep(0.35, 0.65, w));
+  }
+  // Of the glass a footprint sees, the share that belongs to the cell after the one it begins in.
+  float spill(float x, float w, float lo, float hi) {
+    float a = x - 0.5 * w; a -= floor(a);
+    float g0 = overlap(a, a + w, lo, hi); float g1 = overlap(a, a + w, 1.0 + lo, 1.0 + hi);
+    return g1 / max(g0 + g1, 1e-5);
+  }
+  // The lit share of a footprint, going over to how many windows are lit at all once many share a pixel.
+  float litShare(float lit, float expected, float w) { return mix(lit, clamp(expected, 0.0, 1.0), smoothstep(1.5, 4.0, w)); }
+  // Mixed as the screen mixes the samples of a pixel: after the colours are encoded, not before.
+  vec3 blend(vec3 a, vec3 b, float t) {
+    return pow(mix(pow(max(a, 0.0), vec3(1.0 / 2.2)), pow(max(b, 0.0), vec3(1.0 / 2.2)), t), vec3(2.2));
+  }
+`;
+
+/**
  * The long view's walls. A far superblock carries no panes, so its
  * material draws the grid a pane would have made: storeys by height, bays
  * along whichever way the wall runs, anchored to the world. How much of a
@@ -157,33 +191,50 @@ distant.onBeforeCompile = (shader) => {
   shader.fragmentShader = shader.fragmentShader
     .replace(
       "#include <common>",
-      "#include <common>\nvarying vec3 vCityPos; varying vec3 vCityN; varying vec2 vCityPane; uniform float uCityNight; uniform vec3 uCityGlass; uniform vec3 uCityFrame;\n" +
-        "float cityHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }",
+      /* glsl */ `#include <common>
+      varying vec3 vCityPos; varying vec3 vCityN; varying vec2 vCityPane;
+      uniform float uCityNight; uniform vec3 uCityGlass; uniform vec3 uCityFrame;
+      ${FOOTPRINT}
+      float cityHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      // How often 0.45 of one draw and 0.55 of another come to less than c.
+      float bothUnder(float c) {
+        c = clamp(c, 0.0, 1.0);
+        return c < 0.45 ? c * c / 0.495 : c < 0.55 ? (c - 0.225) / 0.55 : 1.0 - (1.0 - c) * (1.0 - c) / 0.495;
+      }`,
     )
     .replace(
-      "#include <color_fragment>",
-      "#include <color_fragment>\n" +
-        "float cityLit = 0.0; float cityLamp = 0.0; vec3 cityPane = vec3(0.0);\n" +
-        "if (vCityPane.x > 0.01 && abs(vCityN.y) < 0.5 && vCityPos.y > 4.5) {\n" +
-        "  float along = abs(vCityN.x) > 0.5 ? vCityPos.z : vCityPos.x;\n" +
-        "  vec2 cell = vec2(floor(along / 3.0), floor(vCityPos.y / 3.6));\n" +
-        "  vec2 f = vec2(fract(along / 3.0), fract(vCityPos.y / 3.6));\n" +
-        "  float win = step(abs(f.x - 0.5), vCityPane.x * 0.5) * step(abs(f.y - 0.55), vCityPane.y * 0.5);\n" +
-        "  float cover = mix(win, vCityPane.x * vCityPane.y, smoothstep(1.0, 2.6, fwidth(along / 3.0) + fwidth(vCityPos.y / 3.6)));\n" +
-        "  diffuseColor.rgb *= 1.0 - cover;\n" +
-        "  cityPane = mix(uCityGlass, uCityFrame, vCityPane.x < 0.99 ? 0.24 : 0.0) * cover;\n" +
-        // The near panes' own hours, by the same two hashes of the same ground.
-        "  float district = cityHash(floor(vCityPos.xz / 70.0));\n" +
-        "  float building = cityHash(floor(vCityPos.xz / 23.0) + 17.0);\n" +
-        "  float r = cityHash(cell + floor(vCityPos.xz / 23.0));\n" +
-        "  if (vCityPane.x > 0.99) r = mix(r, cityHash(vec2(cell.y, building * 91.0)), 0.55);\n" +
-        "  cityLamp = cityHash(cell.yx + 3.0);\n" +
-        "  cityLit = win * step(r, uCityNight * 0.6 * (0.35 + 0.75 * district + 0.5 * building * building)) * step(0.05, uCityNight);\n" +
-        "}",
-    )
-    .replace(
-      "#include <emissivemap_fragment>",
-      "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityPane * (1.0 - cityLit) + cityLit * mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.84, 0.56), cityLamp) * (vCityPane.x > 0.99 ? 0.72 : 0.5);",
+      "#include <opaque_fragment>",
+      /* glsl */ `#include <opaque_fragment>
+      vec2 at = vec2((abs(vCityN.x) > 0.5 ? vCityPos.z : vCityPos.x) / 3.0, vCityPos.y / 3.6);
+      vec2 cityW = vec2(span(at.x), span(at.y));
+      // A factor and not a branch: a derivative taken under one is wrong along its edge.
+      float glazed = step(0.01, vCityPane.x) * step(abs(vCityN.y), 0.5) * step(4.5, vCityPos.y);
+      bool ribbon = vCityPane.x > 0.99;
+      vec2 lo = vec2(0.5, 0.55) - 0.5 * vCityPane; vec2 hi = lo + vCityPane;
+      float cover = bars(at.x, cityW.x, lo.x, hi.x) * bars(at.y, cityW.y, lo.y, hi.y);
+      // The near panes' own hours, by the same two hashes of the same ground.
+      float district = cityHash(floor(vCityPos.xz / 70.0));
+      float building = cityHash(floor(vCityPos.xz / 23.0) + 17.0);
+      float chance = uCityNight * 0.6 * (0.35 + 0.75 * district + 0.5 * building * building);
+      // The four windows a pixel can touch, each by its share of the glass.
+      vec2 first = floor(at - 0.5 * cityW);
+      vec2 over = vec2(spill(at.x, cityW.x, lo.x, hi.x), spill(at.y, cityW.y, lo.y, hi.y));
+      float lit = 0.0; float rows = 0.0;
+      for (int j = 0; j < 2; j++) {
+        float row = first.y + float(j);
+        float rowPart = j == 0 ? 1.0 - over.y : over.y;
+        float plate = cityHash(vec2(row, building * 91.0));
+        rows += rowPart * (ribbon ? clamp((chance - 0.55 * plate) / 0.45, 0.0, 1.0) : chance);
+        for (int i = 0; i < 2; i++) {
+          float r = cityHash(vec2(first.x + float(i), row) + floor(vCityPos.xz / 23.0));
+          lit += step(ribbon ? mix(r, plate, 0.55) : r, chance) * rowPart * (i == 0 ? 1.0 - over.x : over.x);
+        }
+      }
+      float all = ribbon ? bothUnder(chance) : chance;
+      float on = litShare(lit, mix(rows, all, smoothstep(1.5, 4.0, cityW.y)), max(cityW.x, cityW.y)) * step(0.05, uCityNight);
+      vec3 lamp = mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.84, 0.56), cityHash(floor(at).yx + 3.0)) * 0.74;
+      vec3 pane = blend(blend(uCityGlass, lamp, on), uCityFrame, ribbon ? 0.0 : 0.24);
+      gl_FragColor.rgb = blend(gl_FragColor.rgb, pane, cover * glazed);`,
     );
 };
 
@@ -239,9 +290,25 @@ function makePaneMaterial(alongX: boolean): ShaderMaterial {
       flat varying vec3 vGlow; flat varying vec2 vSize;
       varying vec2 vUv; varying vec3 vWorld; varying float vDepth;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      ${FOOTPRINT}
       void main() {
         float kind = vGlow.z;
-        vec2 m = vUv * vSize;
+        // An edge pixel is shaded at its centre, which can be off the pane.
+        vec2 m = clamp(vUv, 0.0, 1.0) * vSize;
+        vec2 w = vec2(span(vUv.x), span(vUv.y)) * vSize;
+        // This pixel's footprint on the pane, and its size.
+        vec2 a = max(m - 0.5 * w, vec2(0.0)); vec2 b = min(m + 0.5 * w, vSize);
+        vec2 ab = max(b - a, vec2(1e-5));
+        // How much of a cell of this pane one pixel takes in.
+        float tiny = max(w.x / vSize.x, w.y / vSize.y);
+        float share = -1.0;
+        vec3 bay = vec3(-1.0);
+        #ifdef ALONG_X
+          float along = vWorld.x / 1.6;
+        #else
+          float along = vWorld.z / 1.6;
+        #endif
+        float alongW = span(along);
         float r = floor(vGlow.x * 1024.0) / 1024.0;
         float lamp = floor(vGlow.y * 1024.0) / 1024.0;
         float frame = 0.0;
@@ -249,18 +316,15 @@ function makePaneMaterial(alongX: boolean): ShaderMaterial {
         float chance = 0.7;
         if (kind > 0.5 && kind < 1.5) {
           // A curtain wall: one ribbon per storey, glazed in world-anchored bays.
-          #ifdef ALONG_X
-            float along = vWorld.x;
-          #else
-            float along = vWorld.z;
-          #endif
-          float c = floor(along / 1.6);
-          float f = fract(along / 1.6);
-          frame = step(f, 0.07);
+          tiny = alongW;
+          frame = bars(along, tiny, 0.0, 0.07);
           // Offices light in runs: a whole floor plate, or a few bays of one.
           float plate = hash(vec2(floor(vWorld.y / 3.0), r * 91.0));
-          r = mix(hash(vec2(c, r * 57.0)), plate, 0.55);
-          lamp = hash(vec2(floor(c / 3.0), plate * 13.0));
+          share = 0.55 * plate;
+          // The two bays a pixel can touch, each by its share of the glass; the larger share names the lamp.
+          float c = floor(along - 0.5 * tiny);
+          bay = vec3(mix(hash(vec2(c, r * 57.0)), plate, 0.55), mix(hash(vec2(c + 1.0, r * 57.0)), plate, 0.55), spill(along, tiny, 0.07, 1.0));
+          lamp = hash(vec2(floor((c + step(0.5, bay.z)) / 3.0), plate * 13.0));
           frameColor = vec3(0.16, 0.17, 0.19);
           chance = 0.62;
         } else if (kind > 3.5) {
@@ -289,10 +353,10 @@ function makePaneMaterial(alongX: boolean): ShaderMaterial {
           chance = 1.35;
         } else {
           // A punched window: frame, one mullion, one transom.
-          vec2 e = min(m, vSize - m);
-          frame = step(min(e.x, e.y), 0.08);
-          frame = max(frame, step(abs(m.x - vSize.x * 0.5), 0.03));
-          frame = max(frame, step(abs(m.y - vSize.y * 0.62), 0.025));
+          float mx = vSize.x * 0.5; float my = vSize.y * 0.62;
+          float gx = overlap(a.x, b.x, 0.08, mx - 0.03) + overlap(a.x, b.x, mx + 0.03, vSize.x - 0.08);
+          float gy = overlap(a.y, b.y, 0.08, my - 0.025) + overlap(a.y, b.y, my + 0.025, vSize.y - 0.08);
+          frame = 1.0 - gx * gy / (ab.x * ab.y);
           chance = 0.6;
         }
         // Whole neighbourhoods keep different hours and different lamps.
@@ -300,7 +364,9 @@ function makePaneMaterial(alongX: boolean): ShaderMaterial {
         float building = hash(floor(vWorld.xz / 23.0) + 17.0);
         if (kind < 1.5) chance *= 0.35 + 0.75 * district + 0.5 * building * building;
         lamp = fract(lamp * 0.6 + building * 0.4);
-        float on = step(r, uNight * chance) * step(0.05, uNight);
+        float odds = uNight * chance;
+        float lit = bay.x < 0.0 ? step(r, odds) : mix(step(bay.x, odds), step(bay.y, odds), bay.z);
+        float on = litShare(lit, share < 0.0 ? odds : (odds - share) / 0.45, tiny) * step(0.05, uNight);
         vec3 warm = mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.84, 0.56), lamp);
         warm = mix(warm, vec3(0.62, 0.8, 1.0), step(0.88, lamp));
         float bright = 0.8 + 0.35 * fract(lamp * 7.3);
@@ -316,8 +382,8 @@ function makePaneMaterial(alongX: boolean): ShaderMaterial {
           bright = 0.5 + 0.6 * fract(vGlow.x * 17.0);
           depth = 0.45 + 0.6 * vUv.y;
         }
-        vec3 col = mix(glass, warm * bright * depth, on);
-        col = mix(col, frameColor * uAmbient, frame);
+        vec3 col = blend(glass, warm * bright * depth, on);
+        col = blend(col, frameColor * uAmbient, frame);
         float fogF = smoothstep(uFogNear, uFogFar, vDepth);
         col = mix(col, uFogColor, fogF);
         gl_FragColor = vec4(col, 1.0);
