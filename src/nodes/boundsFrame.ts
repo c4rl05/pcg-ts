@@ -598,9 +598,17 @@ function pivotFix(reads: readonly PlaceRead[]): { readonly pivot: string; readon
     pivot: vec,
     fix:
       `To move each point into its box, use pivotBox with pivot ${vec}${read}.${splitNote}${scaledNote}${others} ` +
-      `pivotBox moves P to that point and re-expresses the box about it, so the world box stays where it was. ${INSTANCE_TAIL}`,
+      `pivotBox moves P to that point and re-expresses the box about it, so the world box stays where it was. ${WORLD_CORNERS} ${INSTANCE_TAIL}`,
   };
 }
+
+/**
+ * For a graph older than local bounds: its corners are world coordinates,
+ * which a point away from the origin reads as offsets, so pivotBox would
+ * place the box at P plus where it belongs.
+ */
+const WORLD_CORNERS =
+  "If the corners were written as WORLD coordinates (an older graph), first set P to [0, 0, 0], and any rot and scale to their defaults, or pivotBox adds P a second time.";
 
 /** A refusal: what the node's `execute` throws and what `diagnoseGraph` reports. */
 export interface BoundsFrameFault {

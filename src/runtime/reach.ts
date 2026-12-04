@@ -45,14 +45,16 @@
  *   - The DERIVED-REACH nodes. `occlusionCull` and `pathCoverage` declare
  *     no radius param at all; theirs comes out of a ray fan and the
  *     bounding spheres of an upstream input, so it is a function of
- *     GEOMETRY rather than of params and no static read reaches it. So
+ *     GEOMETRY rather than of params and no static read reaches it.
+ *     `pruneBoxes` in mode `"localMaximum"` is the same: it reaches as far
+ *     as the boxes its points carry. So
  *     does `transferAttribute`, whose DEFAULT mapping caps nothing at
  *     all — see TRANSFER_MAPPING for why a node filed under "attributes",
  *     importing nothing from `src/spatial`, is the widest reach here.
  *
- * And two things no halo fixes, reported separately from any number:
- * `selfPrune` in its default `"greedy"` mode, and `occlusionCull` with a
- * `pushClearance` above 0. Both chain — this point survives because that
+ * And three things no halo fixes, reported separately from any number:
+ * `selfPrune` and `pruneBoxes` in their default `"greedy"` mode, and
+ * `occlusionCull` with a `pushClearance` above 0. Both chain — this point survives because that
  * neighbour did not, which happened because ITS neighbour did; this point
  * settled here because that one settled there — with no bound, so a cell
  * cannot reproduce the whole-region answer from ANY halo width. Those are
@@ -183,7 +185,7 @@ export interface NeighborReach {
   readonly unboundedCount: number;
   /**
    * Nodes that no halo width can make exact, whatever the halo is
-   * (`selfPrune` in `"greedy"` mode; `occlusionCull` above a
+   * (`selfPrune` and `pruneBoxes` in `"greedy"` mode; `occlusionCull` above a
    * `pushClearance` of 0). Widening is not the fix for these, so they are
    * not folded into {@link width}. Sampled the same way.
    */
@@ -236,13 +238,16 @@ const REACH_PARAM: Readonly<Record<string, string>> = {
  *
  * `occlusionCull` is here only for its NON-greedy setting; above a
  * `pushClearance` of 0 it is unpartitionable instead, and the walk decides
- * which before consulting this table.
+ * which before consulting this table. `pruneBoxes` likewise, for its
+ * "localMaximum" mode.
  */
 const DERIVED_REACH: Readonly<Record<string, string>> = {
   occlusionCull:
     'derives its query radius per point from the widest chord of its own ray fan plus the bounding-sphere radius of each candidate box and its push allowance, so the reach is a function of the INPUT GEOMETRY (its `scale` attribute) and not of any param; its own documentation puts the halo it needs at roughly lookAhead + pushMax, which is a number only the author can state',
   pathCoverage:
     "derives its query radius from hypot(spread, max(|near|, |far|)) plus the largest bounding-sphere radius among the boxes it is given, so the reach depends on upstream geometry and not on params alone; state the halo from the same expression using the largest box the level can produce",
+  pruneBoxes:
+    "compares each box with every box it could overlap, so its reach depends on the boxes the points carry and not on any param; state a halo of TWICE the farthest any box corner lies from its own point, in world units, with a positive margin added, for the largest box the level can produce",
 };
 
 /**
@@ -636,6 +641,21 @@ function walkGraph(
             clearance === undefined
               ? "culls with a pushClearance that is a Field, and above 0 this node is GREEDY — a pushed point avoids the points already settled, an unbounded chain no halo width covers. A varying field cannot be shown to return 0 at every point, so it is read as the greedy case; pass a plain 0, or a constant field of 0, if that is what it means"
               : `culls with pushClearance ${clearance}, above 0, which makes this node GREEDY — a pushed point avoids the points already settled, which settled around THEIR neighbours, an unbounded chain that no halo width covers (its own documentation says so). Set pushClearance to 0, whose verdicts depend on the sight input alone and are exact from a halo of about lookAhead + pushMax, or cull outside the streamed level`,
+        });
+        continue;
+      }
+    }
+    if (type === "pruneBoxes") {
+      // selfPrune's chain, below, decided by boxes: greedy is a blocker and
+      // "localMaximum" a derived reach.
+      const modeValue = paramOf("mode");
+      const mode = typeof modeValue === "string" ? modeValue : "greedy";
+      if (mode === "greedy") {
+        addGap(acc, "unpartitionable", {
+          node: id,
+          type,
+          param: "mode",
+          why: 'prunes boxes in mode "greedy", whose decisions chain from neighbour to neighbour with no bound, so no halo width reproduces the answer an unstreamed cook gives; set mode to "localMaximum", which decides each box from the boxes it overlaps alone and is exact at a halo of twice the farthest any box corner (positive margin added) lies from its own point, or move the prune out of the streamed level into a single unpartitioned cook',
         });
         continue;
       }

@@ -62,6 +62,10 @@ cooking (`pcg-ts/worker`) and the shipped primitive vocabulary
 (`pcg-ts/primitives`) are each optional and each its own import — the
 core never reaches for a renderer or a GPU on its own.
 
+Cooking in workers with node types of your own takes a small worker module
+that registers them: see
+[Custom nodes in workers](./docs/authoring.md#custom-nodes-in-workers).
+
 ## In the browser
 
 All of this runs in a browser. Nothing to check out, nothing to build.
@@ -1178,7 +1182,7 @@ what the rules add.
 has its own chapter above.
 
 A recipe that is only one cook of one graph is not a demo here; it is
-one of the 109 files in `graphs/`, cooked by `pcg cook`, rendered by
+one of the 110 files in `graphs/`, cooked by `pcg cook`, rendered by
 `npm run preview`, editable in the editor, and pictured in [the
 gallery](https://c4rl05.github.io/pcg-ts/gallery.html). All of it runs
 locally from one vite server:

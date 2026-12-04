@@ -1,14 +1,15 @@
 /**
  * Filtering nodes: keep or drop points by density, bounds, attribute
- * comparisons, minimum mutual distance, or project them onto a plane.
+ * comparisons, minimum mutual distance, overlap of the boxes they carry, or
+ * project them onto a plane.
  *
  * Every POINT filter here rebuilds the point domain from the survivors,
  * and by DEFAULT (`topology "drop"`) the topology describing the points
  * that are gone goes with it — all of it, touched primitives and untouched
  * alike. `topology "keep"` is the opt-in that drops only the primitives
  * which actually lose a point; it is one shared param, one shared guard
- * and one shared rebuild ({@link rebuildFiltered}) across all five,
- * because five filters disagreeing about whether a network survives them
+ * and one shared rebuild ({@link rebuildFiltered}) across all of them,
+ * because point filters disagreeing about whether a network survives them
  * is the same class of bug as two boxes disagreeing about a face.
  * {@link filterPrimitivesByBounds} and {@link filterPrimitivesByAttribute}
  * come at it from the other side, filtering the PRIMITIVE domain and
@@ -33,13 +34,26 @@ import { pointIdentities } from "../data/identity.js";
 import { makeGeometryItem, type ParamSchema } from "../graph/index.js";
 import { hashCombine, hashFloat } from "../random/index.js";
 import { type PositionView, UniformGrid } from "../spatial/index.js";
+import {
+  type BoxTable,
+  BoxTree,
+  OVERLAP,
+  type TestedBoxes,
+  buildBoxes,
+  exclusionKeys,
+  lessRounding,
+  pairMeets,
+  testedBoxes,
+} from "./boxTable.js";
 import { standardNode } from "./registry.js";
 import {
+  CANCEL_STRIDE,
   type FieldParam,
   cellSizeFromClaims,
   gatherPoints,
   gatherPrimitives,
   readComp,
+  requireFinitePlainParam,
   requireGeometry,
   requireScalarColumn,
   requireVec3Column,
@@ -68,6 +82,9 @@ import type {
   ProjectToPlaneInputs,
   ProjectToPlaneOutputs,
   ProjectToPlaneParams,
+  PruneBoxesInputs,
+  PruneBoxesOutputs,
+  PruneBoxesParams,
   SelfPruneInputs,
   SelfPruneOutputs,
   SelfPruneParams,
@@ -82,6 +99,7 @@ export type {
   FilterPrimitivesByAttributeParams,
   FilterPrimitivesByBoundsParams,
   ProjectToPlaneParams,
+  PruneBoxesParams,
   SelfPruneParams,
 } from "./params.generated.js";
 
@@ -119,10 +137,10 @@ function filterScalarColumn(
 }
 
 /**
- * The `topology` param, ONE object shared verbatim by all five point
- * filters (the registry copies every schema it is handed, so sharing is
- * safe). Five nodes making one decision must not be able to describe it
- * five ways — the same reason {@link insideBoxPredicate} is one predicate
+ * The `topology` param, ONE object shared verbatim by every point
+ * filter here (the registry copies every schema it is handed, so sharing is
+ * safe). Nodes making one decision must not be able to describe it
+ * differently — the same reason {@link insideBoxPredicate} is one predicate
  * and {@link requireUnreferencedPointsRule} is one guard.
  */
 const TOPOLOGY_PARAM: ParamSchema = {
@@ -137,7 +155,7 @@ const TOPOLOGY_PARAM: ParamSchema = {
  * Returns whether the surviving primitives are KEPT; see
  * {@link requireUnreferencedPointsRule}, whose reasoning this shares. A
  * param's `enum` is metadata for an editor, not a runtime guard, so the
- * value is checked here rather than defaulted through an `else` — five
+ * value is checked here rather than defaulted through an `else` —
  * filters silently disagreeing about whether a network survives them is
  * exactly the drift the shared schema above exists to prevent.
  */
@@ -153,7 +171,7 @@ function requireTopologyRule(nodeType: string, value: string): boolean {
 }
 
 /**
- * THE rebuild every point filter ends on, so the five cannot drift on what
+ * THE rebuild every point filter ends on, so they cannot drift on what
  * a filtered geometry IS.
  *
  * `keep` is ascending and distinct — every caller here fills it by walking
@@ -1320,8 +1338,8 @@ function selfPruneScalar(
 }
 
 /**
- * The survival ORDER, defined once because both of {@link selfPrune}'s
- * rules settle every contest by it: `priority` DESCENDING, ties to the
+ * The survival ORDER, defined once because both rules of {@link selfPrune}
+ * and of {@link pruneBoxes} settle every contest by it: `priority` DESCENDING, ties to the
  * LOWER point identity, and — only between points that are
  * indistinguishable, or whose identities collide — the lower index.
  * Negative when `a` wins, and never 0 for two different points, so it is a
@@ -1344,6 +1362,21 @@ function comparePruneOrder(
   // A difference of two equal infinities is NaN, which is falsy, so equal
   // infinite ranks fall through to the identity like any other tie.
   return (rank === undefined ? 0 : rank[b] - rank[a]) || ident[a] - ident[b] || a - b;
+}
+
+/**
+ * The `priority` column {@link comparePruneOrder} reads, or undefined where
+ * a plain number ties every point. NaN ranks lowest rather than poisoning
+ * the comparator.
+ */
+function pruneRanks(col: Column | undefined, n: number): Float64Array | undefined {
+  if (col === undefined) return undefined;
+  const rank = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = col.data[i];
+    rank[i] = v === v ? v : Number.NEGATIVE_INFINITY;
+  }
+  return rank;
 }
 
 /**
@@ -1515,7 +1548,7 @@ export const selfPrune = standardNode<SelfPruneParams, SelfPruneInputs, SelfPrun
   type: "selfPrune",
   category: "filter",
   description:
-    "Enforces a minimum distance between points, under one of two rules chosen by `mode`. The default 'greedy' considers points one at a time and keeps a point only when every already-kept point is at least minDistance away; it packs points densely, and it CANNOT BE SPLIT ACROSS CELLS — a point's fate depends on whether its neighbour survived, which depends on ITS neighbour, an unbounded chain that no halo width covers, so running it per cell in a partitioned or World cook silently produces survivors that differ with the cell size and seam pairs closer than minDistance (measured: 1.41 apart where 3 was asked for) that read as a rendering artifact rather than as this node. Use mode 'localMaximum' there: it decides each point from its immediate neighbours alone, which makes a halo of minDistance exactly sufficient, at the price of keeping fewer points. Both rules settle every contest the same way — `priority` DESCENDING (higher priority survives) with ties broken by the LOWER point IDENTITY, a hash of the point's stored position bits and its `seed` point attribute, NOT its array index. That is what makes the survivors a property of the points rather than of the order they arrived in: shuffle the input, filter something upstream, or derive the same region inside another cell's halo, and the same points survive. With priority left alone every point ties, so identity alone decides, and the result is a spatially unbiased thinning rather than the front-of-the-array-wins prune an index order gives. Points that are indistinguishable — same position AND same seed — fall back to the lower index, since nothing else separates them. Both params are field-capable: a field `minDistance` is a PER-POINT radius (scale-aware declutter — big trees claim more room than bushes), and a pair then conflicts when it is closer than the LARGER of the two radii, so no kept point ever has another kept point inside its own radius. Survivors always come out in ascending INPUT index order; priority chooses who survives, never the order of the output. Uses a uniform spatial grid, so it stays fast well beyond a few thousand points. Output is a point cloud of the survivors with all attributes carried — unless `topology` is set to 'keep', which also preserves every primitive ALL of whose points survived, renumbered onto them.",
+    "Enforces a minimum distance between points, under one of two rules chosen by `mode`. The default 'greedy' considers points one at a time and keeps a point only when every already-kept point is at least minDistance away; it packs points densely, and it CANNOT BE SPLIT ACROSS CELLS — a point's fate depends on whether its neighbour survived, which depends on ITS neighbour, an unbounded chain that no halo width covers, so running it per cell in a partitioned or World cook silently produces survivors that differ with the cell size and seam pairs closer than minDistance (measured: 1.41 apart where 3 was asked for) that read as a rendering artifact rather than as this node. Use mode 'localMaximum' there: it decides each point from its immediate neighbours alone, which makes a halo of minDistance exactly sufficient, at the price of keeping fewer points. Both rules settle every contest the same way — `priority` DESCENDING (higher priority survives) with ties broken by the LOWER point IDENTITY, a hash of the point's stored position bits and its `seed` point attribute, NOT its array index. That is what makes the survivors a property of the points rather than of the order they arrived in: shuffle the input, filter something upstream, or derive the same region inside another cell's halo, and the same points survive. With priority left alone every point ties, so identity alone decides, and the result is a spatially unbiased thinning rather than the front-of-the-array-wins prune an index order gives. Points that are indistinguishable — same position AND same seed — fall back to the lower index, since nothing else separates them. Both params are field-capable: a field `minDistance` is a PER-POINT radius (scale-aware declutter — big trees claim more room than bushes), and a pair then conflicts when it is closer than the LARGER of the two radii, so no kept point ever has another kept point inside its own radius. Survivors always come out in ascending INPUT index order; priority chooses who survives, never the order of the output. Uses a uniform spatial grid, so it stays fast well beyond a few thousand points. It measures distance between POINTS and never looks at their size in each direction: for pieces that claim a BOX of space — pipes, cabinets, signs — use pruneBoxes, the same contest decided by whether the boxes overlap. Output is a point cloud of the survivors with all attributes carried — unless `topology` is set to 'keep', which also preserves every primitive ALL of whose points survived, renumbered onto them.",
   inputs: [{ name: "in", kind: "geometry" }],
   outputs: [{ name: "out", kind: "geometry" }],
   params: {
@@ -1612,15 +1645,7 @@ export const selfPrune = standardNode<SelfPruneParams, SelfPruneInputs, SelfPrun
     // there, so leaving it alone would have left the default path the
     // only index-keyed one.
     const ident = pointIdentities(geo, "selfPrune");
-    let rank: Float64Array | undefined;
-    if (ranks !== undefined) {
-      rank = new Float64Array(n);
-      for (let i = 0; i < n; i++) {
-        const v = ranks.data[i];
-        // NaN ranks lowest rather than poisoning the comparator.
-        rank[i] = v === v ? v : Number.NEGATIVE_INFINITY;
-      }
-    }
+    const rank = pruneRanks(ranks, n);
     const view = { data: pd, stride: ps, count: n };
     // What each point claims, and how big a grid cell is. For a plain
     // minDistance both are that number. For a field, each point's CLAIM is
@@ -1650,6 +1675,171 @@ export const selfPrune = standardNode<SelfPruneParams, SelfPruneInputs, SelfPrun
     } else {
       kept = localMaximumKeep(view, radius, cellSize, ident, rank);
     }
+    const keep: number[] = [];
+    for (let i = 0; i < n; i++) if (kept[i] === 1) keep.push(i);
+    return { out: [makeGeometryItem(rebuildFiltered(geo, keep, keepTopology))] };
+  },
+});
+
+/**
+ * Who survives when boxes compete for space, one flag per box: 0 = dropped.
+ *
+ * Boxes are visited in `order`, highest first, and each one drops every
+ * LOWER box it conflicts with. The two rules differ by one line. Under the
+ * greedy rule a box that has been dropped drops nobody, so what is left is
+ * exactly "kept when it overlaps no already-kept box". Under local maximum
+ * it still does, so a box survives only if it outranks every box it
+ * conflicts with, whether or not those survive: one hop, no chain.
+ *
+ * Pushing from the winner rather than asking each box about its blockers is
+ * what bounds it: a box leaves the tree once it is dropped or its turn has
+ * come, so a query lists only lower boxes still standing.
+ */
+function keepBoxes(
+  boxes: BoxTable,
+  tested: TestedBoxes,
+  key: Float64Array | undefined,
+  order: Uint32Array,
+  localMaximum: boolean,
+  checkCancelled: () => void,
+): Uint8Array {
+  const n = boxes.count;
+  const kept = new Uint8Array(n).fill(1);
+  const tree = new BoxTree(boxes, tested);
+  const empty = tested.empty;
+  // Contact through f32 rounding is contact: pieces set side by side stay.
+  const exact = lessRounding(boxes, tested);
+  const near: number[] = [];
+  for (let k = 0; k < n; k++) {
+    if ((k & (CANCEL_STRIDE - 1)) === 0) checkCancelled();
+    const i = order[k];
+    tree.remove(i);
+    if (kept[i] === 0 && !localMaximum) continue;
+    tree.query(i, near);
+    for (let c = 0; c < near.length; c++) {
+      const j = near[c];
+      if (key !== undefined && key[i] === key[j]) continue;
+      // Either box as tested meeting the other as stored is a conflict.
+      if (
+        (empty[i] === 0 && pairMeets(OVERLAP, exact.tested, i, exact.boxes, j)) ||
+        (empty[j] === 0 && pairMeets(OVERLAP, exact.tested, j, exact.boxes, i))
+      ) {
+        kept[j] = 0;
+        tree.remove(j);
+      }
+    }
+  }
+  return kept;
+}
+
+/** Box pruning by priority: selfPrune's contest, decided by overlapping boxes. */
+export const pruneBoxes = standardNode<PruneBoxesParams, PruneBoxesInputs, PruneBoxesOutputs>({
+  type: "pruneBoxes",
+  category: "filter",
+  description:
+    "Keeps the higher-priority piece when two pieces' BOXES overlap — how pipes, cabinets, fittings, props and signs claim space. Every point competes with the box it carries (`boundsMin`/`boundsMax`, an extent in the point's OWN frame, placed by P, rot and scale as spawnInstances places a mesh; write it with setBounds), and nothing else about the point matters. Boxes are considered by `priority` DESCENDING, ties to the lower point IDENTITY exactly as selfPrune breaks them (position bits plus the `seed` attribute, so the survivors do not depend on array order; points that agree on both fall back to the lower index), and under the default `mode` a box is kept when it overlaps no box already kept. OVERLAP IS boxContact's \"overlap\", the same code: rotated boxes are tested as the oriented boxes they are, and boxes that only share a face, an edge or a corner DO NOT overlap. One thing is more forgiving here: an overlap no deeper than f32 storage can produce counts as contact (one f32 ulp per box of each number that places it, which between two boxes a few units across, within 1,000 units of the origin, is under 0.0003 units), so a row of cabinets set side by side survives whole, at any angle and far from the origin. Two zero-thickness boxes lying in ONE plane (flat signs on a wall) never overlap either: give those a thickness, or a `margin` along their flat axis. `margin` is clearance a box claims around itself; `excludeAttr` names the assembly a box belongs to, so the several boxes of one assembly do not compete with each other — each box is still kept or dropped ON ITS OWN, so an assembly can lose one part and keep another. PARTITIONED COOKS need `mode` \"localMaximum\" and the halo its param states; \"greedy\" cannot be reproduced from any halo. Survivors come out in input order with every attribute; `topology` \"keep\" also preserves the primitives all of whose points survived. For spacing between points that have no box, use selfPrune; to mark or count overlaps instead of resolving them, or to test against a DIFFERENT set of boxes (fixed walls, an earlier stage), use boxContact and filter on its flag. COST: near linear in the box count for any mix of sizes and shapes; what costs more is many boxes whose WORLD-aligned extents overlap without the boxes conflicting: one huge `excludeAttr` group on one spot, or very long thin boxes packed side by side on a diagonal. CPU only, for boxContact's reason: a device-rounded box one ulp off flips a shared face.",
+  inputs: [{ name: "in", kind: "geometry" }],
+  outputs: [{ name: "out", kind: "geometry" }],
+  params: {
+    mode: {
+      type: "enum",
+      default: "greedy",
+      enum: ["greedy", "localMaximum"],
+      description:
+        "Which rule picks the survivors; selfPrune's two rules, for its reason. 'greedy' (the default) keeps a box when it overlaps no ALREADY-KEPT box. It fills space as densely as the order allows and is the rule for a region cooked in one piece, but its decisions chain — this box survives because that one did not, because ITS neighbour did — so a cell cannot reproduce it from any halo, however wide. 'localMaximum' keeps a box only when it outranks EVERY box it conflicts with, whether or not those survive. That reads one hop, so it is the rule under partitioned or per-cell (World) cooking: it gives the whole-region answer in every cell that is handed all the boxes whose points lie within TWICE the farthest reach of any box, the reach being the distance from a point's P to its box's farthest corner, in world units, with a positive margin added and a negative one ignored, taken over the whole world and not over the cell. The price is density: it keeps a subset of what greedy keeps and leaves gaps greedy would have filled.",
+    },
+    priority: {
+      type: "f32",
+      default: 0,
+      acceptsField: true,
+      description:
+        "Per-box survival priority: HIGHER WINS, whatever the sizes. Field-capable and evaluated on the input's points: attribute(\"rank\") reads a rank written upstream (merge the pipes, cabinets and signs with mergePoints first, each carrying its own), and a box expression ranks by size. Equal priorities break to the lower point IDENTITY, which is a spatially unbiased pick; randomField(\"key\") re-rolls it. NaN ranks lowest. This decides WHO survives, never the output order.",
+    },
+    margin: {
+      type: "vec3",
+      default: [0, 0, 0],
+      acceptsField: true,
+      description:
+        "CLEARANCE each box claims: how far it is grown on BOTH sides along each of its own three axes, in the box's OWN units [x, y, z], so a scale scales it (boxContact's `margin`). Two boxes conflict when EITHER one, grown by its own margin, overlaps the other AS STORED — so the larger clearance of the two decides and they never add up: margin 0.5 everywhere keeps boxes half a unit apart, not one. As a FIELD it is resolved per point, so a door can claim a swing a pipe does not; a scalar broadcasts to all three axes. NEGATIVE tolerates overlaps that shallow, and counts only where both boxes are shrunk, since the unshrunk one would still conflict; keep it under half the thinnest box, because a box shrunk past nothing overlaps nothing. Must be finite.",
+    },
+    excludeAttr: {
+      type: "string",
+      default: "",
+      description:
+        "OPT-IN: the name of a tuple-1 point attribute naming what each box belongs to; two boxes with EQUAL values never compete, as if neither saw the other. This is how a cabinet made of a body, a door and a vent does not prune itself: write one id per assembly before making its parts. AFTER A MERGE, mind the pieces that have no id: mergePoints fills a column one layer lacks with its default, so all of that layer would share ONE id and never compete. Give EVERY layer ids before merging, a different one per piece and per layer (index() on the cabinets, -1 - index() on the signs). Strings compare by text, numbers by value, and NaN equals nothing. Empty (the default) excludes nothing.",
+    },
+    topology: TOPOLOGY_PARAM,
+  },
+  execute({ inputs, params, seed, checkCancelled }) {
+    const geo = requireGeometry(inputs, "in", "pruneBoxes");
+    const mode = params.mode;
+    if (mode !== "greedy" && mode !== "localMaximum") {
+      throw new Error(
+        `pruneBoxes: mode must be "greedy" or "localMaximum", got ${JSON.stringify(mode)}; ` +
+          '"greedy" keeps a box that overlaps no already-kept box, and cannot be reproduced from a halo; ' +
+          '"localMaximum" keeps a box that outranks every box it conflicts with, which is the rule for partitioned cooks',
+      );
+    }
+    const keepTopology = requireTopologyRule("pruneBoxes", params.topology);
+    requireFinitePlainParam(
+      params.margin,
+      "pruneBoxes",
+      "margin",
+      "A margin is a finite clearance per axis. Write [0, 0, 0] for none.",
+    );
+    const n = geo.pointCount;
+    let key: Float64Array | undefined;
+    const exclude = params.excludeAttr;
+    if (exclude !== "") {
+      const attr = geo.attrs.point.get(exclude);
+      if (attr === undefined) {
+        throw attributeNotFound(geo, "point", exclude, {
+          prefix: "pruneBoxes: ",
+          param: "excludeAttr",
+          suffix:
+            ". It names what each box belongs to, so boxes of one assembly do not compete; write it with setAttribute, or clear excludeAttr",
+        });
+      }
+      if (attr.tupleSize !== 1) {
+        throw new Error(
+          `pruneBoxes: "excludeAttr" "${exclude}" has tupleSize ${attr.tupleSize}; what a box belongs to is ONE value per point (an id, a label). Write a tuple-1 id with setAttribute.`,
+        );
+      }
+      key = exclusionKeys(attr, attr, n, n).q;
+    }
+    const margin = requireVec3Column(
+      resolveOn(geo, "point", params.margin, seed, "pruneBoxes", "margin"),
+      "pruneBoxes",
+      "margin",
+      "point",
+      "a margin is a clearance per axis of the box",
+    );
+    // Unguarded against NaN, as selfPrune's priority is: NaN ranks lowest.
+    const rank = pruneRanks(
+      typeof params.priority === "number"
+        ? undefined
+        : requireScalarColumn(
+            resolveOnAllowingNonFinite(geo, "point", params.priority, seed, "pruneBoxes", "priority"),
+            "pruneBoxes",
+            "priority",
+            "point",
+            "a rank",
+          ),
+      n,
+    );
+    const boxes = buildBoxes("pruneBoxes", geo, "in", new Map());
+    const tested = testedBoxes(boxes, margin);
+    // A cloud nobody gave boxes would come back whole, as if nothing overlapped.
+    if (n > 1 && boxes.localHalf.every((h) => h === 0) && !tested.lqh.some((h) => h > 0)) {
+      throw new Error(
+        `pruneBoxes: all ${n} points on pin "in" carry a box of zero size (boundsMin equals boundsMax), so nothing can overlap and nothing would be pruned. Give the points their boxes with setBounds first (anchor "center" and a size, say), or set a positive "margin" to treat each point as a box of that reach.`,
+      );
+    }
+    const ident = pointIdentities(geo, "pruneBoxes");
+    const order = new Uint32Array(n);
+    for (let i = 0; i < n; i++) order[i] = i;
+    order.sort((a, b) => comparePruneOrder(a, b, ident, rank));
+    const kept = keepBoxes(boxes, tested, key, order, mode === "localMaximum", checkCancelled);
     const keep: number[] = [];
     for (let i = 0; i < n; i++) if (kept[i] === 1) keep.push(i);
     return { out: [makeGeometryItem(rebuildFiltered(geo, keep, keepTopology))] };

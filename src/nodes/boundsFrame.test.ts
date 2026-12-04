@@ -198,9 +198,43 @@ describe("refused: P set from a box position", () => {
         "axis y is the max corner, the point this reads. pivotBox moves P on every axis, so it moves x and z too, to the " +
         "box's centre there (pivot 0.5); set their pivot to where P should sit " +
         "(0 the min corner, 1 the max). pivotBox moves P to that point and re-expresses the box about it, so the world box " +
-        'stays where it was. For instances, follow it with setAttribute "scale" = mul(attribute("scale", 3), box("size")) ' +
+        "stays where it was. If the corners were written as WORLD coordinates (an older graph), first set P to [0, 0, 0], " +
+        "and any rot and scale to their defaults, or pivotBox adds P a second time. " +
+        'For instances, follow it with setAttribute "scale" = mul(attribute("scale", 3), box("size")) ' +
         "and setBounds [-0.5, -0.5, -0.5]..[0.5, 0.5, 0.5]; a world-space fact about a box is read after pivotBox as position().",
     );
+  });
+
+  it("its advice for corners written as world coordinates: pivotBox alone adds P again, resetting the point first does not", async () => {
+    // The box stands at x 9..11 in the WORLD, on a point already at x = 10.
+    const centre = async (rot: number[], scale: number[], ...reset: Node[]): Promise<number[]> => {
+      const nodes: Node[] = [
+        {
+          id: "pts",
+          type: "pointList",
+          params: { positions: [10, 0, 0], columnNames: ["rot", "scale"], columnTypes: ["vec4", "vec3"], columnValues: [...rot, ...scale] },
+        },
+        { id: "old", type: "setBounds", params: { boundsMin: [9, 0, 0], boundsMax: [11, 2, 2] } },
+        ...reset,
+        { id: "pivot", type: "pivotBox", params: { pivot: [0.5, 0.5, 0.5] } },
+      ];
+      const connections = nodes.slice(1).map((n, i) => ({ from: [nodes[i]!.id, "out"], to: [n.id, "in"] }));
+      const doc = { formatVersion: 1, seed: 1, nodes, connections, outputs: [{ id: "pivot", pin: "out", name: "out" }] };
+      const out = await cook(deserializeGraph(doc as never));
+      return Array.from(geoOf(out.outputs["out"]).attrs.point.require("P").data.subarray(0, 3));
+    };
+    const set = (name: string, ...value: number[]): Node => ({
+      id: `reset-${name}`,
+      type: "setAttribute",
+      params: { name, tupleSize: value.length, value: fn("vec", ...value) },
+    });
+    expect(await centre([0, 0, 0, 1], [1, 1, 1])).toEqual([20, 1, 1]);
+    expect(await centre([0, 0, 0, 1], [1, 1, 1], set("P", 0, 0, 0))).toEqual([10, 1, 1]);
+    // A half turn about y and a scale of 2: those go too.
+    expect(await centre([0, 1, 0, 0], [2, 2, 2], set("P", 0, 0, 0))).toEqual([-20, 2, -2]);
+    expect(
+      await centre([0, 1, 0, 0], [2, 2, 2], set("P", 0, 0, 0), set("rot", 0, 0, 0, 1), set("scale", 1, 1, 1)),
+    ).toEqual([10, 1, 1]);
   });
 
   it('the box floor taken as a place, P.y = box("y0"), is pivot 0 on y', async () => {

@@ -4,7 +4,7 @@ Generated from the graphs in [`graphs`](../graphs) by `node scripts/gen-graphs.m
 
 Each file teaches ONE thing and cooks from JSON alone — no runtime-injected data, so `pcg cook <file>` on a clean install reproduces exactly what the corpus test asserts.
 
-109 examples, alphabetical by file:
+110 examples, alphabetical by file:
 
 - [basics-a-draw-that-survives-a-move.json](#basics-a-draw-that-survives-a-movejson) — Keep a random draw when the point moves
 - [basics-a-table-of-points.json](#basics-a-table-of-pointsjson) — Write a table of points into the graph
@@ -13,6 +13,7 @@ Each file teaches ONE thing and cooks from JSON alone — no runtime-injected da
 - [basics-attribute-remap.json](#basics-attribute-remapjson) — Rescale an attribute to a new range
 - [basics-bridge-two-paths.json](#basics-bridge-two-pathsjson) — Span the band between two paths
 - [basics-cells-to-instances.json](#basics-cells-to-instancesjson) — Hand a grammar's cells to instances
+- [basics-claim-a-wall.json](#basics-claim-a-walljson) — Let cabinets, their pipes and signs compete for a wall
 - [basics-clip-a-path.json](#basics-clip-a-pathjson) — Cut a path where a field goes negative
 - [basics-colonnade.json](#basics-colonnadejson) — A colonnade spaced along the arc, not along the parameter
 - [basics-compose-primitives.json](#basics-compose-primitivesjson) — Compose several primitives into a scatter
@@ -255,6 +256,26 @@ PIVOT AT THE END of a grammar. Pieces cut after a pivot sit in different frames,
 **Outputs:** `blocks` (from `spawn`.`instances`), `block` (from `blockMesh`.`out`)
 
 Cook it: `pcg cook graphs/basics-cells-to-instances.json --stats`
+
+## basics-claim-a-wall.json
+
+**Let cabinets, their pipes and signs compete for a wall**
+
+`pruneBoxes` keeps the higher-priority piece when two pieces' boxes overlap. Two layers land anywhere on one wall: 30 cabinets, each of them two boxes (`parts`: the cabinet, and a pipe rising out of its top), and 160 signs. `claim` settles who stays: cabinets beat pipes and pipes beat signs, because `priority` reads `part` (0 and 1 on a cabinet, and -1 on a sign, which has none of its own). `margin` asks for 0.1 of clearance between neighbours.
+
+A cabinet and its own pipe do overlap, and must not compete. `excludeAttr` says so: boxes with the same `unit` ignore each other. Each is still judged on its own, so a few pipes outlive their cabinet. EVERY layer gets its `unit` before the merge, counted up from 0 for the cabinets and down from -1 for the signs. Leave the signs without one and `mergePoints` gives them all the default, 0: one huge assembly whose signs pile up on each other.
+
+**Tags:** `basics`, `filter`, `bounds`, `priority`
+
+**Seed:** 1208
+
+**Node types:** `boxesToMesh`, `mergePoints`, `pointScatterInBounds`, `pruneBoxes`, `repeatPoints`, `setAttribute`, `setBounds`
+
+**Primitives:** *(none)*
+
+**Outputs:** `wall` (from `mesh`.`out`)
+
+Cook it: `pcg cook graphs/basics-claim-a-wall.json --stats`
 
 ## basics-clip-a-path.json
 

@@ -939,7 +939,7 @@ parens are accepted. `P` is NOT sugar for `position()`; the error says so.
 Proven rather than asserted: `parseFieldText(printFieldSpec(s))`
 deep-equals `s` for every corpus spec, and printing is idempotent.
 
-WHICH PARAMS ACCEPT ONE — 98 of the standard library's 443, across 46
+WHICH PARAMS ACCEPT ONE — 100 of the standard library's 448, across 47
 node types, after the rule was swept over every numeric param rather
 than applied case by case (it started at 20; ELEVEN numeric params on
 nodes that take an input are refused today, and they no longer share
@@ -957,7 +957,7 @@ be fields, so read them as a gap still to close, not a reason). A param
 can be a field exactly when its value is read PER ELEMENT; everything
 settled before the elements are walked cannot be one:
 
-- The column is f32: all 98 are `f32` (60) or `vec3` (36) params but
+- The column is f32: all 100 are `f32` (61) or `vec3` (37) params but
   two, `splitBox.sizes` and `shellSplit.thickness`, `numberList`s whose
   field is one f32 TUPLE per element, a component per list entry
   (`vec(a, b, c)`). No `i32`, `u32`,
@@ -1657,6 +1657,7 @@ value, spawn, io, composite.
 - polygonBoolean — planar UNION, INTERSECTION or DIFFERENCE (the default) of the closed polylines on `in` against those on the optional `clip` pin, computed in `plane` (`xz` by default; points are projected, and each result loop is written back at the off-plane coordinate of the first input point that fed it). A floor plate less its stair wells, a footprint clipped to its lot, overlapping footprints merged into one outline. Reads every CLOSED polyline and every `poly` face; an OPEN polyline is refused. Loops of one set union, whichever way they wind, and a loop whose i32 primitive attribute `holeOf` is 0 or more is a HOLE and subtracts. OUTPUT: closed polylines, each outer loop (counter-clockwise seen from the plane's positive axis) followed by its holes (clockwise), with `holeOf` -1 on an outer and, on a hole, the output index of its outer — the convention extrudePolygon reads, so a courtyard block extrudes as it comes. `groupAttr` (a scalar PRIMITIVE key on both pins) makes each group its own boolean and is written onto every result loop; NO other primitive attribute is carried, since a union has no single source to carry from — group by the attribute you need, or use splitPolygons. `snapDistance` (default 1e-4) is the documented epsilon: vertices closer than it weld, a vertex that near an edge splits it, and a loop of area at most snapDistance squared is dropped. Output order depends on the geometry, never on input order. An unconnected `clip` is the empty set, so 'union' and 'difference' dissolve `in` into its own outline and 'intersection' is empty
 - projectToPlane — orthogonal projection of points onto a plane
 - promoteAttribute — move an attribute between domains (first/average/sum/min/max)
+- pruneBoxes — keep the higher-`priority` piece where two points' BOXES overlap: greedy, ties to the lower point identity as selfPrune breaks them. Overlap is boxContact's `"overlap"` (rotated boxes exact, a shared face is not one, two FLAT boxes in one plane never do), with boxes side by side kept apart from f32 rounding. Points need boxes (setBounds) unless `margin` claims room. Give every layer its `excludeAttr` ids BEFORE merging: a layer without the column is filled with one default id and stops competing. `margin` is clearance in the box's own units, the larger of the two deciding; `excludeAttr` keeps one assembly's boxes from competing. `mode: "localMaximum"` is the one a partitioned cook can reproduce, from a halo of twice the farthest any box corner lies from its P
 - quotaRebalance — decide the MINIMUM set of points that must change category for every category's share of the counted population to land inside its `[min[c], max[c]]` band, each mover going to the NEAREST EDGE and stopping rather than to the middle. IT DECIDES AND DOES NOT ACT: `targetAttr` (i32 POINT, default `"quotaTarget"`) is the category each mover should join and -1 on every point that stays, `include`-off points included; nothing is added, removed or repositioned. `min.length` IS the number of categories, and `category`/`include`/`eligible`/`priority` are all field-capable. Visit order is `priority` ascending with ties broken by point IDENTITY rather than array index, and no randomness is drawn at all — there is no `seed` param. INTEGER INFEASIBILITY IS REPORTED, NOT THROWN: where no whole-number arrangement satisfies the bands, NO move is made at all, and `unmetAttr` (u32 DETAIL) is the only way to hear about that, or about a category whose donors were all `eligible`-off. NO HALO AND NO PARTITIONED FORM — a share is a fact about the whole population, so cooking over half the points reads half the denominator. Inside a repeatUntil, all four fields resolve BEFORE `targetAttr` is reset, so a field naming `quotaTarget` reads the PREVIOUS round's decisions and round one must seed that column upstream
 - removeAttribute — delete named attributes from a domain (`strict` errors on a missing name); refuses to delete point `P`
 - repeatPoints — emit every point `count` times and number its copies 0 to count - 1 in `indexAttr` (i32, default `"copy"`). `count` is field-capable and resolves on the input's POINT domain, one count per point: Math.round (half up), clamped at 0, so 0 drops the point; a non-finite count is refused, and the cap of 4194304 is on the summed total. This is the per-point fan-out a stack of storeys or a row of bays needs, and it replaces copying a fixed N-point rule cloud onto every point with copyToPoints and filtering away the slots past each point's count. Output is POINT-MAJOR (every copy of point 0, then point 1); every point attribute, strings included, rides onto every copy and detail attributes come through unchanged. The copies are COINCIDENT: place them downstream with a field reading `attribute("copy")`. Copy k of a point with seed s gets seed hashCombine(s, k), copy 0 included, so chained repeats stay distinct (give the second one a different `indexAttr`) and count 1 is not a byte-identical pass-through. Opt-in `countAttr` writes the point's own rounded count on every copy. TOPOLOGY IS DROPPED; to repeat a path or mesh as a shape use copyToPoints with `topology "keep"`. CPU only
@@ -3037,8 +3038,8 @@ stale and a stale skill is worse than none.
 
 ## Example corpus (index: docs/graphs.md, machine-readable: docs/graphs.json)
 
-109 graphs under `graphs/`, each named by what it teaches and
-carrying its own `meta` block: 89 single-concept `basics-*.json`, 12
+110 graphs under `graphs/`, each named by what it teaches and
+carrying its own `meta` block: 90 single-concept `basics-*.json`, 12
 composed `examples-*.json`, plus the 8-file staged pipeline
 `pipeline-*.json` below. Every one cooks from
 JSON alone — no `dataInput`, whose items never survive serialization —

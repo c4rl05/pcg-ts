@@ -13,7 +13,7 @@ import { constant, randomField } from "../fields/index.js";
 import { Graph, cook, subgraphNode, type NodeHandle } from "../graph/index.js";
 import type { Geometry } from "../data/index.js";
 import { transferAttribute } from "../nodes/attributes.js";
-import { filterByBounds, selfPrune } from "../nodes/filtering.js";
+import { filterByBounds, pruneBoxes, selfPrune } from "../nodes/filtering.js";
 import { pointNeighborhood, sampleNearestPoint } from "../nodes/neighborhood.js";
 import { pointScatterInWorld, type PointScatterInWorldParams } from "../nodes/sources.js";
 import { connectPoints } from "../nodes/topology.js";
@@ -217,6 +217,29 @@ describe("neighborReach", () => {
     graph.setParam(prune, "minDistance", 0);
     expect(neighborReach(graph).unpartitionable).toEqual([]);
     expect(neighborReach(graph).width).toBe(0);
+  });
+
+  it("separates greedy pruneBoxes, which no halo width can fix, from its box-sized reach", () => {
+    const graph = new Graph(1);
+    const scatter = graph.add(pointScatterInWorld, { density: 0.3, cellSize: 4, latticeMode: "xz" });
+    const prune = graph.add(pruneBoxes, {});
+    graph.connect(scatter, "out", prune, "in");
+    graph.output(prune, "out", "points");
+    const greedy = neighborReach(graph);
+    expect(greedy.unpartitionable).toHaveLength(1);
+    expect(greedy.unpartitionable[0]).toMatchObject({ type: "pruneBoxes", param: "mode" });
+    expect(greedy.unpartitionable[0].why).toMatch(/set mode to "localMaximum"/);
+    expect(greedy.unbounded).toEqual([]);
+
+    // The reach is the boxes', which no param carries: a gap saying what
+    // halo to state, never a number.
+    graph.setParam(prune, "mode", "localMaximum");
+    const local = neighborReach(graph);
+    expect(local.unpartitionable).toEqual([]);
+    expect(local.width).toBe(0);
+    expect(local.unbounded).toHaveLength(1);
+    expect(local.unbounded[0]).toMatchObject({ type: "pruneBoxes", param: undefined });
+    expect(local.unbounded[0].why).toMatch(/halo of TWICE the farthest any box corner lies from its own point/);
   });
 
   it("reports transferAttribute, whose default mapping caps nothing", () => {
@@ -508,6 +531,17 @@ describe("World halo validation", () => {
     level.graph.output(prune, "out", "pruned");
     const build = (): World => new World({ seed: 7, levels: [level] });
     expect(build).toThrow(/no halo width reproduces/);
+    expect(build).toThrow(/widening it is not the fix/);
+    level.graph.setParam(prune, "mode", "localMaximum");
+    expect(build).not.toThrow();
+  });
+
+  it("refuses a greedy pruneBoxes under any halo", () => {
+    const level = countingLevel({ radius: 1, halo: 50 });
+    const prune = level.graph.add(pruneBoxes, { mode: "greedy" });
+    level.graph.output(prune, "out", "pruned");
+    const build = (): World => new World({ seed: 7, levels: [level] });
+    expect(build).toThrow(/no halo width reproduces.*set mode to "localMaximum"/);
     expect(build).toThrow(/widening it is not the fix/);
     level.graph.setParam(prune, "mode", "localMaximum");
     expect(build).not.toThrow();

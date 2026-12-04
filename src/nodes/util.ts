@@ -271,7 +271,8 @@ export function resolveOn(
  * - `selfPrune.minDistance` and `selfPrune.priority` (one shared helper) —
  *   "a per-point radius that is 0, negative or NaN claims no room of its
  *   own" and "NaN ranks lowest", both in those descriptions and both
- *   pinned by `filtering.test.ts`.
+ *   pinned by `filtering.test.ts`. `pruneBoxes.priority` is that same rank
+ *   under the same rule, pinned by `pruneBoxes.test.ts`.
  * - `pointNeighborhood.radius` — "0 searches nothing ... and a radius
  *   that is negative or NaN is read the same way", and an INFINITE one
  *   reaches the whole cloud, which is also the one radius that cannot be
@@ -285,7 +286,7 @@ export function resolveOn(
  *   it is the one case here where the non-finite value is the ordinary
  *   spelling rather than the edge case.
  *
- * That documented-and-tested pair IS the bar. Adding a tenth param means
+ * That documented-and-tested pair IS the bar. Adding another param means
  * the same argument in the same shape: a stated meaning for NaN that a
  * throw would delete. Absent that, the param is guarded.
  *

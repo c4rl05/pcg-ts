@@ -175,7 +175,7 @@ const ROOT_SURFACE = [
   // bounded fixed point a DAG cannot wire as a cycle.
   "repeatUntilNode",
   "resolveExposedParam",
-  "resolveField", "sampleNearestPoint", "select", "selfPrune", "serializeGraph",
+  "resolveField", "sampleNearestPoint", "select", "pruneBoxes", "selfPrune", "serializeGraph",
   "setAttribute", "setBounds", "setPolylineTopology",
   // Breaks each cell's box into floor, walls and ceiling, each with its
   // own frame -- the component split of a split grammar.

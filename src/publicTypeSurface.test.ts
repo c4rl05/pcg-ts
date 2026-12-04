@@ -103,7 +103,7 @@ const ROOT_TYPE_SURFACE = [
   "PointGridParams", "PointListParams", "PointLineParams", "PointNeighborhoodParams", "PointScatterInBoundsParams",
   "PointScatterInWorldParams", "PointScatterOnPathParams", "PointsToPathParams", "PolygonBooleanParams",
   "PrimType",
-  "ProjectToPlaneParams", "PromoteAttributeParams", "PromoteMode", "QuotaRebalanceParams",
+  "ProjectToPlaneParams", "PromoteAttributeParams", "PromoteMode", "PruneBoxesParams", "QuotaRebalanceParams",
   "RegisteredNodeType", "RegisteredSubgraph", "RegistrationNodeRef", "RegistrationParam",
   "RegistrationPin", "RemoveAttributeParams", "RepeatPointsParams", "RepeatUntilParams",
   // A column's storage AS A READER SEES IT: the type of `Attribute.data`,

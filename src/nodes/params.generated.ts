@@ -5090,6 +5090,116 @@ export type PromoteAttributeInputs = "in";
 export type PromoteAttributeOutputs = "out";
 
 /**
+ * Params of the `pruneBoxes` node type.
+ */
+export interface PruneBoxesParams {
+  /**
+   * Which rule picks the survivors; selfPrune's two rules, for its reason. 'greedy' (the
+   * default) keeps a box when it overlaps no ALREADY-KEPT box. It fills space as densely as
+   * the order allows and is the rule for a region cooked in one piece, but its decisions
+   * chain — this box survives because that one did not, because ITS neighbour did — so a
+   * cell cannot reproduce it from any halo, however wide. 'localMaximum' keeps a box only
+   * when it outranks EVERY box it conflicts with, whether or not those survive. That reads
+   * one hop, so it is the rule under partitioned or per-cell (World) cooking: it gives the
+   * whole-region answer in every cell that is handed all the boxes whose points lie within
+   * TWICE the farthest reach of any box, the reach being the distance from a point's P to
+   * its box's farthest corner, in world units, with a positive margin added and a negative
+   * one ignored, taken over the whole world and not over the cell. The price is density: it
+   * keeps a subset of what greedy keeps and leaves gaps greedy would have filled.
+   *
+   * - Enum: `"greedy"` | `"localMaximum"`
+   *
+   * @defaultValue `"greedy"`
+   */
+  mode: "greedy" | "localMaximum";
+  /**
+   * Per-box survival priority: HIGHER WINS, whatever the sizes. Field-capable and evaluated
+   * on the input's points: attribute("rank") reads a rank written upstream (merge the pipes,
+   * cabinets and signs with mergePoints first, each carrying its own), and a box expression
+   * ranks by size. Equal priorities break to the lower point IDENTITY, which is a spatially
+   * unbiased pick; randomField("key") re-rolls it. NaN ranks lowest. This decides WHO
+   * survives, never the output order.
+   *
+   * - Accepts a field.
+   *
+   * @defaultValue `0`
+   */
+  priority: FieldParam;
+  /**
+   * CLEARANCE each box claims: how far it is grown on BOTH sides along each of its own three
+   * axes, in the box's OWN units [x, y, z], so a scale scales it (boxContact's `margin`).
+   * Two boxes conflict when EITHER one, grown by its own margin, overlaps the other AS
+   * STORED — so the larger clearance of the two decides and they never add up: margin 0.5
+   * everywhere keeps boxes half a unit apart, not one. As a FIELD it is resolved per point,
+   * so a door can claim a swing a pipe does not; a scalar broadcasts to all three axes.
+   * NEGATIVE tolerates overlaps that shallow, and counts only where both boxes are shrunk,
+   * since the unshrunk one would still conflict; keep it under half the thinnest box,
+   * because a box shrunk past nothing overlaps nothing. Must be finite.
+   *
+   * - Accepts a field.
+   *
+   * @defaultValue `[0,0,0]`
+   */
+  margin: FieldParam;
+  /**
+   * OPT-IN: the name of a tuple-1 point attribute naming what each box belongs to; two boxes
+   * with EQUAL values never compete, as if neither saw the other. This is how a cabinet made
+   * of a body, a door and a vent does not prune itself: write one id per assembly before
+   * making its parts. AFTER A MERGE, mind the pieces that have no id: mergePoints fills a
+   * column one layer lacks with its default, so all of that layer would share ONE id and
+   * never compete. Give EVERY layer ids before merging, a different one per piece and per
+   * layer (index() on the cabinets, -1 - index() on the signs). Strings compare by text,
+   * numbers by value, and NaN equals nothing. Empty (the default) excludes nothing.
+   *
+   * @defaultValue `""`
+   */
+  excludeAttr: string;
+  /**
+   * What happens to the input's TOPOLOGY — the vertices and primitives built over these
+   * points. 'drop' (the default) outputs a point cloud: the survivors are rebuilt as points
+   * and EVERY primitive goes with them, whether or not the filter touched one of its points,
+   * which is why a filtered network has to be rebuilt downstream (pointsToPath over a
+   * grouping attribute, or connectPoints again). 'keep' preserves the primitives ALL of
+   * whose points survive, carrying their vertices, their vertex and primitive attributes,
+   * and the detail domain, renumbered onto the surviving points. A primitive that loses even
+   * ONE point is dropped whole: there is no truncation of a polyline or a poly that means
+   * anything — closing the gap invents a segment nobody authored and splitting the primitive
+   * in two invents a primitive, and neither is a filter's job. A primitive is never
+   * SHORTENED, so one that comes out with fewer than two vertices is one that went in that
+   * way — this node cannot manufacture a degenerate primitive, and it does not delete one
+   * either (setPolylineTopology already refuses a polyline under two vertices, so such a
+   * primitive can only have come from bare setTopology, deliberately). The POINT domain is
+   * IDENTICAL under both settings — same points, same order, same attributes, same
+   * identities — so this param only ever ADDS information and nothing reading a point can
+   * tell which was set; the one thing 'keep' carries beyond topology is the DETAIL
+   * attributes, which a point cloud has no room for. A predicate that keeps every point
+   * reproduces the input's topology, with one inherited caveat it shares with
+   * filterPrimitivesByBounds and filterPrimitivesByAttribute: surviving primitives are laid
+   * out into contiguous vertex runs, so a geometry whose primitive ranges do not TILE its
+   * vertex array (only bare setTopology can build one — nothing checks more than start +
+   * count <= vertexCount) loses the vertices no primitive references, and their vertex
+   * attribute values with them. This is the point-domain mirror of the primitive filters'
+   * `unreferencedPoints`, and it is what lets mergePrimitives find something to preserve
+   * downstream of a filter.
+   *
+   * - Enum: `"drop"` | `"keep"`
+   *
+   * @defaultValue `"drop"`
+   */
+  topology: "drop" | "keep";
+}
+
+/**
+ * The input pin names of the `pruneBoxes` node type.
+ */
+export type PruneBoxesInputs = "in";
+
+/**
+ * The output pin names of the `pruneBoxes` node type.
+ */
+export type PruneBoxesOutputs = "out";
+
+/**
  * Params of the `quotaRebalance` node type.
  */
 export interface QuotaRebalanceParams {

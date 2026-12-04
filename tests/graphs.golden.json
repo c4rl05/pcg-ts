@@ -681,6 +681,51 @@
         ]
       }
     },
+    "basics-claim-a-wall.json": {
+      "outputs": {
+        "wall": [
+          {
+            "kind": "geometry",
+            "tags": [],
+            "counts": {
+              "point": 1032,
+              "vertex": 1548,
+              "primitive": 516,
+              "detail": 1
+            },
+            "attrs": {
+              "point": [
+                "P:f32x3",
+                "density:f32",
+                "boundsMin:f32x3",
+                "boundsMax:f32x3",
+                "color:f32x4",
+                "seed:u32",
+                "unit:f32",
+                "part:i32",
+                "uv:f32x2",
+                "boxSide:i32"
+              ],
+              "primitive": [
+                "primtype:string"
+              ]
+            },
+            "bounds": {
+              "min": [
+                -10.342,
+                0.5278,
+                0
+              ],
+              "max": [
+                10.3479,
+                7.2773,
+                0.5
+              ]
+            }
+          }
+        ]
+      }
+    },
     "basics-clip-a-path.json": {
       "outputs": {
         "kept": [
