@@ -44,7 +44,8 @@ async function run(argv: readonly string[], files: Record<string, string> = {}):
       }
       const mem = files[p];
       if (mem !== undefined) return mem;
-      if (p.startsWith("/")) {
+      // The repository itself is under `/` on Linux, and its files are real.
+      if (p.startsWith("/") && !p.startsWith(ROOT)) {
         throw Object.assign(new Error(`ENOENT: no such file or directory, open '${p}'`), { code: "ENOENT" });
       }
       return readFileSync(isAbsolute(p) ? p : join(ROOT, p), "utf8");
