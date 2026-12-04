@@ -290,14 +290,15 @@ const SHOTS = [
     failed: () => document.body.dataset.ready === "failed",
   },
   {
-    // The editor as it is used: scene and graph up together, the graph's curated
-    // knobs in the panel. `fit` lays this graph's 34 boxes straight across the
-    // islands, so the two layers are pulled apart. A gesture on empty canvas
-    // reaches the SCENE (zoom in, lift it to the upper right); one that lands on a
-    // node reaches the GRAPH (zoom a notch, drop it below the islands). The layout
-    // is 1600x900 CSS resampled UP to 1920, which is 1.2x on all the text.
+    // The editor as it is used: the scene behind the graph. A close shot of the
+    // coral, its branches running off the sides and bottom of the frame, with the
+    // graph centred over it. A gesture on empty canvas reaches the SCENE and one
+    // that lands on a node reaches the GRAPH, so the graph is dragged down out of
+    // the way first, the scene is zoomed in on the coral, and the graph is dragged
+    // back to where `fit` put it. The layout is 1600x900 CSS resampled UP to
+    // 1920, which is 1.2x on all the text.
     id: "editor",
-    path: "editor/?graph=examples-archipelago",
+    path: "editor/?graph=examples-coral",
     css: [1600, 900],
     out: [1920, 1080],
     maxKB: 250,
@@ -312,13 +313,11 @@ const SHOTS = [
     },
     pose: [
       800,
-      { wheel: -187, at: [800, 850], n: 3 },
-      300,
-      { drag: [800, 850, 880, 680], button: "right" },
+      { drag: [680, 416, 680, 846], button: "right" },
       500,
-      { wheel: -187, at: [848, 500], n: 1 },
+      { wheel: -187, at: [800, 500], n: 13 },
       500,
-      { drag: [848, 500, 800, 760], button: "right" },
+      { drag: [680, 846, 680, 416], button: "right" },
       { move: [1590, 90] },
       500,
     ],
