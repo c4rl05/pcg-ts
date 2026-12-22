@@ -1,7 +1,10 @@
 /**
- * The graph: four passes over one rig.
+ * The graph: seven passes over one rig.
  *
- *   feet -> towers -> trusses -> branches -> lamps
+ *   feet and screen -> view -> towers -> trusses -> branches -> wires -> lamps -> cables
+ *
+ * `view` reserves the room round the screen, so nothing grows in front of it;
+ * the wires that lift the screen claim that room back.
  *
  * Each pass takes the rig the last one made and returns a bigger one, and
  * sees everything already standing. That is why a lamp never ends up inside
@@ -13,7 +16,9 @@ import {
   type Field,
   abs,
   component,
+  attribute,
   fieldToJson,
+  mergePoints,
   min,
   mul,
   perlinNoise,
@@ -24,13 +29,14 @@ import {
   setAttribute,
   spawnInstances,
   sub,
+  sweepProfile,
   vec,
 } from "pcg-ts";
-import { type RigMust, type RigRule, rigAttach, rigGrow } from "pcg-ts/rig";
-import { KIT } from "./kit.js";
+import { type RigLinkMust, type RigRule, rigAttach, rigGrow, rigLink, rigReserve } from "pcg-ts/rig";
+import { KIT, SCREEN } from "./kit.js";
 
-export const PASSES = ["towers", "trusses", "branches", "lamps"] as const;
-export const OUTPUTS = { instances: "instances" } as const;
+export const PASSES = ["view", "towers", "trusses", "branches", "wires", "lamps", "cables"] as const;
+export const OUTPUTS = { instances: "instances", wires: "wires", cables: "cables" } as const;
 /** The columns each lamp hands the page: the row it is in, and its place along it. */
 export const CHANNELS = { group: "group", groupIndex: "groupIndex" } as const;
 
@@ -42,6 +48,8 @@ export interface RigOptions {
   readonly lampEvery: number;
   /** Chance that a side of a truss has a branch. */
   readonly branches: number;
+  /** Chance that a place on the side of a truss has a cable. */
+  readonly cables: number;
   /** Half the clear width round the camera's path, in metres; 0 lets the rig grow across it. */
   readonly clear: number;
 }
@@ -60,6 +68,9 @@ const FEET: readonly (readonly [number, number])[] = [
   [11, 3.5],
 ];
 
+/** The middle of the screen. */
+const SCREEN_AT = [0.9, 4.7, 0] as const;
+
 /** The path the camera flies and the rig keeps clear of: a closed loop at height, as x, y, z. */
 export function flightPath(): number[] {
   const out: number[] = [];
@@ -76,7 +87,7 @@ const y = (): Field => component(position(), 1);
 const z = (): Field => component(position(), 2);
 
 /** Above 0 inside the hall, between two heights. */
-function hall(low: number): RigMust {
+function hall(low: number): RigLinkMust {
   const across = min(sub(HALL.x, abs(x())), sub(HALL.z, abs(z())));
   const height = min(sub(y(), low), sub(HALL.top, y()));
   return { rule: "inside", region: fieldToJson(min(across, height)) };
@@ -88,14 +99,30 @@ export function buildRigGraph(o: RigOptions): Graph {
   const g = new Graph(o.seed);
 
   const feet = g.add(pointList, { positions: FEET.flatMap(([fx, fz]) => [fx, 0, fz]) }, "feet");
-  const roots = g.add(setAttribute, { name: "pieceType", type: "string", stringValue: "foot" }, "roots");
-  g.connect(feet, "out", roots, "in");
+  const asFeet = g.add(setAttribute, { name: "pieceType", type: "string", stringValue: "foot" }, "asFeet");
+  g.connect(feet, "out", asFeet, "in");
+  const screen = g.add(pointList, { positions: [...SCREEN_AT] }, "screen");
+  const asScreen = g.add(setAttribute, { name: "pieceType", type: "string", stringValue: "screen" }, "asScreen");
+  g.connect(screen, "out", asScreen, "in");
+  const roots = g.add(mergePoints, {}, "roots");
+  g.connect(asFeet, "out", roots, "in");
+  g.connect(asScreen, "out", roots, "in");
+
+  const view = g.add(
+    rigReserve,
+    {
+      kit: KIT,
+      rules: [{ from: { piece: "screen" }, box: { center: [0, -0.1, 0], size: [SCREEN.width + 2.4, SCREEN.height + 1.2, SCREEN.width + 2.4] } }],
+      tag: "view",
+    },
+    "view",
+  );
 
   const flight = g.add(pointList, { positions: flightPath() }, "flight");
   const path = g.add(pointsToPath, { closed: true }, "path");
   g.connect(flight, "out", path, "in");
 
-  const clear: RigMust[] = o.clear > 0 ? [{ rule: "clearOfPath", radius: o.clear }] : [];
+  const clear: RigLinkMust[] = o.clear > 0 ? [{ rule: "clearOfPath", radius: o.clear }] : [];
   const limits = [{ tag: "truss", max: o.trusses }];
   // The first passes stop short of the budget, or nothing is left to branch with.
   const mains = [{ tag: "truss", max: Math.round(o.trusses * 0.66) }];
@@ -200,19 +227,79 @@ export function buildRigGraph(o: RigOptions): Graph {
     "lamps",
   );
 
+  // Four wires from the eyes of the screen up to whatever truss is over them.
+  const wires = g.add(
+    rigLink,
+    {
+      kit: KIT,
+      rules: [
+        {
+          name: "lift",
+          kind: "brace",
+          type: "wire",
+          from: { tag: "eye" },
+          to: { tag: "side" },
+          toAt: { every: 0.2 },
+          distance: [0.3, 7],
+          slope: [50, 90],
+          facing: 89,
+          radius: 0.008,
+          tries: 64,
+        },
+      ],
+      must: clear,
+      claims: ["view"],
+    },
+    "wires",
+  );
+
+  // Cables from the upright sides of one truss to those of another, last of
+  // all: they find their way between the lamps.
+  const cables = g.add(
+    rigLink,
+    {
+      kit: KIT,
+      rules: [
+        {
+          name: "slung",
+          from: { socket: ["front", "back"], pieceTag: "truss" },
+          at: { every: 0.6 },
+          distance: [1.8, 7.5],
+          facing: 78,
+          slack: [0.03, 0.22],
+          radius: 0.02,
+          sameRun: false,
+          perPiece: 2,
+          pick: "random",
+          chance: o.cables,
+        },
+      ],
+      must: clear,
+    },
+    "cables",
+  );
+
   const spawn = g.add(
     spawnInstances,
     { assetAttr: "pieceType", instanceAttrs: [CHANNELS.group, CHANNELS.groupIndex] },
     "spawn",
   );
-  g.connect(roots, "out", towers, "rig");
-  let last = towers;
-  for (const next of [trusses, branches, lamps]) {
+  g.connect(roots, "out", view, "rig");
+  let last: typeof towers = view as unknown as typeof towers;
+  for (const next of [towers, trusses, branches, wires, lamps, cables]) {
+    // A rig travels on three pins: its pieces and links, its bodies, and the room it reserved.
     g.connect(last, "rig", next, "rig");
-    last = next as typeof last;
+    g.connect(last, "bodies", next, "bodies");
+    g.connect(last, "volumes", next, "volumes");
+    g.connect(path, "out", next, "avoid");
+    last = next as unknown as typeof towers;
   }
-  for (const pass of [towers, trusses, branches, lamps]) g.connect(path, "out", pass, "avoid");
   g.connect(last, "rig", spawn, "in");
   g.output(spawn, "instances", OUTPUTS.instances);
+  for (const [pass, name] of [[wires, OUTPUTS.wires], [cables, OUTPUTS.cables]] as const) {
+    const skin = g.add(sweepProfile, { profile: "circle", sides: 6, radius: attribute("radius", 1) }, `${name}Skin`);
+    g.connect(pass, "curves", skin, "in");
+    g.output(skin, "out", name);
+  }
   return g;
 }

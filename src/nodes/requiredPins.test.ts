@@ -37,18 +37,25 @@ import { repeatUntilNode } from "./repeatUntil.js";
 /**
  * A small cloud on a line: enough for any node that reads points. Each point
  * names a piece of the bar kit in `RIG_PARAMS`, which the rig nodes need
- * and every other node carries along.
+ * and every other node carries along. `half` gives each a box of that half
+ * size, for the one pin that refuses a point with none.
  */
-function trivialCloud(): DataCollection {
+function trivialCloud(half = 0): DataCollection {
   const geo = createPointCloud(4);
   geo.attrs.point.add("pieceType", "string", 1, "bar");
   const P = geo.attrs.point.require("P");
-  for (let i = 0; i < 4; i++) P.setTuple(i, [i, 0, i * 0.5]);
+  const [lo, hi] = ["boundsMin", "boundsMax"].map((name) => geo.attrs.point.require(name));
+  for (let i = 0; i < 4; i++) {
+    P.setTuple(i, [i, 0, i * 0.5]);
+    lo.setTuple(i, [-half, -half, -half]);
+    hi.setTuple(i, [half, half, half]);
+  }
   return [makeGeometryItem(geo)];
 }
 
-function feedFor(pin: PinDef): DataCollection {
-  return pin.kind === "value" ? [makeValueItem(1)] : trivialCloud();
+function feedFor(pin: PinDef, type?: string): DataCollection {
+  if (pin.kind === "value") return [makeValueItem(1)];
+  return trivialCloud(type === "rigReserve" && pin.name === "in" ? 0.1 : 0);
 }
 
 interface Outcome {
@@ -66,7 +73,7 @@ async function cookWithOpenPin(
   const node = g.add(def, params, "n");
   for (const pin of def.inputs) {
     if (pin.name === open) continue;
-    const src = g.add(dataInput, { items: feedFor(pin) }, `src_${pin.name}`);
+    const src = g.add(dataInput, { items: feedFor(pin, def.type) }, `src_${pin.name}`);
     g.connect(src, "out", node, pin.name);
   }
   const first = def.outputs[0];
@@ -109,6 +116,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   quotaRebalance: { min: [0.1, 0.3, 0.6], max: [0.2, 0.4, 0.7] },
   rigGrow: RIG_PARAMS,
   rigAttach: RIG_PARAMS,
+  rigLink: { kit: RIG_PARAMS.kit, rules: [{ from: { tag: "end" }, distance: [1, 2] }] },
 };
 
 /** Skip the `__test_*` fixtures other suites register. */
@@ -153,6 +161,13 @@ describe("PinDef.optional, measured against the cook", () => {
       "rigGrow.avoid",
       "rigGrow.bodies",
       "rigGrow.volumes",
+      "rigLink.avoid",
+      "rigLink.bodies",
+      "rigLink.volumes",
+      "rigReserve.bodies",
+      "rigReserve.in",
+      "rigReserve.rig",
+      "rigReserve.volumes",
       "volumeSample.in",
     ]);
   });

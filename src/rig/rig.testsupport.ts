@@ -9,7 +9,9 @@ import { type Geometry, createPointCloud, createPolyline } from "../data/index.j
 import { makeGeometryItem } from "../graph/index.js";
 import type { DataCollection } from "../graph/index.js";
 import type { Kit, KitBox, PieceType, Socket, Vec3 } from "./kit.js";
-import { rigAttach, rigGrow } from "./nodes.js";
+import type { RigLinkMust, RigLinkRule } from "./linkRules.js";
+import { rigAttach, rigGrow, rigLink, rigReserve } from "./nodes.js";
+import type { RigReserveRule } from "./reserve.js";
 import type { RigLimit, RigMust, RigRule } from "./rules.js";
 
 // ---- running the nodes
@@ -583,3 +585,240 @@ export const ROD_RULES: readonly RigRule[] = [
   { name: "rods", from: { piece: "hub", tag: ["end", "hub"] }, place: [{ piece: "rod", socket: "a", turns: [0, 45] }] },
   { name: "hubs", from: { piece: "rod" }, place: [{ piece: "hub", socket: "w", turns: [0, 30, 77] }] },
 ];
+
+// ---- links
+
+export interface LinkParams {
+  readonly kit: unknown;
+  readonly rules: readonly RigLinkRule[];
+  readonly must?: readonly RigLinkMust[];
+  readonly claims?: readonly string[];
+}
+
+export interface LinkResult {
+  readonly rig: Geometry;
+  readonly bodies: Geometry;
+  readonly volumes: Geometry;
+  readonly curves: Geometry;
+  readonly rejects: Geometry;
+  readonly open: number;
+}
+
+type Out = Record<string, readonly { geo?: Geometry; value?: unknown }[]>;
+
+async function execute(def: unknown, params: object, inputs: object, seed: number, readOutputs?: ReadonlySet<string>): Promise<Out> {
+  const node = def as AnyNode;
+  const pins: Record<string, DataCollection> = {};
+  for (const [name, geo] of Object.entries(inputs)) if (geo !== undefined) pins[name] = [makeGeometryItem(geo as Geometry)];
+  const defaults = node.defaultParams ?? Object.fromEntries(Object.entries(node.params ?? {}).map(([k, s]) => [k, s.default]));
+  return (await node.execute({ inputs: pins, params: { ...defaults, ...params }, seed, checkCancelled() {}, readOutputs })) as Out;
+}
+
+/** Run `rigLink`. Its on-demand outputs are read too, unless `explain` is false. */
+export async function link(params: LinkParams, inputs: RunInputs | Geometry, seed = 1, explain = true): Promise<LinkResult> {
+  const out = await execute(rigLink, params, "rig" in inputs ? inputs : { rig: inputs }, seed, explain ? undefined : new Set());
+  return {
+    rig: out.rig[0].geo!,
+    bodies: out.bodies[0].geo!,
+    volumes: out.volumes[0].geo!,
+    curves: out.curves[0]?.geo ?? createPointCloud(0),
+    rejects: out.rejects[0]?.geo ?? createPointCloud(0),
+    open: out.open[0].value as number,
+  };
+}
+
+export interface ReserveInputs {
+  readonly rig?: Geometry;
+  readonly bodies?: Geometry;
+  readonly volumes?: Geometry;
+  readonly in?: Geometry;
+}
+
+export async function reserve(
+  params: { readonly tag?: string; readonly rules?: readonly RigReserveRule[]; readonly kit?: unknown },
+  inputs: ReserveInputs,
+): Promise<{ rig: Geometry | undefined; bodies: Geometry; volumes: Geometry }> {
+  const out = await execute(rigReserve, params, inputs, 1);
+  return { rig: out.rig[0]?.geo, bodies: out.bodies[0].geo!, volumes: out.volumes[0].geo! };
+}
+
+/** A link read back from the columns, its ends put in the world by the pieces' own poses. */
+export interface Link {
+  readonly prim: number;
+  readonly kind: string;
+  readonly type: string;
+  readonly id: string;
+  readonly rest: number;
+  readonly radius: number;
+  readonly a: Piece;
+  readonly b: Piece;
+  readonly anchors: readonly [Vec3, Vec3];
+  readonly from: Vec3;
+  readonly to: Vec3;
+}
+
+export function readLinks(geo: Geometry, pieces: readonly Piece[]): Link[] {
+  const { primitive, vertex } = geo.attrs;
+  const kind = primitive.get("linkKind");
+  const out: Link[] = [];
+  if (kind === undefined) return out;
+  const id = primitive.require("linkId").data;
+  const anchor = vertex.require("anchor").data;
+  for (let q = 0; q < geo.primitiveCount; q++) {
+    if (kind.getString(q) === "") continue;
+    const v = geo.primVertexStart[q];
+    const at = (e: number): Vec3 => [anchor[(v + e) * 3], anchor[(v + e) * 3 + 1], anchor[(v + e) * 3 + 2]];
+    const [a, b] = [pieces[geo.vertexToPoint[v]], pieces[geo.vertexToPoint[v + 1]]];
+    out.push({
+      prim: q,
+      kind: kind.getString(q),
+      type: primitive.require("linkType").getString(q),
+      id: `${id[q * 2]},${id[q * 2 + 1]}`,
+      rest: primitive.require("restLength").data[q],
+      radius: primitive.require("radius").data[q],
+      a,
+      b,
+      anchors: [at(0), at(1)],
+      from: pointIn(a.pose, at(0)),
+      to: pointIn(b.pose, at(1)),
+    });
+  }
+  return out;
+}
+
+/**
+ * The textbook catenary between two points: y = c cosh((x - m) / c) + k over
+ * the ground, its scale found by bisection, by `Math.sinh` and friends.
+ */
+export interface Hang {
+  /** The point a fraction of the way over the ground. */
+  readonly over: (f: number) => Vec3;
+  /** The point a length along the cable. */
+  readonly along: (s: number) => Vec3;
+  readonly length: number;
+}
+
+export function hang(a: Vec3, b: Vec3, rest: number): Hang {
+  const chord = norm(add(b, a, -1));
+  const lerp = (f: number): Vec3 => add(a, add(b, a, -1), f);
+  const h = Math.hypot(b[0] - a[0], b[2] - a[2]);
+  const v = b[1] - a[1];
+  const ratio = Math.sqrt(Math.max(0, rest * rest - v * v)) / h;
+  if (!(rest > chord * (1 + 1e-9)) || !(ratio > 1)) return { over: lerp, along: (s) => lerp(chord > 0 ? s / chord : 0), length: chord };
+  let lo = 0;
+  let hi = 700;
+  for (let i = 0; i < 200; i++) {
+    const u = (lo + hi) / 2;
+    if (Math.sinh(u) > ratio * u) hi = u;
+    else lo = u;
+  }
+  const c = h / (2 * hi);
+  const m = h / 2 - c * Math.atanh(v / rest);
+  const start = Math.sinh(-m / c);
+  const y0 = Math.cosh(-m / c);
+  const at = (x: number): Vec3 => {
+    const p = lerp(x / h);
+    return [p[0], a[1] + c * (Math.cosh((x - m) / c) - y0), p[2]];
+  };
+  return { over: (f) => at(f * h), along: (s) => at(Math.min(h, Math.max(0, m + c * Math.asinh(start + s / c)))), length: rest };
+}
+
+/** Points on a link's true curve, no more than `step` apart along it, both ends included. */
+export function samplesOf(l: Pick<Link, "kind" | "from" | "to" | "rest">, step = 0.02): Vec3[] {
+  const curve = hang(l.from, l.to, l.kind === "cable" ? l.rest : 0);
+  const n = Math.max(1, Math.ceil(curve.length / step));
+  return Array.from({ length: n + 1 }, (_, i) => curve.along((i / n) * curve.length));
+}
+
+export function pointBox(p: Vec3, box: WorldBox): number {
+  const d = add(p, box.c, -1);
+  return Math.hypot(...box.axes.map((u, k) => Math.max(0, Math.abs(dot(d, u)) - box.half[k])));
+}
+
+export function pointSegment(p: Vec3, a: Vec3, b: Vec3): number {
+  const d = add(b, a, -1);
+  const len2 = dot(d, d);
+  const t = len2 > 0 ? Math.min(1, Math.max(0, dot(add(p, a, -1), d) / len2)) : 0;
+  return norm(add(p, add(a, d, t), -1));
+}
+
+const reachOf = (b: WorldBox): number => norm(b.half);
+
+/** How near a sampled curve comes to a box. Exact to a sampling step squared over the distance. */
+export function curveBox(points: readonly Vec3[], box: WorldBox, within = Infinity): number {
+  const far = reachOf(box) + within;
+  let best = Infinity;
+  for (const p of points) if (norm(add(p, box.c, -1)) <= far) best = Math.min(best, pointBox(p, box));
+  return best;
+}
+
+export function curveCurve(a: readonly Vec3[], b: readonly Vec3[], within = Infinity): number {
+  const box = (l: readonly Vec3[], k: number): [number, number] => [Math.min(...l.map((p) => p[k])), Math.max(...l.map((p) => p[k]))];
+  for (let k = 0; k < 3; k++) {
+    const [p, q] = [box(a, k), box(b, k)];
+    if (p[0] > q[1] + within || q[0] > p[1] + within) return Infinity;
+  }
+  let best = Infinity;
+  for (const p of a) for (let i = 0; i + 1 < b.length; i++) best = Math.min(best, pointSegment(p, b[i], b[i + 1]));
+  return best;
+}
+
+/** Everything a drawn link comes too near to, by brute force along its true curve: boxes, volumes, other links. */
+export function linkConflicts(
+  links: readonly Link[],
+  pieces: readonly Piece[],
+  o: { readonly volumes?: readonly VolumeBox[]; readonly claims?: readonly string[]; readonly tolerance?: number } = {},
+): Conflict[] {
+  // Two f32 anchors, and what the solver lets a tie sink into its own piece.
+  const tolerance = o.tolerance ?? 3e-4;
+  const out: Conflict[] = [];
+  const boxes: Owned[] = [
+    ...pieces.flatMap((p) => boxesOf(p.id, p.type, p.pose)),
+    ...(o.volumes ?? []).flatMap((v, i): Owned[] =>
+      (v.kind ?? "reserved") === "reserved" && (o.claims ?? []).includes(v.tag ?? "") ? [] : [{ owner: `volume ${i}`, kind: v.kind ?? "reserved", box: volumeBox(v) }]),
+  ];
+  const drawn = links.filter((l) => l.kind !== "closure").map((l) => ({ l, points: samplesOf(l) }));
+  drawn.forEach(({ l, points }, i) => {
+    for (const b of boxes) {
+      const depth = l.radius - curveBox(points, b.box, l.radius);
+      if (depth > tolerance) out.push({ a: l.id, b: b.owner, kinds: `link/${b.kind}`, depth });
+    }
+    for (let j = i + 1; j < drawn.length; j++) {
+      const both = l.radius + drawn[j].l.radius;
+      const depth = both - curveCurve(points, drawn[j].points, both);
+      // Sampling a crossing 2 cm apart reads it up to a millimetre or so too far, never too near.
+      if (depth > tolerance) out.push({ a: l.id, b: drawn[j].l.id, kinds: "link/link", depth });
+    }
+  });
+  return out;
+}
+
+/** The same rig with its points and its primitives in other orders, every column of every domain carried over. */
+export function shuffleRig(geo: Geometry, points: readonly number[], prims: readonly number[]): Geometry {
+  const out = reorder(geo, points);
+  const where = new Map(points.map((p, i) => [p, i]));
+  const vertices: number[] = [];
+  const start: number[] = [];
+  const count: number[] = [];
+  for (const q of prims) {
+    start.push(vertices.length);
+    count.push(geo.primVertexCount[q]);
+    for (let v = 0; v < geo.primVertexCount[q]; v++) vertices.push(geo.primVertexStart[q] + v);
+  }
+  out.setTopology(Uint32Array.from(vertices, (v) => where.get(geo.vertexToPoint[v])!), Uint32Array.from(start), Uint32Array.from(count));
+  for (const [domain, order] of [["vertex", vertices], ["primitive", prims]] as const) {
+    for (const name of geo.attrs[domain].names()) {
+      const from = geo.attrs[domain].require(name);
+      const to = out.attrs[domain].get(name) ?? out.attrs[domain].add(name, from.type, from.tupleSize);
+      order.forEach((p, i) => {
+        if (from.type === "string") to.setString(i, from.getString(p));
+        else to.setTuple(i, Array.from(from.data.subarray(p * from.tupleSize, (p + 1) * from.tupleSize)));
+      });
+    }
+  }
+  return out;
+}
+
+/** Each link as text, its ends named by piece and not by number: what must not move. */
+export const linkRows = (links: readonly Link[]): string[] =>
+  links.map((l) => [l.id, l.kind, l.type, l.rest, l.radius, l.a.id, l.b.id, l.anchors.flat().join()].join(" "));

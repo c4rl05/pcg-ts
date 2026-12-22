@@ -10,16 +10,16 @@
  */
 import { describe, expect, it } from "vitest";
 import { constant, randomField } from "../fields/index.js";
-import { Graph, cook, subgraphNode, type NodeHandle } from "../graph/index.js";
+import { Graph, cook, firstGeometry, subgraphNode, type NodeHandle } from "../graph/index.js";
 import type { Geometry } from "../data/index.js";
 import { transferAttribute } from "../nodes/attributes.js";
 import { filterByBounds, pruneBoxes, selfPrune } from "../nodes/filtering.js";
 import { pointNeighborhood, sampleNearestPoint } from "../nodes/neighborhood.js";
-import { pointScatterInWorld, type PointScatterInWorldParams } from "../nodes/sources.js";
+import { pointList, pointScatterInWorld, type PointScatterInWorldParams } from "../nodes/sources.js";
 import { connectPoints } from "../nodes/topology.js";
 import { occlusionCull } from "../nodes/visibility.js";
-import { rigAttach, rigGrow } from "../rig/index.js";
-import { EXEMPLAR_LIMIT, neighborReach } from "./reach.js";
+import { rigAttach, rigGrow, rigLink, rigReserve } from "../rig/index.js";
+import { EXEMPLAR_LIMIT, type NeighborReach, neighborReach } from "./reach.js";
 import type { CellOutputs, LevelDef } from "./types.js";
 import { World, WorldValidationError } from "./world.js";
 
@@ -243,8 +243,8 @@ describe("neighborReach", () => {
     expect(local.unbounded[0].why).toMatch(/halo of TWICE the farthest any box corner lies from its own point/);
   });
 
-  it("reports the rig nodes as unpartitionable, whatever their params", () => {
-    for (const def of [rigGrow, rigAttach]) {
+  it("reports the rig nodes that place things as unpartitionable, whatever their params", () => {
+    for (const def of [rigGrow, rigAttach, rigLink]) {
       const graph = new Graph(1);
       const roots = graph.add(pointScatterInWorld, { density: 0.3, cellSize: 4, latticeMode: "xz" });
       const rig = graph.add(def as typeof rigAttach, {}, "rig");
@@ -257,8 +257,38 @@ describe("neighborReach", () => {
       expect(reach.width).toBe(0);
       // And a level that declares a halo is refused, naming the node.
       const level: LevelDef = { name: "rigs", cellSize: 16, generationRadius: 16, halo: 100, graph };
-      expect(() => new World({ seed: 1, levels: [level] })).toThrow(/node "rig" (grows|places).*no halo width.*widening it is not the fix/);
+      expect(() => new World({ seed: 1, levels: [level] })).toThrow(/node "rig" (grows|places|hangs).*no halo width.*widening it is not the fix/);
     }
+  });
+
+  it("says nothing of rigReserve, whose boxes each come from one point", async () => {
+    // The points of a cell and the points beside it, reserved apart and
+    // together: the same boxes, so no halo is owed and none is asked for.
+    const boxes = async (positions: number[]): Promise<{ reach: NeighborReach; at: string[] }> => {
+      const graph = new Graph(1);
+      const points = graph.add(pointList, {
+        positions,
+        columnNames: ["boundsMin", "boundsMax"],
+        columnTypes: ["vec3", "vec3"],
+        columnValues: [
+          ...Array.from({ length: positions.length / 3 }, () => [-1, -1, -1]).flat(),
+          ...Array.from({ length: positions.length / 3 }, () => [1, 1, 1]).flat(),
+        ],
+      });
+      const reserve = graph.add(rigReserve, {}, "rig");
+      graph.connect(points, "out", reserve, "in");
+      graph.output(reserve, "volumes", "volumes");
+      const geo = firstGeometry((await cook(graph)).outputs.volumes)!;
+      const rows = Array.from({ length: geo.pointCount }, (_, i) =>
+        ["P", "boundsMin", "boundsMax"].map((name) => geo.attrs.point.require(name).getTuple(i).join()).join(" "),
+      );
+      return { reach: neighborReach(graph), at: rows };
+    };
+    const [a, b] = [[0, 0, 0, 1, 0, 0], [1.5, 0, 0]];
+    const whole = await boxes([...a, ...b]);
+    expect(whole.at).toHaveLength(3);
+    expect([...(await boxes(a)).at, ...(await boxes(b)).at]).toEqual(whole.at);
+    expect(whole.reach).toMatchObject({ width: 0, unpartitionable: [], unbounded: [] });
   });
 
   it("reports transferAttribute, whose default mapping caps nothing", () => {

@@ -49,19 +49,22 @@ export type RailPlaces =
   | { readonly random: number }
   | readonly number[];
 
+/** Which sockets: every condition given must hold, and a list means any of them. */
+export type RigSelector = {
+  readonly tag?: string | readonly string[];
+  readonly socket?: string | readonly string[];
+  readonly piece?: string | readonly string[];
+  readonly pieceTag?: string | readonly string[];
+  /** The `pass` of the piece the socket is on. */
+  readonly pass?: string | readonly string[];
+};
+
 /** One rule. The first rule whose `from` matches a socket has it. */
 export type RigRule = {
   /** What errors and `rejects` call it. */
   readonly name?: string;
-  /** Which sockets it answers for: every condition given must hold, and a list means any of them. */
-  readonly from?: {
-    readonly tag?: string | readonly string[];
-    readonly socket?: string | readonly string[];
-    readonly piece?: string | readonly string[];
-    readonly pieceTag?: string | readonly string[];
-    /** The `pass` of the piece the socket is on. */
-    readonly pass?: string | readonly string[];
-  };
+  /** Which sockets it answers for. */
+  readonly from?: RigSelector;
   readonly place: readonly RigOption[];
   /** Tried when nothing in `place` fits. */
   readonly else?: RigOption;
@@ -159,8 +162,14 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** Which table sockets a selector picks, before the piece's pass is known. */
+export interface CompiledSelector {
+  readonly match: Uint8Array;
+  readonly passes: readonly string[] | undefined;
+}
+
 /** The checks of one node's rule params, each error opened by the node and the place in the param. */
-class Reader {
+export class Reader {
   constructor(
     private readonly node: string,
     private readonly table: KitTable,
@@ -229,6 +238,26 @@ class Reader {
     const { tags } = this.table;
     if (typeof v !== "string" || !tags.includes(v)) throw this.unknown(where, String(v), tags);
     return tags.indexOf(v);
+  }
+
+  selector(v: unknown, where: string): CompiledSelector {
+    const { table } = this;
+    const from = v === undefined ? {} : this.object(v, where, ["tag", "socket", "piece", "pieceTag", "pass"]);
+    const tag = this.names(from.tag, `${where}.tag`, table.socketTag);
+    const socket = this.names(from.socket, `${where}.socket`, table.socketId);
+    const piece = this.names(from.piece, `${where}.piece`, table.types.map((t) => t.id));
+    const pieceTag = this.names(from.pieceTag, `${where}.pieceTag`, table.tags);
+    const match = Uint8Array.from(table.socketId, (_, s) => {
+      const type = table.types[table.socketType[s]];
+      const hit =
+        (tag === undefined || tag.includes(table.socketTag[s])) &&
+        (socket === undefined || socket.includes(table.socketId[s])) &&
+        (piece === undefined || piece.includes(type.id)) &&
+        (pieceTag === undefined || pieceTag.some((g) => type.tags.includes(g)));
+      return hit ? 1 : 0;
+    });
+    if (!match.includes(1)) throw this.fail(where, "matches no socket of any piece in the kit, so the rule can never run");
+    return { match, passes: this.names(from.pass, `${where}.pass`, undefined) };
   }
 
   option(v: unknown, where: string): { type: number; socket: number; turns: readonly number[]; weight: number | Field } {
@@ -333,28 +362,10 @@ export function compileRules(
     throw read.fail('param "rules"', 'must be a list of at least one rule, such as [{ "from": { "tag": "end" }, "place": [{ "piece": "section", "socket": "a" }] }]');
   }
   const sharedMust = read.musts(shared, "must");
-  const ns = table.socketId.length;
   return rules.map((raw, r) => {
     const where = `rules[${r}]`;
     const o = read.object(raw, where, RULE_KEYS);
-    const from = o.from === undefined ? {} : read.object(o.from, `${where}.from`, ["tag", "socket", "piece", "pieceTag", "pass"]);
-    const tag = read.names(from.tag, `${where}.from.tag`, table.socketTag);
-    const socket = read.names(from.socket, `${where}.from.socket`, table.socketId);
-    const piece = read.names(from.piece, `${where}.from.piece`, table.types.map((t) => t.id));
-    const pieceTag = read.names(from.pieceTag, `${where}.from.pieceTag`, table.tags);
-    const match = new Uint8Array(ns);
-    let matched = 0;
-    for (let s = 0; s < ns; s++) {
-      const type = table.types[table.socketType[s]];
-      const hit =
-        (tag === undefined || tag.includes(table.socketTag[s])) &&
-        (socket === undefined || socket.includes(table.socketId[s])) &&
-        (piece === undefined || piece.includes(type.id)) &&
-        (pieceTag === undefined || pieceTag.some((g) => type.tags.includes(g)));
-      match[s] = hit ? 1 : 0;
-      matched += match[s];
-    }
-    if (matched === 0) throw read.fail(`${where}.from`, "matches no socket of any piece in the kit, so the rule can never run");
+    const { match, passes } = read.selector(o.from, `${where}.from`);
 
     if (!Array.isArray(o.place)) throw read.fail(`${where}.place`, `must be a list of options, got ${JSON.stringify(o.place)}`);
     if (o.place.length === 0 && o.else === undefined) throw read.fail(where, 'offers nothing: "place" is empty and there is no "else"');
@@ -384,7 +395,7 @@ export function compileRules(
       name: (o.name as string | undefined) ?? `rule ${r}`,
       where,
       match,
-      passes: read.names(from.pass, `${where}.from.pass`, undefined),
+      passes,
       maxDepth: o.maxDepth === undefined ? Infinity : read.whole(o.maxDepth, `${where}.maxDepth`, 0, 2 ** 30),
       priority: (o.priority as number | undefined) ?? 0,
       retreat,

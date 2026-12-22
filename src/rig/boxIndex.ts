@@ -43,6 +43,21 @@ export class BoxIndex {
   /** Live boxes per level, and the levels in use. */
   private readonly perLevel = new Int32Array(MAX_LEVEL - MIN_LEVEL + 1);
 
+  /** The level the smallest boxes go in. */
+  private readonly floor: number;
+
+  /**
+   * `least` is the smallest cell, in the units boxes are given in: boxes
+   * under it share cells of that size. For small things asked for by the
+   * large region, whose own tiny cells would be too many to walk. By default
+   * every box is in a cell about its own size.
+   */
+  constructor(least = 0) {
+    let level = MIN_LEVEL;
+    while (level < MAX_LEVEL && 1 / INVERSE[level - MIN_LEVEL] < least) level++;
+    this.floor = level;
+  }
+
   /** Add a box, its extent given; returns its id. Ids are never reused. */
   add(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
     const id = this.boxes++;
@@ -65,6 +80,10 @@ export class BoxIndex {
     while (cell * 0.5 >= extent && level > MIN_LEVEL) {
       cell *= 0.5;
       level--;
+    }
+    if (level < this.floor) {
+      level = this.floor;
+      cell = 1 / INVERSE[level - MIN_LEVEL];
     }
     this.level[id] = level;
     this.perLevel[level - MIN_LEVEL]++;

@@ -1,8 +1,8 @@
 /**
  * `pcg-ts/rig`: structures that grow and know what is around them.
  *
- * Importing it registers the rig nodes (`rigGrow`, `rigAttach`), which is why
- * it is not in the root import: a graph that uses them loads only where this
+ * Importing it registers the rig nodes (`rigGrow`, `rigAttach`, `rigLink`,
+ * `rigReserve`), which is why it is not in the root import: a graph that uses them loads only where this
  * has been imported, a worker included. Kits are registered beside them, by
  * the application.
  */
@@ -24,5 +24,17 @@ export {
   listKits,
   registerKit,
 } from "./kit.js";
-export type { RailPlaces, RigLimit, RigMust, RigOption, RigRule, RuleNumber } from "./rules.js";
-export { type RigAttachParams, type RigGrowParams, rigAttach, rigGrow } from "./nodes.js";
+export type { RailPlaces, RigLimit, RigMust, RigOption, RigRule, RigSelector, RuleNumber } from "./rules.js";
+export type { RigLinkMust, RigLinkRule } from "./linkRules.js";
+export type { RigReserveRule } from "./reserve.js";
+export { linkCurve } from "./catenary.js";
+export {
+  type RigAttachParams,
+  type RigGrowParams,
+  type RigLinkParams,
+  type RigReserveParams,
+  rigAttach,
+  rigGrow,
+  rigLink,
+  rigReserve,
+} from "./nodes.js";

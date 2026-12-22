@@ -3,9 +3,9 @@
  * nothing of this; the only agreement is that each drawing stays inside its
  * piece's boxes and lines up with its sockets.
  */
-import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, Quaternion, Vector3 } from "three";
+import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, PlaneGeometry, Quaternion, Vector3 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { CLAMP_LENGTH, CORNER_ARM, FOOT_HEIGHT, HALF, HEAD_LENGTH, JOINER_LENGTH, SECTION_LENGTH } from "./kit.js";
+import { CLAMP_LENGTH, CORNER_ARM, FOOT_HEIGHT, HALF, HEAD_LENGTH, JOINER_LENGTH, SCREEN, SECTION_LENGTH } from "./kit.js";
 
 const CHORD = 0.024;
 const WEB = 0.011;
@@ -80,6 +80,19 @@ export function pieceGeometries(): Record<string, BufferGeometry> {
     cornerLeft: corner(1),
     cornerRight: corner(-1),
     clamp: lying(truss(0, CLAMP_LENGTH, 1, [PLATE, CLAMP_LENGTH - PLATE])),
+    // A frame of truss-coloured bars; the lit faces are `screenGeometry`.
+    screen: merge(
+      [-1, 1].flatMap((y) => {
+        const [w, at] = [SCREEN.width, (SCREEN.height / 2 - 0.05) * y];
+        const bar = w / 2 - 0.05;
+        return [
+          box([w, 0.1, 0.1], [0, at, bar]),
+          box([w, 0.1, 0.1], [0, at, -bar]),
+          box([0.1, 0.1, w - 0.2], [bar, at, 0]),
+          box([0.1, 0.1, w - 0.2], [-bar, at, 0]),
+        ];
+      }),
+    ),
     head: merge([
       // Base box, the two yoke arms, and the barrel between them.
       box([0.11, 0.26, 0.29], [0.055, 0, 0]),
@@ -88,6 +101,20 @@ export function pieceGeometries(): Record<string, BufferGeometry> {
       new CylinderGeometry(0.095, 0.11, 0.36, 16).rotateZ(-Math.PI / 2).translate(HEAD_LENGTH - 0.18, 0, 0),
     ]),
   };
+}
+
+/** The four lit faces of the screen, their v running up and their u going once round all four. */
+export function screenGeometry(): BufferGeometry {
+  const w = SCREEN.width - 0.06;
+  const h = SCREEN.height - 0.2;
+  return merge(
+    [0, 1, 2, 3].map((side) => {
+      const face = new PlaneGeometry(w, h).translate(0, 0, w / 2);
+      const uv = face.getAttribute("uv");
+      for (let i = 0; i < uv.count; i++) uv.setX(i, (uv.getX(i) + side) / 4);
+      return face.rotateY((side * Math.PI) / 2);
+    }),
+  );
 }
 
 /** The lens, a disc on the end of the barrel facing out along +X. */

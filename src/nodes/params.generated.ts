@@ -5735,6 +5735,113 @@ export type RigGrowInputs = "rig" | "bodies" | "volumes" | "avoid";
 export type RigGrowOutputs = "rig" | "bodies" | "volumes" | "rejects" | "open" | "waves" | "converged";
 
 /**
+ * Params of the `rigLink` node type.
+ */
+export interface RigLinkParams {
+  /**
+   * The kit the rules place pieces from: the name of one registered with registerKit, {
+   * "name", "hash" } to refuse any other version of it, or a whole kit written here, {
+   * "name", "pieces" }, which makes the graph self-contained. A name must be registered in
+   * every worker that cooks the graph too. Required.
+   *
+   * @defaultValue `""`
+   */
+  kit: JsonValue;
+  /**
+   * Each rule is an object. `from` says which sockets a link may start at (`tag`, `socket`,
+   * `piece`, `pieceTag`, `pass`, each a name or a list meaning any of them, all of which
+   * must hold) and `to` where it may end, by default the same; on rails, `at` and `toAt`
+   * list the places, as in rigGrow. A place holds one link, and only sockets still open are
+   * used. `distance` [least, most] is the metres between the two ends, and is required but
+   * for a closure. `kind` is "cable" (default), which hangs; "brace", which is straight; or
+   * "closure", which draws nothing and records that two point sockets facing each other
+   * already meet, so nothing else is offered them. `type` names it for the host in
+   * `linkType`. `slack` is how much longer than the distance a cable is, as a fraction: a
+   * number (default 0.1), [least, most] to draw between, or a field read at the first end.
+   * `radius` is in metres (default 0.02). `slope` [least, most] is degrees from level, and
+   * `facing` the most degrees between the line and each socket's own out. `perPiece` and
+   * `max` cap the links on one piece and in all; `sameRun` false refuses two ends on one
+   * straight stretch, `sameBody` false two on one body. `pick` tries the "nearest" pair
+   * first (default), the "farthest", or in "random" order; `tries` (default 16) is how many
+   * pairs a place may try. `chance` (0 to 1, or a field) is how likely a link starts from a
+   * place at all; `must` adds conditions; `name` is what rejects call it. Rules run in turn,
+   * each seeing the links of the ones before. Example, cables slung between the undersides
+   * of trusses: [{ "from": { "tag": "under" }, "at": { "every": 1 }, "distance": [2, 8],
+   * "slack": [0.05, 0.2], "sameRun": false, "perPiece": 1 }]. At least one rule is required.
+   *
+   * @defaultValue `[]`
+   */
+  rules: JsonValue;
+  /**
+   * Conditions every link must meet along its whole length: { rule: "inside" or "outside",
+   * region: a number or a serialized field of P }, inside being above 0 and read every 0.25
+   * m; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from the
+   * polylines on the `avoid` pin. A rule's own `must` adds to them. Closures, which draw
+   * nothing, are not held to these.
+   *
+   * @defaultValue `[]`
+   */
+  must: JsonValue;
+  /**
+   * Tags of reserved volumes on the `volumes` pin this pass may build inside. Every other
+   * reserved volume is kept clear. Default none.
+   *
+   * @defaultValue `[]`
+   */
+  claims: readonly string[];
+}
+
+/**
+ * The input pin names of the `rigLink` node type.
+ */
+export type RigLinkInputs = "rig" | "bodies" | "volumes" | "avoid";
+
+/**
+ * The output pin names of the `rigLink` node type.
+ */
+export type RigLinkOutputs = "rig" | "bodies" | "volumes" | "curves" | "rejects" | "open";
+
+/**
+ * Params of the `rigReserve` node type.
+ */
+export interface RigReserveParams {
+  /**
+   * The tag of the boxes reserved here, which a later pass names in `claims` to build inside
+   * them. A rule's own `tag` replaces it.
+   *
+   * @defaultValue `"reserved"`
+   */
+  tag: string;
+  /**
+   * Boxes fixed to pieces, as a list of { from?, box, tag? }: `from` picks pieces by
+   * `piece`, `pieceTag` and `pass` (each a name or a list, all of which must hold; every
+   * piece when absent), and `box` is { center, size, out?, up? } in the piece's own space.
+   * Example, 2 m kept free in front of every lamp: [{ "from": { "pieceTag": "light" },
+   * "box": { "center": [0, 0, 1], "size": [0.5, 0.5, 2] } }]. Needs `kit` and the `rig` pin.
+   *
+   * @defaultValue `[]`
+   */
+  rules: JsonValue;
+  /**
+   * The kit the pieces on `rig` are from, as the other rig nodes take it. Needed only when
+   * there are `rules`.
+   *
+   * @defaultValue `""`
+   */
+  kit: JsonValue;
+}
+
+/**
+ * The input pin names of the `rigReserve` node type.
+ */
+export type RigReserveInputs = "rig" | "bodies" | "volumes" | "in";
+
+/**
+ * The output pin names of the `rigReserve` node type.
+ */
+export type RigReserveOutputs = "rig" | "bodies" | "volumes";
+
+/**
  * Params of the `runFit` node type.
  */
 export interface RunFitParams {

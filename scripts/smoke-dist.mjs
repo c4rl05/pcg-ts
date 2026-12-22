@@ -109,7 +109,7 @@ const importCases = [
     code: `
       const rig = await import(${RIG});
       const pcg = await import(${INDEX});
-      for (const type of ["rigGrow", "rigAttach", "setAttribute"]) {
+      for (const type of ["rigGrow", "rigAttach", "rigLink", "rigReserve", "setAttribute"]) {
         if (!pcg.hasNodeType(type)) throw new Error(type + " is not registered");
       }
       if (pcg.listNodeTypes().length <= 30) throw new Error("the standard nodes are missing");
@@ -128,6 +128,9 @@ const importCases = [
       const cooked = await pcg.cook(graph);
       const n = pcg.firstGeometry(cooked.outputs.rig).pointCount;
       if (n !== 7) throw new Error("a bar grown 3 each way should be 7 pieces, got " + n);
+      // A host draws a cable whose ends move from this one function.
+      const sag = rig.linkCurve([0, 0, 0], [2, 0, 0], 2.5, 3);
+      if (!(sag[4] < -0.5)) throw new Error("linkCurve did not hang a slack cable, got " + sag.join());
     `,
   },
   {

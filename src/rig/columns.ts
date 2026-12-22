@@ -9,20 +9,26 @@ import {
   type Attribute,
   type AttrDefault,
   type AttrType,
+  type AttributeSet,
   type Geometry,
+  PRIMTYPE_ATTR,
   STANDARD_POINT_ATTRS,
   createPointCloud,
+  setPolylineTopology,
 } from "../data/index.js";
 import { deriveGeometry } from "../data/derive.js";
 import { f32Bits } from "../data/identity.js";
 import { type FrameIds, buildBoxes } from "../nodes/boxTable.js";
 import { f32Ulp } from "../nodes/latticeSnap.js";
 import { hashCombine } from "../random/index.js";
-import { type RegisteredKit, getKit, kitKey } from "./kit.js";
+import { FARTHEST, type RegisteredKit, getKit, kitKey } from "./kit.js";
 import { type KitTable, RESERVED, SWEEP, buildKitTable, typeOf } from "./kitTable.js";
 import { matrixFromQuat } from "./pose.js";
-import { NO_HIT, Pieces, type Rejects, type Volumes, rootId } from "./solver.js";
+import { CLOSURE, Chain, LINK_KINDS, type LinkCode, Links } from "./links.js";
+import { NO_HIT, Pieces, type Rejects, rootId } from "./solver.js";
+import type { Volumes } from "./standing.js";
 import type { CompiledRule } from "./rules.js";
+import type { LinkRejects } from "./linker.js";
 
 interface ColumnSpec {
   readonly name: string;
@@ -52,6 +58,16 @@ export const PIECE_ATTRS: readonly ColumnSpec[] = [
   col("group", "i32", 1, -1),
   col("groupIndex", "i32", 1, -1),
   col("side", "i32", 1, 0),
+];
+
+/** What a link carries: on its two vertices, where it is on each piece; on the primitive, the rest. */
+export const LINK_VERTEX_ATTRS: readonly ColumnSpec[] = [col("anchor", "f32", 3, [0, 0, 0])];
+export const LINK_ATTRS: readonly ColumnSpec[] = [
+  col("linkKind", "string", 1, ""),
+  col("linkType", "string", 1, ""),
+  col("linkId", "u32", 2, [0, 0]),
+  col("restLength", "f32", 1, 0),
+  col("radius", "f32", 1, 0),
 ];
 
 /** A body: a set of pieces with no moving joint between them. */
@@ -88,20 +104,33 @@ function shape(a: { type: AttrType; tupleSize: number }): string {
 }
 
 /** An optional input column, refused when it is there in another shape. */
-function column(node: string, pin: string, geo: Geometry, name: string, type: AttrType, size: number): Attribute | undefined {
-  const a = geo.attrs.point.get(name);
+function column(
+  node: string,
+  pin: string,
+  geo: Geometry,
+  name: string,
+  type: AttrType,
+  size: number,
+  domain: "point" | "vertex" | "primitive" = "point",
+): Attribute | undefined {
+  const a = geo.attrs[domain].get(name);
   if (a === undefined || (a.type === type && a.tupleSize === size)) return a;
   throw new Error(
-    `${node}: point attribute "${name}" on pin "${pin}" is ${shape(a)}, but a rig's "${name}" is ${type} x${size}; rename the other column first`,
+    `${node}: ${domain} attribute "${name}" on pin "${pin}" is ${shape(a)}, but a rig's "${name}" is ${type} x${size}; rename the other column first`,
   );
 }
-
-/** Metres from the origin past which positions are refused: f32 is 64 m coarse there already. */
-const FARTHEST = 1e9;
 
 function refusePlace(node: string, pin: string, point: number, value: number): never {
   const why = Number.isFinite(value) ? `farther than ${FARTHEST} from the origin` : "not finite";
   throw new Error(`${node}: point ${point} on pin "${pin}" is at a position that is ${why} (${value}); fix it upstream, or drop the point`);
+}
+
+/** Refuse box `i` of a pin if it is out of the world, or bigger than it. */
+export function checkBoxPlace(node: string, pin: string, i: number, centre: ArrayLike<number>, half: ArrayLike<number>): void {
+  for (let a = i * 3; a < i * 3 + 3; a++) {
+    if (!(Math.abs(centre[a]) <= FARTHEST)) refusePlace(node, pin, i, centre[a]);
+    if (!(half[a] <= FARTHEST)) throw new Error(`${node}: point ${i} on pin "${pin}" has a box ${half[a] * 2} across; the most is ${FARTHEST * 2}. Set its boundsMin, boundsMax and scale to a size in metres`);
+  }
 }
 
 /** The positions on a pin, as f32 triples. */
@@ -120,6 +149,7 @@ export interface ReadRig {
   readonly pass: (piece: number) => string;
   /** 1 for a piece no pass had seen yet: a point placed by hand. */
   readonly adopted: Uint8Array;
+  readonly links: Links;
 }
 
 /**
@@ -243,7 +273,94 @@ export function readRig(node: string, geo: Geometry, kit: RegisteredKit, ownPass
     pieces.parentSocket[p] = socketNamed(node, table, pieces.type[parent], parentSocket?.getString(p) ?? "", p, "parentSocket");
     pieces.link(p, parent);
   }
-  return { table, pieces, adopted, pass: (p) => (p >= n ? ownPass : (passCol?.getString(p) ?? "")) };
+  return { table, pieces, adopted, links: readLinks(node, geo, table, pieces), pass: (p) => (p >= n ? ownPass : (passCol?.getString(p) ?? "")) };
+}
+
+/** The links on the `rig` pin: its two-ended polylines with a `linkKind`. Any other primitive is the caller's own. */
+function readLinks(node: string, geo: Geometry, table: KitTable, s: Pieces): Links {
+  const links = new Links();
+  const kinds = geo.primitiveCount === 0 ? undefined : column(node, "rig", geo, "linkKind", "string", 1, "primitive");
+  if (kinds === undefined) return links;
+  const need = (name: string, size: number, domain: "vertex" | "primitive"): ArrayLike<number> => {
+    const a = column(node, "rig", geo, name, name === "linkId" ? "u32" : "f32", size, domain);
+    if (a === undefined) throw new Error(`${node}: the geometry on pin "rig" has links (a "linkKind") but no ${domain} attribute "${name}"; keep every column rigLink wrote`);
+    return a.data;
+  };
+  const anchor = need("anchor", 3, "vertex");
+  const id = need("linkId", 2, "primitive");
+  const rest = need("restLength", 1, "primitive");
+  const radius = need("radius", 1, "primitive");
+  const types = column(node, "rig", geo, "linkType", "string", 1, "primitive");
+  for (let q = 0; q < geo.primitiveCount; q++) {
+    const kind = kinds.getString(q);
+    if (kind === "") continue;
+    const code = (LINK_KINDS as readonly string[]).indexOf(kind);
+    if (code < 0 || geo.primVertexCount[q] !== 2) {
+      throw new Error(`${node}: primitive ${q} on pin "rig" has linkKind "${kind}" and ${geo.primVertexCount[q]} vertices; a link has 2 and is one of: ${LINK_KINDS.join(", ")}`);
+    }
+    const l = links.push();
+    const v = geo.primVertexStart[q];
+    links.a[l] = geo.vertexToPoint[v];
+    links.b[l] = geo.vertexToPoint[v + 1];
+    for (let k = 0; k < 6; k++) {
+      const x = anchor[v * 3 + k];
+      if (!(Math.abs(x) <= FARTHEST)) throw new Error(`${node}: link ${q} on pin "rig" has an anchor of ${x}; it must be a finite position on its piece`);
+      links.anchor[l * 6 + k] = x;
+    }
+    if (!(rest[q] >= 0 && rest[q] <= FARTHEST && radius[q] >= 0 && radius[q] <= FARTHEST)) {
+      throw new Error(`${node}: link ${q} on pin "rig" has restLength ${rest[q]} and radius ${radius[q]}; both must be from 0 to ${FARTHEST}`);
+    }
+    links.rest[l] = rest[q];
+    links.radius[l] = radius[q];
+    links.idHi[l] = id[q * 2];
+    links.idLo[l] = id[q * 2 + 1];
+    links.kind[l] = code as LinkCode;
+    links.type.push(types?.getString(q) ?? "");
+    if (code !== CLOSURE) continue;
+    closeSockets(links, l, table, s);
+  }
+  return links;
+}
+
+/**
+ * Close the two sockets closure `l` joined. The rig holds where they are, not
+ * which: of the open ones at its two ends, they are the pair that face each
+ * other.
+ */
+function closeSockets(links: Links, l: number, table: KitTable, s: Pieces): void {
+  const ends = [links.a[l], links.b[l]];
+  const at = ends.map((p, e) => {
+    const found: number[] = [];
+    const t = s.type[p];
+    for (let j = table.socketStart[t]; j < table.socketStart[t + 1]; j++) {
+      let off = 0;
+      for (let k = 0; k < 3; k++) off = Math.max(off, Math.abs(links.anchor[l * 6 + e * 3 + k] - table.socketAt[j * 3 + k]));
+      if (table.socketRail[j] === 0 && off < 1e-5 && j !== s.ownSocket[p] && !links.closes(p, j)) found.push(j);
+    }
+    return found;
+  });
+  const out = (p: number, j: number): number[] =>
+    [0, 1, 2].map((k) => {
+      const o = j * 9 + 6;
+      return table.socketRows[o] * s.rows[p * 9 + k] + table.socketRows[o + 1] * s.rows[p * 9 + 3 + k] + table.socketRows[o + 2] * s.rows[p * 9 + 6 + k];
+    });
+  let best = Infinity;
+  let pair: readonly [number, number] | undefined;
+  for (const i of at[0]) {
+    const u = out(ends[0], i);
+    for (const j of at[1]) {
+      const v = out(ends[1], j);
+      const dot = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+      // Past what f32 rotations hide, so the first of two that face alike is taken.
+      if (dot < best - 1e-5) {
+        best = dot;
+        pair = [i, j];
+      }
+    }
+  }
+  if (pair === undefined) return;
+  links.close(ends[0], pair[0]);
+  links.close(ends[1], pair[1]);
 }
 
 function socketNamed(node: string, table: KitTable, type: number, name: string, i: number, attr: string): number {
@@ -281,29 +398,133 @@ export function readVolumes(node: string, geo: Geometry | undefined, claims: rea
     }
     // Less what f32 storage can hide at this box's own distance, as every
     // piece's boxes are.
+    checkBoxPlace(node, "volumes", i, boxes.centre, half);
     let far = 0;
     for (let a = 0; a < 3; a++) {
-      const c = Math.abs(boxes.centre[i * 3 + a]);
-      if (!(c <= FARTHEST)) refusePlace(node, "volumes", i, boxes.centre[i * 3 + a]);
-      far = Math.max(far, c + half[i * 3] + half[i * 3 + 1] + half[i * 3 + 2]);
+      far = Math.max(far, Math.abs(boxes.centre[i * 3 + a]) + half[i * 3] + half[i * 3 + 1] + half[i * 3 + 2]);
     }
     for (let a = 0; a < 3; a++) half[i * 3 + a] -= 2 * f32Ulp(far);
   }
   return { count: n, centre: boxes.centre, axes: boxes.axes, half, aligned: boxes.aligned, kind, bodyHi, bodyLo, claimed };
 }
 
-function ensure(node: string, geo: Geometry, c: ColumnSpec): Attribute {
-  return column(node, "rig", geo, c.name, c.type, c.size) ?? geo.attrs.point.add(c.name, c.type, c.size, c.value);
+function ensure(node: string, geo: Geometry, c: ColumnSpec, domain: "point" | "vertex" | "primitive" = "point", pin = "rig"): Attribute {
+  return column(node, pin, geo, c.name, c.type, c.size, domain) ?? geo.attrs[domain].add(c.name, c.type, c.size, c.value);
+}
+
+/** Every column of a rig, on every domain, whether or not this pass has anything to put in them. */
+function ensureColumns(node: string, geo: Geometry): void {
+  for (const a of STANDARD_POINT_ATTRS) ensure(node, geo, { name: a.name, type: a.type, size: a.tupleSize, value: a.defaultValue });
+  for (const c of PIECE_ATTRS) ensure(node, geo, c);
+  for (const c of LINK_VERTEX_ATTRS) ensure(node, geo, c, "vertex");
+  for (const c of LINK_ATTRS) ensure(node, geo, c, "primitive");
+}
+
+/** Give a piece placed by hand its id, kit and box, once: every later pass then reads them. */
+function adopt(rig: ReadRig, out: Geometry, inputs: number): void {
+  const { pieces: s, table: t, adopted } = rig;
+  if (!adopted.includes(1)) return;
+  const pts = out.attrs.point;
+  const kitCol = pts.require("kit");
+  const w = (name: string): Uint32Array | Float32Array => pts.require(name).writable() as Uint32Array | Float32Array;
+  const [pieceId, lo, hi, pinned] = [w("pieceId"), w("boundsMin"), w("boundsMax"), w("pinned")];
+  for (let i = 0; i < inputs; i++) {
+    if (adopted[i] === 0) continue;
+    pieceId[i * 2] = s.idHi[i];
+    pieceId[i * 2 + 1] = s.idLo[i];
+    kitCol.setString(i, t.typeKit[s.type[i]]);
+    pinned[i] = 1;
+    lo.set(t.bounds.subarray(s.type[i] * 6, s.type[i] * 6 + 3), i * 3);
+    hi.set(t.bounds.subarray(s.type[i] * 6 + 3, s.type[i] * 6 + 6), i * 3);
+  }
+}
+
+/** The input rig with the links from `first` on added to it. */
+export function writeLinks(node: string, src: Geometry, rig: ReadRig, first: number): Geometry {
+  const { links } = rig;
+  const out = deriveGeometry(src);
+  ensureColumns(node, out);
+  adopt(rig, out, src.pointCount);
+  const added = links.count - first;
+  if (added === 0) return out;
+  const [nv, np] = [src.vertexCount, src.primitiveCount];
+  const points = new Uint32Array(nv + added * 2);
+  const start = new Uint32Array(np + added);
+  const count = new Uint32Array(np + added).fill(2, np);
+  points.set(src.vertexToPoint);
+  start.set(src.primVertexStart);
+  count.set(src.primVertexCount);
+  for (let l = 0; l < added; l++) {
+    points[nv + l * 2] = links.a[first + l];
+    points[nv + l * 2 + 1] = links.b[first + l];
+    start[np + l] = nv + l * 2;
+  }
+  out.setTopology(points, start, count);
+  const prims = out.attrs.primitive;
+  const primtype = prims.get(PRIMTYPE_ATTR) ?? prims.add(PRIMTYPE_ATTR, "string", 1, "");
+  (out.attrs.vertex.require("anchor").writable() as Float32Array).set(links.anchor.subarray(first * 6, links.count * 6), nv * 3);
+  const [linkId, rest, radius] = ["linkId", "restLength", "radius"].map((name) => prims.require(name).writable());
+  for (let l = 0; l < added; l++) {
+    const q = np + l;
+    primtype.setString(q, "polyline");
+    prims.require("linkKind").setString(q, LINK_KINDS[links.kind[first + l]]);
+    prims.require("linkType").setString(q, links.type[first + l]);
+    linkId[q * 2] = links.idHi[first + l];
+    linkId[q * 2 + 1] = links.idLo[first + l];
+    rest[q] = links.rest[first + l];
+    radius[q] = links.radius[first + l];
+  }
+  return out;
+}
+
+/** The links from `first` on as the curves they hang in: a polyline each, with the link's own columns. Closures draw nothing. */
+export function writeCurves(rig: ReadRig, first: number): Geometry {
+  const { links, pieces } = rig;
+  const chain = new Chain();
+  const P: number[] = [];
+  const start: number[] = [];
+  const count: number[] = [];
+  const of: number[] = [];
+  for (let l = first; l < links.count; l++) {
+    if (links.kind[l] === CLOSURE) continue;
+    chain.set(pieces, links, l);
+    // Twice the chords it was tested with, for the eye rather than the test.
+    const n = chain.n === 1 ? 1 : chain.n * 2;
+    start.push(P.length / 3);
+    count.push(n + 1);
+    of.push(l);
+    for (let i = 0; i <= n; i++) {
+      const o = P.length;
+      P.push(0, 0, 0);
+      chain.curve.at(i / n, P, o);
+    }
+  }
+  const geo = createPointCloud(P.length / 3);
+  geo.attrs.point.require("P").writable().set(P);
+  // On the points as well, where sweepProfile reads it.
+  const thick = geo.attrs.point.add("radius", "f32", 1).writable();
+  of.forEach((l, q) => thick.fill(links.radius[l], start[q], start[q] + count[q]));
+  setPolylineTopology(geo, P.length === 0 ? [] : Uint32Array.from({ length: P.length / 3 }, (_, i) => i), start, count);
+  const prims = geo.attrs.primitive;
+  for (const c of LINK_ATTRS) prims.add(c.name, c.type, c.size, c.value);
+  of.forEach((l, q) => {
+    prims.require("linkKind").setString(q, LINK_KINDS[links.kind[l]]);
+    prims.require("linkType").setString(q, links.type[l]);
+    prims.require("linkId").setTuple(q, [links.idHi[l], links.idLo[l]]);
+    prims.require("restLength").set(q, links.rest[l]);
+    prims.require("radius").set(q, links.radius[l]);
+  });
+  return geo;
 }
 
 /** The input rig with the grown pieces after it, links and every other column kept. */
 export function writeRig(node: string, src: Geometry, rig: ReadRig, inputs: number, pass: string): Geometry {
-  const { pieces: s, table: t, adopted } = rig;
+  const { pieces: s, table: t } = rig;
   const grown: number[] = [];
   for (let p = inputs; p < s.count; p++) if (s.alive[p] === 1) grown.push(p);
   const out = deriveGeometry(src);
-  for (const a of STANDARD_POINT_ATTRS) ensure(node, out, { name: a.name, type: a.type, size: a.tupleSize, value: a.defaultValue });
-  for (const c of PIECE_ATTRS) ensure(node, out, c);
+  ensureColumns(node, out);
+  adopt(rig, out, inputs);
   const pts = out.attrs.point;
   pts.resize(inputs + grown.length);
   const w = (name: string): Float32Array | Int32Array | Uint32Array | Uint8Array => pts.require(name).writable();
@@ -320,17 +541,7 @@ export function writeRig(node: string, src: Geometry, rig: ReadRig, inputs: numb
   const [parentSocket, ownSocket, socketAt, socketSlot] = [w("parentSocket"), w("ownSocket"), w("socketAt"), w("socketSlot")];
   const [body, depth, along, order, passes] = [w("body"), w("depth"), w("along"), w("order"), w("pass")];
   const [P, rot, lo, hi, seed] = [w("P"), w("rot"), w("boundsMin"), w("boundsMax"), w("seed")];
-  const pinned = w("pinned");
 
-  for (let i = 0; i < inputs; i++) {
-    if (adopted[i] === 0) continue;
-    pieceId[i * 2] = s.idHi[i];
-    pieceId[i * 2 + 1] = s.idLo[i];
-    kit[i] = kitCode[s.type[i]];
-    pinned[i] = 1;
-    lo.set(t.bounds.subarray(s.type[i] * 6, s.type[i] * 6 + 3), i * 3);
-    hi.set(t.bounds.subarray(s.type[i] * 6 + 3, s.type[i] * 6 + 6), i * 3);
-  }
   for (let g = 0; g < grown.length; g++) {
     const p = grown[g];
     const i = inputs + g;
@@ -364,16 +575,63 @@ export function writeRig(node: string, src: Geometry, rig: ReadRig, inputs: numb
 }
 
 /**
- * Rows, for a host that addresses pieces by number. A RUN is a chain of
- * pieces each turned the same way as the one it joins: a straight stretch of
- * truss, however many sections long. Grown pieces that continue a run share
- * its group; pieces attached to a run share one group per side of it, so the
- * lamps under one stretch are a row. `groupIndex` counts along the row.
+ * STRETCHES: pieces joined end to end in one straight line, whichever way each
+ * is turned and wherever the line was begun. Returns whether two pieces are on
+ * one. What hangs from a rail is not on its parent's, and a piece where lines
+ * cross is on each of them.
  */
-function writeGroups(rig: ReadRig, inputs: number, grown: readonly number[], group: Uint8Array | ArrayLike<number>, index: Uint8Array | ArrayLike<number>): void {
-  const { pieces: s, table: t } = rig;
-  const groups = group as Int32Array;
-  const indices = index as Int32Array;
+export function straightStretches(s: Pieces, t: KitTable): (a: number, b: number) => boolean {
+  // A join is named by the piece that made it, and leads to the join it carries straight on from.
+  const next = Int32Array.from({ length: s.count }, (_, p) => p);
+  const lineOf = (c: number): number => {
+    let q = c;
+    while (next[q] !== q) {
+      next[q] = next[next[q]];
+      q = next[q];
+    }
+    return q;
+  };
+  const joins = (c: number): boolean => s.parent[c] >= 0 && t.socketRail[s.parentSocket[c]] === 0 && t.socketRail[s.ownSocket[c]] === 0;
+  const { socketAt: at, socketRows: rows } = t;
+  const opposite = (i: number, j: number): boolean => {
+    const [x, y, z] = [rows[i * 9 + 6], rows[i * 9 + 7], rows[i * 9 + 8]];
+    if (x * rows[j * 9 + 6] + y * rows[j * 9 + 7] + z * rows[j * 9 + 8] > -0.99999) return false;
+    const d = [0, 1, 2].map((k) => at[j * 3 + k] - at[i * 3 + k]);
+    const along = d[0] * x + d[1] * y + d[2] * z;
+    return Math.abs(d[0] - along * x) < 1e-3 && Math.abs(d[1] - along * y) < 1e-3 && Math.abs(d[2] - along * z) < 1e-3;
+  };
+  const start = new Int32Array(s.count + 1);
+  const list: number[] = [];
+  const socket: number[] = [];
+  for (let p = 0; p < s.count; p++) {
+    const first = list.length;
+    if (joins(p)) {
+      list.push(p);
+      socket.push(s.ownSocket[p]);
+    }
+    for (let c = s.firstChild[p]; c >= 0; c = s.nextSibling[c]) {
+      if (!joins(c)) continue;
+      list.push(c);
+      socket.push(s.parentSocket[c]);
+    }
+    for (let i = first; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) if (opposite(socket[i], socket[j])) next[lineOf(list[i])] = lineOf(list[j]);
+    }
+    start[p + 1] = list.length;
+  }
+  const line = Int32Array.from(list, lineOf);
+  return (a, b) => {
+    for (let i = start[a]; i < start[a + 1]; i++) for (let j = start[b]; j < start[b + 1]; j++) if (line[i] === line[j]) return true;
+    return false;
+  };
+}
+
+/**
+ * RUNS: a chain of pieces each turned the same way as the one it joins, which
+ * is a straight stretch of truss however many sections long. `runOf` names a
+ * run by its first piece.
+ */
+function straightRuns(s: Pieces): { same: (a: number, b: number) => boolean; runOf: (p: number) => number } {
   const runs = new Int32Array(s.count).fill(-1);
   const same = (a: number, b: number): boolean => {
     for (let k = 0; k < 9; k++) if (Math.abs(s.rows[a * 9 + k] - s.rows[b * 9 + k]) > 1e-5) return false;
@@ -396,6 +654,19 @@ function writeGroups(rig: ReadRig, inputs: number, grown: readonly number[], gro
     for (const c of chain) runs[c] = run;
     return run;
   };
+  return { same, runOf };
+}
+
+/**
+ * Rows, for a host that addresses pieces by number. Grown pieces that continue a run share
+ * its group; pieces attached to a run share one group per side of it, so the
+ * lamps under one stretch are a row. `groupIndex` counts along the row.
+ */
+function writeGroups(rig: ReadRig, inputs: number, grown: readonly number[], group: Uint8Array | ArrayLike<number>, index: Uint8Array | ArrayLike<number>): void {
+  const { pieces: s, table: t } = rig;
+  const groups = group as Int32Array;
+  const indices = index as Int32Array;
+  const { same, runOf } = straightRuns(s);
   const rows = new Map<string, number[]>();
   for (let g = 0; g < grown.length; g++) {
     const p = grown[g];
@@ -428,6 +699,86 @@ function writeGroups(rig: ReadRig, inputs: number, grown: readonly number[], gro
     });
     next++;
   }
+}
+
+/** The `rejects` output of `rigLink`: one point per refused pair, halfway between its ends. */
+export function writeLinkRejects(r: LinkRejects, rig: ReadRig, volumes: Volumes, names: readonly string[]): Geometry {
+  const { pieces: s, table: t } = rig;
+  const n = r.rule.length;
+  const geo = cloud(n, [
+    col("fromId", "u32", 2, [0, 0]),
+    col("fromSocket", "string", 1, ""),
+    col("toId", "u32", 2, [0, 0]),
+    col("toSocket", "string", 1, ""),
+    col("distance", "f32", 1, 0),
+    col("rule", "string", 1, ""),
+    col("reason", "string", 1, ""),
+    col("hitId", "u32", 2, [0, 0]),
+    col("hitKind", "string", 1, ""),
+  ]);
+  const pts = geo.attrs.point;
+  (pts.require("P").writable() as Float32Array).set(r.P);
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [r.from[i], r.to[i]];
+    pts.require("fromId").setTuple(i, [s.idHi[a], s.idLo[a]]);
+    pts.require("fromSocket").setString(i, t.socketId[r.fromSocket[i]]);
+    if (b >= 0) {
+      pts.require("toId").setTuple(i, [s.idHi[b], s.idLo[b]]);
+      pts.require("toSocket").setString(i, t.socketId[r.toSocket[i]]);
+    }
+    pts.require("distance").set(i, r.distance[i]);
+    pts.require("rule").setString(i, names[r.rule[i]]);
+    pts.require("reason").setString(i, r.reason[i]);
+    const h = r.hit[i];
+    if (h >= 0) {
+      pts.require("hitId").setTuple(i, [s.idHi[h], s.idLo[h]]);
+      pts.require("hitKind").setString(i, "piece");
+    } else if (h !== NO_HIT) writeHit(pts, i, -1 - h, volumes, rig.links);
+  }
+  geo.attrs.detail.add("rejectsDropped", "i32", 1, r.dropped);
+  return geo;
+}
+
+/** A box to reserve: centre, rotation and half size as a `volumes` point stores them. */
+export interface NewVolume {
+  readonly P: ArrayLike<number>;
+  readonly rot: ArrayLike<number>;
+  readonly scale: ArrayLike<number>;
+  readonly lo: ArrayLike<number>;
+  readonly hi: ArrayLike<number>;
+  readonly tag: string;
+  readonly body: readonly [number, number];
+}
+
+/** The incoming volumes with more after them, every other column kept. */
+export function writeVolumes(node: string, src: Geometry | undefined, added: readonly NewVolume[]): Geometry {
+  const out = src === undefined ? noVolumes() : deriveGeometry(src);
+  const first = out.pointCount;
+  const pts = out.attrs.point;
+  for (const a of STANDARD_POINT_ATTRS) ensure(node, out, { name: a.name, type: a.type, size: a.tupleSize, value: a.defaultValue }, "point", "volumes");
+  for (const c of VOLUME_ATTRS) ensure(node, out, c, "point", "volumes");
+  pts.resize(first + added.length);
+  const w = (name: string): Float32Array => pts.require(name).writable() as Float32Array;
+  const [P, rot, scale, lo, hi] = [w("P"), w("rot"), w("scale"), w("boundsMin"), w("boundsMax")];
+  added.forEach((v, k) => {
+    const i = first + k;
+    P.set(v.P, i * 3);
+    rot.set(v.rot, i * 4);
+    scale.set(v.scale, i * 3);
+    lo.set(v.lo, i * 3);
+    hi.set(v.hi, i * 3);
+    pts.require("kind").setString(i, "reserved");
+    pts.require("tag").setString(i, v.tag);
+    pts.require("body").setTuple(i, [...v.body]);
+  });
+  return out;
+}
+
+/** Name what a refusal hit when it was no piece: volume `v`, or, past the volumes, a link. */
+function writeHit(pts: AttributeSet, i: number, v: number, volumes: Volumes, links: Links): void {
+  const l = v - volumes.count;
+  if (l >= 0) pts.require("hitId").setTuple(i, [links.idHi[l], links.idLo[l]]);
+  pts.require("hitKind").setString(i, l >= 0 ? "link" : volumes.kind[v] === SWEEP ? "sweep" : "reserved");
 }
 
 /** The `rejects` output: one point per refused candidate. */
@@ -471,7 +822,7 @@ export function writeRejects(r: Rejects, rig: ReadRig, volumes: Volumes, rules: 
       pts.require("hitId").setTuple(i, [s.idHi[h], s.idLo[h]]);
       pts.require("hitKind").setString(i, "piece");
     } else if (h !== NO_HIT) {
-      pts.require("hitKind").setString(i, volumes.kind[-1 - h] === SWEEP ? "sweep" : "reserved");
+      writeHit(pts, i, -1 - h, volumes, rig.links);
     }
   }
   geo.attrs.detail.add("rejectsDropped", "i32", 1, r.dropped);

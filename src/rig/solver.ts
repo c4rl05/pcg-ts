@@ -27,12 +27,12 @@
  */
 import { Geometry } from "../data/index.js";
 import { type Field, isField } from "../fields/index.js";
-import { OVERLAP, ROT_ROUNDING, boxesMeet } from "../nodes/boxTable.js";
-import { f32Ulp } from "../nodes/latticeSnap.js";
+import { OVERLAP, boxesMeet } from "../nodes/boxTable.js";
 import { resolveOn } from "../nodes/util.js";
 import { hashFinalize, hashFloat, hashMix, hashSeed, hashString } from "../random/hash.js";
 import { BoxIndex, grow } from "./boxIndex.js";
 import { CLEARANCE, type KitTable, RESERVED, SOLID, SWEEP } from "./kitTable.js";
+import type { Links } from "./links.js";
 import type { AvoidPaths } from "./paths.js";
 import { mulRows, storeRotation } from "./pose.js";
 import {
@@ -48,21 +48,22 @@ import {
   type RailPlaces,
   UPRIGHT,
 } from "./rules.js";
+import { Boxes, Standing, type Volumes, extent, placeBoxes } from "./standing.js";
 
 /** Positions along a rail are whole multiples of this many metres, so the number hashed into an id is the number placed. */
-const AT_STEP = 1 / 1024;
+export const AT_STEP = 1 / 1024;
 
 /** How far off `upright` may be and still count: f32 rotations are this far off at most. */
 const UPRIGHT_EPS = 1e-6;
 
-const PURPOSE_CHANCE = hashString("rig/chance");
+export const PURPOSE_CHANCE = hashString("rig/chance");
 const PURPOSE_PICK = hashString("rig/pick");
 const PURPOSE_AT = hashString("rig/at");
-const ID_HI = hashString("rig/id/hi");
-const ID_LO = hashString("rig/id/lo");
+export const ID_HI = hashString("rig/id/hi");
+export const ID_LO = hashString("rig/id/lo");
 
 /** Four words mixed under a purpose; the fixed arity keeps it free of allocation. */
-function hash4(purpose: number, a: number, b: number, c: number): number {
+export function hash4(purpose: number, a: number, b: number, c: number): number {
   let h = hashMix(hashSeed(4), purpose);
   h = hashMix(h, a);
   h = hashMix(h, b);
@@ -70,7 +71,7 @@ function hash4(purpose: number, a: number, b: number, c: number): number {
 }
 
 /** One 32-bit half of the id of a place. */
-function placeHash(salt: number, seed: number, hi: number, lo: number, socket: number, slot: number, at: number): number {
+export function placeHash(salt: number, seed: number, hi: number, lo: number, socket: number, slot: number, at: number): number {
   let h = hashMix(hashSeed(7), salt);
   h = hashMix(h, seed);
   h = hashMix(h, hi);
@@ -200,7 +201,7 @@ const PIECE_COLUMNS = [
 ] as const;
 
 /** Places something could be put: one per point-socket slot or position on a rail, for sockets a rule answers for. */
-class Places {
+export class Places {
   count = 0;
   piece = new Int32Array(1024);
   socket = new Int32Array(1024);
@@ -225,65 +226,6 @@ class Places {
 
 const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "rule", "hi", "lo", "branch", "retreats", "empty"] as const;
 
-/** World boxes with what they belong to; {@link boxesMeet} reads the first four columns. */
-class Boxes {
-  count = 0;
-  centre: Float64Array;
-  axes: Float64Array;
-  half: Float64Array;
-  aligned: Uint8Array;
-  kind: Uint8Array;
-  /** Piece index, or -1 - i for volume i. */
-  owner: Int32Array;
-
-  constructor(room: number) {
-    this.centre = new Float64Array(room * 3);
-    this.axes = new Float64Array(room * 9);
-    this.half = new Float64Array(room * 3);
-    this.aligned = new Uint8Array(room);
-    this.kind = new Uint8Array(room);
-    this.owner = new Int32Array(room);
-  }
-
-  push(): number {
-    if (this.count === this.kind.length) {
-      this.centre = grow(this.centre);
-      this.axes = grow(this.axes);
-      this.half = grow(this.half);
-      this.aligned = grow(this.aligned);
-      this.kind = grow(this.kind);
-      this.owner = grow(this.owner);
-    }
-    return this.count++;
-  }
-
-  copy(from: Boxes, i: number, to: number): void {
-    for (let k = 0; k < 3; k++) {
-      this.centre[to * 3 + k] = from.centre[i * 3 + k];
-      this.half[to * 3 + k] = from.half[i * 3 + k];
-    }
-    for (let k = 0; k < 9; k++) this.axes[to * 9 + k] = from.axes[i * 9 + k];
-    this.aligned[to] = from.aligned[i];
-    this.kind[to] = from.kind[i];
-    this.owner[to] = from.owner[i];
-  }
-}
-
-/** Reserved and swept boxes from the `volumes` pin. */
-export interface Volumes {
-  readonly count: number;
-  readonly centre: Float64Array;
-  readonly axes: Float64Array;
-  readonly half: Float64Array;
-  readonly aligned: Uint8Array;
-  /** RESERVED or SWEEP. */
-  readonly kind: Uint8Array;
-  readonly bodyHi: Uint32Array;
-  readonly bodyLo: Uint32Array;
-  /** 1 where this pass claimed the volume's tag, so it may build inside. */
-  readonly claimed: Uint8Array;
-}
-
 /** Why a candidate was refused, one entry per refusal, for the `rejects` output. */
 export interface Rejects {
   readonly P: number[];
@@ -294,7 +236,7 @@ export interface Rejects {
   readonly at: number[];
   readonly rule: number[];
   readonly reason: string[];
-  /** The piece hit, or -1 - i for volume i, or NO_HIT. */
+  /** The piece hit, or -1 - i for volume i, counting on into the links after the volumes, or NO_HIT. */
   readonly hit: number[];
   readonly wave: number[];
   /** Refusals past the cap, counted and not kept. */
@@ -312,6 +254,8 @@ export interface SolveOptions {
   readonly limits: readonly CompiledLimit[];
   readonly volumes: Volumes;
   readonly paths: AvoidPaths | undefined;
+  /** What already runs between the input pieces. */
+  readonly links: Links;
   /** False: one generation, and what is placed opens nothing. */
   readonly grows: boolean;
   readonly maxPieces: number;
@@ -338,8 +282,9 @@ const R_OVERLAP = 3;
 
 export class Solver {
   private readonly places = new Places();
-  private readonly boxes = new Boxes(1024);
-  private readonly index = new BoxIndex();
+  private readonly standing: Standing;
+  private readonly boxes: Boxes;
+  private readonly index: BoxIndex;
   /** Pieces' origins, when a rule measures distances. Id -> piece in `originPiece`. */
   private readonly origins: BoxIndex | undefined;
   private originPiece = new Int32Array(256);
@@ -382,6 +327,9 @@ export class Solver {
     private readonly s: Pieces,
     private readonly o: SolveOptions,
   ) {
+    this.standing = new Standing(o.table, o.volumes);
+    this.boxes = this.standing.boxes;
+    this.index = this.standing.index;
     this.cand = new Boxes(Math.max(1, o.table.maxBoxes));
     let most = 1;
     for (const r of o.rules) most = Math.max(most, r.candType.length);
@@ -393,13 +341,13 @@ export class Solver {
 
   run(): SolveResult {
     const { s, o } = this;
-    this.addVolumes();
     const inputs = s.count;
     for (let p = 0; p < inputs; p++) {
       if ((p & 255) === 0) o.checkCancelled();
       s.place[p] = -1;
       this.settle(p);
     }
+    this.standing.addLinks(s, o.links);
     for (let p = 0; p < inputs; p++) this.open(p, -1);
     let waves = 0;
     while (this.next.length > 0) {
@@ -430,7 +378,7 @@ export class Solver {
     s.firstPlace[p] = places.count;
     let pass: string | undefined;
     for (let j = t.socketStart[type]; j < t.socketStart[type + 1]; j++) {
-      if (j === s.ownSocket[p]) continue;
+      if (j === s.ownSocket[p] || o.links.closes(p, j)) continue;
       let rule = -1;
       for (let r = 0; r < o.rules.length; r++) {
         const c = o.rules[r];
@@ -445,27 +393,12 @@ export class Solver {
       if (rule < 0) continue;
       if (t.socketRail[j] === 0) {
         for (let slot = 0; slot < t.socketCapacity[j]; slot++) {
-          if (!this.taken(p, j, slot)) this.addPlace(p, j, slot, 0, rule, branch);
+          if (!slotTaken(s, p, j, slot)) this.addPlace(p, j, slot, 0, rule, branch);
         }
         continue;
       }
-      const at = o.rules[rule].at;
-      const length = t.socketLength[j];
-      if (isList(at)) {
-        for (const v of at) if (v <= length) this.addPlace(p, j, 0, v, rule, branch);
-      } else if ("every" in at) {
-        // As many as fit a full step apart, centred on the rail.
-        const n = Math.floor(length / at.every + 1e-9) + 1;
-        const start = (length - (n - 1) * at.every) / 2;
-        for (let k = 0; k < n; k++) this.addPlace(p, j, 0, start + k * at.every, rule, branch);
-      } else if ("count" in at) {
-        for (let k = 0; k < at.count; k++) this.addPlace(p, j, 0, ((k + 0.5) / at.count) * length, rule, branch);
-      } else {
-        for (let k = 0; k < at.random; k++) {
-          const h = placeHash(PURPOSE_AT, o.seed, s.idHi[p], s.idLo[p], t.socketHash[j], k, 0);
-          this.addPlace(p, j, 0, hashFloat(h) * length, rule, branch);
-        }
-      }
+      railStops(STOPS, o.rules[rule].at, t.socketLength[j], o.seed, s.idHi[p], s.idLo[p], t.socketHash[j]);
+      for (const at of STOPS) this.addPlace(p, j, 0, at, rule, branch);
     }
     s.placeCount[p] = places.count - s.firstPlace[p];
   }
@@ -489,12 +422,6 @@ export class Solver {
     // 0,0 means "no parent", so no piece may have it.
     places.lo[k] = hi === 0 && lo === 0 ? 1 : lo;
     this.next.push(k);
-  }
-
-  private taken(p: number, socket: number, slot: number): boolean {
-    const { s } = this;
-    for (let c = s.firstChild[p]; c >= 0; c = s.nextSibling[c]) if (s.parentSocket[c] === socket && s.slot[c] === slot) return true;
-    return false;
   }
 
   /** Why a rail has no room at a place, or undefined when it has. */
@@ -624,7 +551,7 @@ export class Solver {
         }
       }
       if (mine.length === 0) continue;
-      const geo = this.sites.fill(mine, wave, places, s, this.frameP, this.frameR, (p, socket, at) => s.along[p] + this.across(p, socket, at));
+      const geo = this.sites.fill(mine, wave, places, s, this.frameP, this.frameR, (p, socket, at) => s.along[p] + across(o.table, s, p, socket, at));
       const read = (field: Field, where: string): ArrayLike<number> => {
         const col = resolveOn(geo, "point", field, o.seed, o.node, where);
         if (col.tupleSize !== 1) throw new Error(`${o.node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one`);
@@ -879,7 +806,7 @@ export class Solver {
           break;
         case PATH_RADIUS:
         case PATH_SECTION:
-          if (!placed) this.placeBoxes(this.cand, 0, type, this.cP, 0, this.cR, 0);
+          if (!placed) placeBoxes(t, this.cand, 0, type, this.cP, 0, this.cR, 0);
           placed = true;
           ok = this.clearOfPaths(type, must.code === PATH_RADIUS, must.a, must.halfW, must.halfH);
           break;
@@ -890,7 +817,7 @@ export class Solver {
         return false;
       }
     }
-    if (!placed) this.placeBoxes(this.cand, 0, type, this.cP, 0, this.cR, 0);
+    if (!placed) placeBoxes(t, this.cand, 0, type, this.cP, 0, this.cR, 0);
     if (this.overlaps(k, w, rule, c)) {
       this.refused = R_OVERLAP;
       return false;
@@ -912,22 +839,10 @@ export class Solver {
   /** Metres of structure from the nearest piece with `tag` above the join (or the root) to the join itself. */
   private runTo(parent: number, socket: number, at: number, tag: number): number {
     const { s } = this;
-    const here = s.along[parent] + this.across(parent, socket, at);
+    const here = s.along[parent] + across(this.o.table, s, parent, socket, at);
     let p = parent;
     while (s.parent[p] >= 0 && !this.tagged(s.type[p], tag)) p = s.parent[p];
     return here - s.along[p];
-  }
-
-  /** Metres through piece `p`, from its own join (or its origin, for a root) to a place on it. */
-  private across(p: number, socket: number, at: number): number {
-    const t = this.o.table;
-    const own = this.s.ownSocket[p];
-    let sum = 0;
-    for (let a = 0; a < 3; a++) {
-      const d = t.socketAt[socket * 3 + a] + at * t.socketRows[socket * 9 + a] - (own < 0 ? 0 : t.socketAt[own * 3 + a]);
-      sum += d * d;
-    }
-    return Math.sqrt(sum);
   }
 
   private farFrom(tag: number, distance: number): boolean {
@@ -941,18 +856,10 @@ export class Solver {
       const x = s.P[p * 3] - cP[0];
       const y = s.P[p * 3 + 1] - cP[1];
       const z = s.P[p * 3 + 2] - cP[2];
-      if (x * x + y * y + z * z < d2) hit = this.lower(hit, p);
+      if (x * x + y * y + z * z < d2) hit = lowerHit(s, hit, p);
     }
     this.refusedHit = hit;
     return hit === NO_HIT;
-  }
-
-  /** The hit to report of two, by id, so it does not depend on the order they were found in. */
-  private lower(a: number, b: number): number {
-    if (a === NO_HIT) return b;
-    if (a < 0 || b < 0) return Math.max(a, b);
-    const { idHi, idLo } = this.s;
-    return idHi[b] < idHi[a] || (idHi[b] === idHi[a] && idLo[b] < idLo[a]) ? b : a;
   }
 
   private clearOfPaths(type: number, round: boolean, radius: number, halfW: number, halfH: number): boolean {
@@ -1023,53 +930,23 @@ export class Solver {
         }
         if (!meet) continue;
         if (!explain) return true;
-        hit = this.lower(hit, owner);
+        hit = lowerHit(s, hit, owner);
       }
+    }
+    // A cable keeps clear of a clearance as a solid does.
+    const { chains } = this.standing;
+    if (chains.count > 0) {
+      let link = -1;
+      for (let b = 0; b < n; b++) {
+        const l = chains.hitBox(o.links, cand, b);
+        if (l < 0) continue;
+        if (!explain) return true;
+        if (link < 0 || o.links.before(l, link)) link = l;
+      }
+      if (link >= 0) hit = lowerHit(s, hit, -1 - o.volumes.count - link);
     }
     this.refusedHit = hit;
     return hit !== NO_HIT;
-  }
-
-  /**
-   * The world boxes of a piece, written at `to` onwards. Each is less what
-   * f32 storage can hide (as `pruneBoxes` reads its boxes), so two pieces
-   * meant to share a face are in contact, not in conflict.
-   */
-  private placeBoxes(out: Boxes, to: number, type: number, P: Float32Array, p: number, R: Float64Array, r: number): void {
-    const t = this.o.table;
-    const ux = f32Ulp(P[p]);
-    const uy = f32Ulp(P[p + 1]);
-    const uz = f32Ulp(P[p + 2]);
-    for (let b = t.boxStart[type]; b < t.boxStart[type + 1]; b++) {
-      const i = to + b - t.boxStart[type];
-      const x = t.boxCentre[b * 3];
-      const y = t.boxCentre[b * 3 + 1];
-      const z = t.boxCentre[b * 3 + 2];
-      for (let a = 0; a < 3; a++) out.centre[i * 3 + a] = P[p + a] + x * R[r + a] + y * R[r + 3 + a] + z * R[r + 6 + a];
-      const A = out.axes;
-      const o = i * 9;
-      mulRows(A, o, t.boxRows, b * 9, R, r);
-      out.kind[i] = t.boxKind[b];
-      // A box square to the world, whichever way round, is kept along the
-      // world axes: the exact test, and the cheap one.
-      let square = true;
-      for (let q = 0; q < 9 && square; q++) square = A[o + q] === 0 || A[o + q] === 1 || A[o + q] === -1;
-      const turn = square ? 0 : ROT_ROUNDING * t.boxFar[b];
-      if (square) {
-        for (let a = 0; a < 3; a++) {
-          const h =
-            Math.abs(A[o + a]) * t.boxHalf[b * 3] + Math.abs(A[o + 3 + a]) * t.boxHalf[b * 3 + 1] + Math.abs(A[o + 6 + a]) * t.boxHalf[b * 3 + 2];
-          out.half[i * 3 + a] = h - (a === 0 ? ux : a === 1 ? uy : uz) - t.boxUlp[b * 3 + a];
-        }
-        for (let q = 0; q < 9; q++) A[o + q] = q % 4 === 0 ? 1 : 0;
-      } else {
-        for (let a = 0; a < 3; a++) {
-          const place = Math.abs(A[o + a * 3]) * ux + Math.abs(A[o + a * 3 + 1]) * uy + Math.abs(A[o + a * 3 + 2]) * uz;
-          out.half[i * 3 + a] = t.boxHalf[b * 3 + a] - place - turn - t.boxUlp[b * 3 + a];
-        }
-      }
-      out.aligned[i] = square ? 1 : 0;
-    }
   }
 
   // ---- the structure
@@ -1093,7 +970,7 @@ export class Solver {
     s.slot[p] = places.slot[k];
     s.at[p] = places.at[k];
     s.depth[p] = s.depth[parent] + 1;
-    s.along[p] = s.along[parent] + this.across(parent, places.socket[k], places.at[k]);
+    s.along[p] = s.along[parent] + across(this.o.table, s, parent, places.socket[k], places.at[k]);
     s.place[p] = k;
     s.choice[p] = c;
     const held = s.byId.get(s.idHi[p], s.idLo[p]);
@@ -1111,19 +988,12 @@ export class Solver {
 
   /** Put a piece whose pose is known into the indexes and the budgets. */
   private settle(p: number): void {
-    const { s, o, boxes } = this;
+    const { s, o } = this;
     const t = o.table;
     const type = s.type[p];
     s.alive[p] = 1;
     s.byId.set(p);
-    const n = t.boxStart[type + 1] - t.boxStart[type];
-    s.firstBox[p] = boxes.count;
-    for (let b = 0; b < n; b++) boxes.push();
-    this.placeBoxes(boxes, s.firstBox[p], type, s.P, p * 3, s.rows, p * 9);
-    for (let b = 0; b < n; b++) {
-      boxes.owner[s.firstBox[p] + b] = p;
-      this.indexBox(s.firstBox[p] + b);
-    }
+    this.standing.add(s, p);
     if (this.origins !== undefined) {
       const x = s.P[p * 3];
       const y = s.P[p * 3 + 1];
@@ -1135,31 +1005,6 @@ export class Solver {
     }
     for (let l = 0; l < o.limits.length; l++) {
       if (o.limits[l].counts[type] === 1) this.used[l] += o.limits[l].byCost ? t.typeCost[type] : 1;
-    }
-  }
-
-  /** The index and `boxes` are filled together, so one id serves both. */
-  private indexBox(b: number): void {
-    const { centre, half, axes } = this.boxes;
-    const ex = extent(axes, half, b, 0);
-    const ey = extent(axes, half, b, 1);
-    const ez = extent(axes, half, b, 2);
-    const id = this.index.add(centre[b * 3] - ex, centre[b * 3 + 1] - ey, centre[b * 3 + 2] - ez, centre[b * 3] + ex, centre[b * 3 + 1] + ey, centre[b * 3 + 2] + ez);
-    if (id !== b) throw new Error(`rig: index box ${id} is box ${b}`);
-  }
-
-  private addVolumes(): void {
-    const v = this.o.volumes;
-    const { boxes } = this;
-    for (let i = 0; i < v.count; i++) {
-      const b = boxes.push();
-      boxes.centre.set(v.centre.subarray(i * 3, i * 3 + 3), b * 3);
-      boxes.half.set(v.half.subarray(i * 3, i * 3 + 3), b * 3);
-      boxes.axes.set(v.axes.subarray(i * 9, i * 9 + 9), b * 9);
-      boxes.aligned[b] = v.aligned[i];
-      boxes.kind[b] = v.kind[i];
-      boxes.owner[b] = -1 - i;
-      this.indexBox(b);
     }
   }
 
@@ -1204,8 +1049,7 @@ export class Solver {
       s.alive[p] = 0;
       this.grown--;
       const type = s.type[p];
-      const n = t.boxStart[type + 1] - t.boxStart[type];
-      for (let b = 0; b < n; b++) this.index.remove(s.firstBox[p] + b);
+      this.standing.remove(s, p);
       this.origins?.remove(s.originBox[p]);
       for (let q = 0; q < s.placeCount[p]; q++) this.bars.delete(s.firstPlace[p] + q);
       for (let l = 0; l < o.limits.length; l++) {
@@ -1240,17 +1084,27 @@ export class Solver {
   }
 }
 
-function isList(at: RailPlaces): at is readonly number[] {
-  return Array.isArray(at);
+const STOPS: number[] = [];
+
+/** Where along a rail `at` says to try, in metres from its start, into `out`. */
+export function railStops(out: number[], at: RailPlaces, length: number, seed: number, hi: number, lo: number, socket: number): void {
+  out.length = 0;
+  if (isList(at)) {
+    for (const v of at) if (v <= length) out.push(v);
+  } else if ("every" in at) {
+    // As many as fit a full step apart, centred on the rail.
+    const n = Math.floor(length / at.every + 1e-9) + 1;
+    const start = (length - (n - 1) * at.every) / 2;
+    for (let k = 0; k < n; k++) out.push(start + k * at.every);
+  } else if ("count" in at) {
+    for (let k = 0; k < at.count; k++) out.push(((k + 0.5) / at.count) * length);
+  } else {
+    for (let k = 0; k < at.random; k++) out.push(hashFloat(placeHash(PURPOSE_AT, seed, hi, lo, socket, k, 0)) * length);
+  }
 }
 
-/** Half the world extent of box `b` along world axis `a`, never negative, padded past rounding. */
-function extent(axes: Float64Array, half: Float64Array, b: number, a: number): number {
-  const h =
-    Math.abs(axes[b * 9 + a]) * half[b * 3] +
-    Math.abs(axes[b * 9 + 3 + a]) * half[b * 3 + 1] +
-    Math.abs(axes[b * 9 + 6 + a]) * half[b * 3 + 2];
-  return h > 0 ? h * (1 + 1e-9) : 0;
+function isList(at: RailPlaces): at is readonly number[] {
+  return Array.isArray(at);
 }
 
 /**
@@ -1278,8 +1132,32 @@ function drawBack(boxes: Boxes, i: number, x: number, y: number, z: number, dept
   return true;
 }
 
+/** Whether a slot of a point socket already holds a piece. */
+export function slotTaken(s: Pieces, p: number, socket: number, slot: number): boolean {
+  for (let c = s.firstChild[p]; c >= 0; c = s.nextSibling[c]) if (s.parentSocket[c] === socket && s.slot[c] === slot) return true;
+  return false;
+}
+
+/** The hit to report of two, by id, so it does not depend on the order they were found in. */
+export function lowerHit({ idHi, idLo }: Pieces, a: number, b: number): number {
+  if (a === NO_HIT) return b;
+  if (a < 0 || b < 0) return Math.max(a, b);
+  return idHi[b] < idHi[a] || (idHi[b] === idHi[a] && idLo[b] < idLo[a]) ? b : a;
+}
+
+/** Metres through piece `p`, from its own join (or its origin, for a root) to a place on it. */
+export function across(t: KitTable, s: Pieces, p: number, socket: number, at: number): number {
+  const own = s.ownSocket[p];
+  let sum = 0;
+  for (let a = 0; a < 3; a++) {
+    const d = t.socketAt[socket * 3 + a] + at * t.socketRows[socket * 9 + a] - (own < 0 ? 0 : t.socketAt[own * 3 + a]);
+    sum += d * d;
+  }
+  return Math.sqrt(sum);
+}
+
 /** The points a rule's `chance` and `weight` fields read: one per place, at the open socket. */
-class SiteGeometry {
+export class SiteGeometry {
   private readonly geo = new Geometry();
 
   constructor() {

@@ -378,7 +378,7 @@ describe("deserializeGraph validation", () => {
 
   it("names the missing import for a type that ships behind its own subpath", () => {
     // This file never imports the rig nodes, which is the case being tested.
-    for (const type of ["rigGrow", "rigAttach"]) {
+    for (const type of ["rigGrow", "rigAttach", "rigLink", "rigReserve"]) {
       let error: unknown;
       try {
         deserializeGraph({ ...base, nodes: [{ id: "a", type, params: {} }] });

@@ -21,6 +21,13 @@ export class AvoidPaths {
     aligned: new Uint8Array(1),
   };
 
+  private readonly rod: OrientedBoxes = {
+    centre: new Float64Array(3),
+    axes: new Float64Array(9),
+    half: new Float64Array(3),
+    aligned: new Uint8Array(1),
+  };
+
   /** `reach` is the widest any rule looks from a path. */
   constructor(node: string, geo: Geometry, reach: number) {
     const P = requireVec3Position(node, "avoid", geo);
@@ -51,20 +58,51 @@ export class AvoidPaths {
     return this.a.length / 3;
   }
 
-  private near(boxes: OrientedBoxes, i: number): void {
+  /** Whether a segment thickened by `r`, given as two points of an array, comes nearer than `radius`, or enters the section. */
+  meetsSegment(points: Float64Array, o: number, r: number, round: boolean, radius: number, halfW: number, halfH: number): boolean {
+    const { rod } = this;
+    let dx = points[o + 3] - points[o];
+    let dy = points[o + 4] - points[o + 1];
+    let dz = points[o + 5] - points[o + 2];
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (len > 0) {
+      dx /= len;
+      dy /= len;
+      dz /= len;
+    } else dz = 1;
+    let sx = dz;
+    let sz = -dx;
+    const flat = Math.sqrt(sx * sx + sz * sz);
+    if (flat > 1e-6) {
+      sx /= flat;
+      sz /= flat;
+    } else {
+      sx = 1;
+      sz = 0;
+    }
+    rod.axes.set([sx, 0, sz, dy * sz, dz * sx - dx * sz, -dy * sx, dx, dy, dz]);
+    // As a line for the round test, whose radius then takes the thickness up exactly; as a box for the section.
+    const thick = round ? 0 : r;
+    rod.half.set([thick, thick, len / 2 + thick]);
+    for (let k = 0; k < 3; k++) rod.centre[k] = (points[o + k] + points[o + 3 + k]) / 2;
+    return round ? this.nearer(rod, 0, radius, r) : this.insideSection(rod, 0, halfW, halfH);
+  }
+
+  /** The segments that may come within `reach`, and `r` more, of box `i`. */
+  private near(boxes: OrientedBoxes, i: number, r: number): void {
     const { centre, half, axes } = boxes;
     const e = [0, 1, 2].map((k) => {
       const h = Math.abs(axes[i * 9 + k]) * half[i * 3] + Math.abs(axes[i * 9 + 3 + k]) * half[i * 3 + 1] + Math.abs(axes[i * 9 + 6 + k]) * half[i * 3 + 2];
-      return Math.max(0, h) + this.reach;
+      return Math.max(0, h) + this.reach + r;
     });
     const [x, y, z] = [centre[i * 3], centre[i * 3 + 1], centre[i * 3 + 2]];
     this.index.query(x - e[0], y - e[1], z - e[2], x + e[0], y + e[1], z + e[2], this.hits);
   }
 
-  /** Whether box `i` comes nearer than `radius` to any segment. */
-  nearer(boxes: OrientedBoxes, i: number, radius: number): boolean {
-    this.near(boxes, i);
-    const r2 = radius * radius;
+  /** Whether box `i`, or anything within `r` of it, comes nearer than `radius` to any segment. */
+  nearer(boxes: OrientedBoxes, i: number, radius: number, r = 0): boolean {
+    this.near(boxes, i, r);
+    const r2 = (radius + r) * (radius + r);
     for (const s of this.hits) if (segmentBoxDistance2(this.a, this.b, s * 3, boxes, i) < r2) return true;
     return false;
   }
@@ -75,7 +113,7 @@ export class AvoidPaths {
    * `halfW`, so a bend leaves no gap.
    */
   insideSection(boxes: OrientedBoxes, i: number, halfW: number, halfH: number): boolean {
-    this.near(boxes, i);
+    this.near(boxes, i, 0);
     const { centre, axes, half } = this.section;
     for (const s of this.hits) {
       const o = s * 3;
@@ -109,6 +147,18 @@ export class AvoidPaths {
 }
 
 const T = new Float64Array(8);
+const AT = new Float64Array(3);
+const DIR = new Float64Array(3);
+
+/** Squared distance from the box to the segment's point at `t`, in the frame AT and DIR are in. */
+function over2(half: Float64Array, h: number, t: number): number {
+  let sum = 0;
+  for (let k = 0; k < 3; k++) {
+    const over = Math.abs(AT[k] + DIR[k] * t) - half[h + k];
+    if (over > 0) sum += over * over;
+  }
+  return sum;
+}
 
 /**
  * Squared distance from a segment to a solid box. In the box's frame the
@@ -119,50 +169,47 @@ const T = new Float64Array(8);
  */
 export function segmentBoxDistance2(a: Float64Array, b: Float64Array, o: number, boxes: OrientedBoxes, i: number): number {
   const { centre, axes, half } = boxes;
-  const p = [0, 0, 0];
-  const d = [0, 0, 0];
-  let n = 0;
-  T[n++] = 0;
-  T[n++] = 1;
+  const h = i * 3;
+  let n = 2;
+  T[0] = 0;
+  T[1] = 1;
   for (let k = 0; k < 3; k++) {
+    let at = 0;
+    let dir = 0;
     for (let c = 0; c < 3; c++) {
       const axis = axes[i * 9 + k * 3 + c];
-      p[k] += (a[o + c] - centre[i * 3 + c]) * axis;
-      d[k] += (b[o + c] - a[o + c]) * axis;
+      at += (a[o + c] - centre[h + c]) * axis;
+      dir += (b[o + c] - a[o + c]) * axis;
     }
-    if (d[k] === 0) continue;
-    for (const side of [-1, 1]) {
-      const t = (side * half[i * 3 + k] - p[k]) / d[k];
-      if (t > 0 && t < 1) T[n++] = t;
+    AT[k] = at;
+    DIR[k] = dir;
+    if (dir === 0) continue;
+    for (let side = -1; side <= 1; side += 2) {
+      const t = (side * half[h + k] - at) / dir;
+      if (!(t > 0 && t < 1)) continue;
+      // Kept in order as they come: there are eight at most.
+      let m = n++;
+      for (; T[m - 1] > t; m--) T[m] = T[m - 1];
+      T[m] = t;
     }
   }
-  const ts = T.subarray(0, n).sort();
   let best = Infinity;
-  const at = (t: number): number => {
-    let sum = 0;
-    for (let k = 0; k < 3; k++) {
-      const over = Math.abs(p[k] + d[k] * t) - half[i * 3 + k];
-      if (over > 0) sum += over * over;
-    }
-    return sum;
-  };
   for (let m = 0; m < n; m++) {
-    best = Math.min(best, at(ts[m]));
-    if (m + 1 === n) break;
+    best = Math.min(best, over2(half, h, T[m]));
+    if (best === 0 || m + 1 === n) break;
     // Between two crossings each axis is either inside or a fixed side out.
-    const mid = (ts[m] + ts[m + 1]) / 2;
+    const mid = (T[m] + T[m + 1]) / 2;
     let slope = 0;
     let curve = 0;
     for (let k = 0; k < 3; k++) {
-      const v = p[k] + d[k] * mid;
-      if (Math.abs(v) <= half[i * 3 + k]) continue;
-      const over = v > 0 ? p[k] - half[i * 3 + k] : p[k] + half[i * 3 + k];
-      slope += over * d[k];
-      curve += d[k] * d[k];
+      const v = AT[k] + DIR[k] * mid;
+      if (Math.abs(v) <= half[h + k]) continue;
+      slope += (v > 0 ? AT[k] - half[h + k] : AT[k] + half[h + k]) * DIR[k];
+      curve += DIR[k] * DIR[k];
     }
     if (curve === 0) continue;
     const t = -slope / curve;
-    if (t > ts[m] && t < ts[m + 1]) best = Math.min(best, at(t));
+    if (t > T[m] && t < T[m + 1]) best = Math.min(best, over2(half, h, t));
   }
   return best;
 }

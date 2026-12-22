@@ -2,9 +2,9 @@
   "formatVersion": 1,
   "seed": 7,
   "meta": {
-    "title": "Grow a truss rig and hang the lamps",
-    "description": "FOUR PIECES ARE PLACED BY HAND AND THE REST GROW FROM THEM, in three passes that each take the rig the last one made. A RIG IS ORDINARY GEOMETRY, one point per piece with its type in `pieceType`, so the hand-placed start is four points standing on end (`stand`) and labelled `section` (`start`). THE KIT, the graph param `kit`, says what the pieces are in metres: `solid` boxes nothing else may enter, `clearance` boxes that must stay empty, and SOCKETS where others join, a point at each end of a truss and a rail along each side. One declaration drives all three passes. A PASS IS A LIST OF RULES, and the first rule whose `from` matches an open socket has it. `mains` (rigGrow) sends each start up as a mast: `maxDepth` ends the `mast` rule after three joins, so the next socket falls to `shoulder`, which turns the corner, and everything after that to `span`, which weighs running straight 6 to 1 against a corner and is held level by a `must` that keeps it inside a slab 0.6 m deep around 7.79 m. The foot plate under a mast is that same `mast` rule's `else`: a joiner there would go through the floor, so the cap is placed instead. `branches` (rigGrow) starts on the side rails of the first pass only, which is what `from.pass` is for. A branch leaves sideways at deck height or drops by one section, and a drop's end is told from every other end by its HEIGHT: `weight` is a field read at the open socket, 1 for a corner there and 0 anywhere else. `lights` (rigAttach) places one generation, up to three lamps to a rail (a drop leaves room for two), and `must` upright with the lamp's own -x up refuses the top and both sides of a level truss and all four sides of a mast. Nothing overlaps because every candidate is tested against all placed boxes; a truss with no room for its next piece ends in a dark cap, and so does a branch whose draw picks one. The colours are the types: grey sections, blue joiners, orange corners, green stubs, dark caps, yellow lamps. The meshes come from the graph too, each named after the piece it draws and filling that piece's boxes: the trusses from `tubeLines`, a table of tube centre lines swept once and split by `piece`, the cap and the lamp from their boxes. TRY: another graph seed for another rig, `chance` in `branches` for more or fewer of them, or the `rejects` output of a pass for the pieces that were refused and why. The rules are JSON, so a height is written in each rule that needs it: a graph param cannot reach a number inside them.",
-    "tags": ["examples", "rig", "growth", "json", "instancing"]
+    "title": "Grow a truss rig, hang the lamps and sling the cables",
+    "description": "FOUR PIECES ARE PLACED BY HAND AND THE REST GROW FROM THEM, in passes that each take the rig the last one made. A RIG IS ORDINARY GEOMETRY, one point per piece with its type in `pieceType`, so the hand-placed start is four points standing on end (`stand`) and labelled `section` (`start`). THE KIT, the graph param `kit`, says what the pieces are in metres: `solid` boxes nothing else may enter, `clearance` boxes that must stay empty, and SOCKETS where others join, a point at each end of a truss and a rail along each side. One declaration drives every pass. A PASS IS A LIST OF RULES, and the first rule whose `from` matches an open socket has it. `mains` (rigGrow) sends each start up as a mast: `maxDepth` ends the `mast` rule after three joins, so the next socket falls to `shoulder`, which turns the corner, and everything after that to `span`, which weighs running straight 6 to 1 against a corner and is held level by a `must` that keeps it inside a slab 0.6 m deep around 7.79 m. The foot plate under a mast is that same `mast` rule's `else`: a joiner there would go through the floor, so the cap is placed instead. `branches` (rigGrow) starts on the side rails of the first pass only, which is what `from.pass` is for. A branch leaves sideways at deck height or drops by one section, and a drop's end is told from every other end by its HEIGHT: `weight` is a field read at the open socket, 1 for a corner there and 0 anywhere else. `lights` (rigAttach) places one generation, up to three lamps to a rail (a drop leaves room for two), and `must` upright with the lamp's own -x up refuses the top and both sides of a level truss and all four sides of a mast. `beams` (rigReserve) places nothing: it fixes a 2 m box to the front of every lamp and sends the boxes on, tagged `beam`, on the `volumes` pin. `cables` (rigLink) then ties up to 18 cables between the `front` and `back` rails of trusses that are not in one straight line, one to a piece at most, each longer than the gap it crosses by a `slack` drawn from 4 to 20 percent, so it sags. A cable is tested along the curve it hangs in, and one that would touch a truss, a lamp, a beam or another cable is not hung; `must` keeps them all above 4.5 m. The rig keeps a cable as a line between two pieces, and `curves` is the same cables as they hang, which `cableTint` colours and `cableSkin` sweeps at the `radius` each one carries. Nothing overlaps because every candidate is tested against all placed boxes; a truss with no room for its next piece ends in a dark cap, and so does a branch whose draw picks one. The colours are the types: grey sections, blue joiners, orange corners, green stubs, dark caps, yellow lamps, pink cables. The meshes come from the graph too, each named after the piece it draws and filling that piece's boxes: the trusses from `tubeLines`, a table of tube centre lines swept once and split by `piece`, the cap and the lamp from their boxes. TRY: another graph seed for another rig, `chance` in `branches` for more or fewer of them, `slack` in `cables` for tighter or looser ones, or the `rejects` output of a pass for the pieces that were refused and why. The rules are JSON, so a height is written in each rule that needs it: a graph param cannot reach a number inside them.",
+    "tags": ["examples", "rig", "growth", "cables", "json", "instancing"]
   },
   "params": [
     {
@@ -159,9 +159,11 @@
       "targets": [
         { "node": "mains", "param": "kit" },
         { "node": "branches", "param": "kit" },
-        { "node": "lights", "param": "kit" }
+        { "node": "lights", "param": "kit" },
+        { "node": "beams", "param": "kit" },
+        { "node": "cables", "param": "kit" }
       ],
-      "description": "The pieces, in metres: what each fills (`solid`), what must stay empty round it (`clearance`) and where others join (`sockets`). All three passes read this one kit."
+      "description": "The pieces, in metres: what each fills (`solid`), what must stay empty round it (`clearance`) and where others join (`sockets`). Every pass reads this one kit."
     }
   ],
   "nodes": [
@@ -468,6 +470,60 @@
       }
     },
     {
+      "id": "beams",
+      "type": "rigReserve",
+      "params": {
+        "rules": [{ "from": { "piece": "head" }, "box": { "center": [1.6, 0, 0], "size": [2, 0.4, 0.4] } }],
+        "tag": "beam"
+      }
+    },
+    {
+      "id": "cables",
+      "type": "rigLink",
+      "params": {
+        "rules": [
+          {
+            "name": "slung",
+            "from": { "socket": ["front", "back"], "pieceTag": "truss" },
+            "at": { "every": 0.6 },
+            "distance": [3, 8],
+            "facing": 80,
+            "slack": [0.04, 0.2],
+            "radius": 0.04,
+            "sameRun": false,
+            "perPiece": 1,
+            "pick": "random",
+            "max": 18
+          }
+        ],
+        "must": [
+          {
+            "rule": "inside",
+            "region": {
+              "fn": "sub",
+              "args": [{ "fn": "component", "args": [{ "fn": "position" }], "index": 1 }, 4.5]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "cableTint",
+      "type": "setAttribute",
+      "params": {
+        "name": "color",
+        "domain": "point",
+        "type": "f32",
+        "tupleSize": 3,
+        "value": { "fn": "vec", "args": [1, 0.08, 0.4] }
+      }
+    },
+    {
+      "id": "cableSkin",
+      "type": "sweepProfile",
+      "params": { "profile": "circle", "sides": 8, "radius": { "fn": "attribute", "name": "radius" }, "caps": true }
+    },
+    {
       "id": "tint",
       "type": "setAttribute",
       "params": {
@@ -565,7 +621,15 @@
     { "from": ["branches", "rig"], "to": ["lights", "rig"] },
     { "from": ["branches", "bodies"], "to": ["lights", "bodies"] },
     { "from": ["branches", "volumes"], "to": ["lights", "volumes"] },
-    { "from": ["lights", "rig"], "to": ["tint", "in"] },
+    { "from": ["lights", "rig"], "to": ["beams", "rig"] },
+    { "from": ["lights", "bodies"], "to": ["beams", "bodies"] },
+    { "from": ["lights", "volumes"], "to": ["beams", "volumes"] },
+    { "from": ["beams", "rig"], "to": ["cables", "rig"] },
+    { "from": ["beams", "bodies"], "to": ["cables", "bodies"] },
+    { "from": ["beams", "volumes"], "to": ["cables", "volumes"] },
+    { "from": ["cables", "curves"], "to": ["cableTint", "in"] },
+    { "from": ["cableTint", "out"], "to": ["cableSkin", "in"] },
+    { "from": ["cables", "rig"], "to": ["tint", "in"] },
     { "from": ["tint", "out"], "to": ["rig", "in"] },
     { "from": ["tubeLines", "out"], "to": ["tubePaths", "in"] },
     { "from": ["tubePaths", "out"], "to": ["tubes", "in"] },
@@ -579,6 +643,7 @@
   ],
   "outputs": [
     { "id": "rig", "pin": "instances", "name": "rig" },
+    { "id": "cableSkin", "pin": "out", "name": "cables" },
     { "id": "sectionMesh", "pin": "out", "name": "section", "role": "asset" },
     { "id": "joinerMesh", "pin": "out", "name": "joiner", "role": "asset" },
     { "id": "cornerMesh", "pin": "out", "name": "corner", "role": "asset" },

@@ -186,7 +186,12 @@ export function drawItem(item: DataItem, opts: DrawOptions): Drawn {
       objects.push(new Mesh(exported, opts.materials.mesh(exported.hasAttribute("color"))));
     });
   }
-  if ((counts.polyline ?? 0) > 0 || (untagged && drew.length === 0)) {
+  // A rig's links are straight lines between the middles of the pieces they
+  // join, which is where no cable hangs; rigLink's `curves` are the picture.
+  const linkKind = geo.attrs.primitive.get("linkKind");
+  let links = 0;
+  if (linkKind?.type === "string") for (let p = 0; p < geo.primitiveCount; p++) if (linkKind.getString(p) !== "") links++;
+  if ((counts.polyline ?? 0) > links || (untagged && drew.length === 0)) {
     attempt("lines", () => {
       const exported = toLineGeometry(geo);
       objects.push(

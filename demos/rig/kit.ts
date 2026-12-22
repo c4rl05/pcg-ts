@@ -1,5 +1,5 @@
 /**
- * The kit: seven pieces, as boxes and sockets.
+ * The kit: eight pieces, as boxes and sockets.
  *
  * Metres, Y up. A piece lies along its own X, so a socket at one end faces
  * -X and at the other +X, and every socket's `up` is the piece's own +Y
@@ -17,6 +17,8 @@ export const JOINER_LENGTH = 0.7;
 export const CORNER_ARM = 0.35;
 export const CLAMP_LENGTH = 0.35;
 export const FOOT_HEIGHT = 2;
+/** The four-sided screen in the middle of the hall: how wide each side is, and how high. */
+export const SCREEN = { width: 3.2, height: 1.8 } as const;
 /** Down a lamp's axis, from its clamp to its lens. */
 export const HEAD_LENGTH = 0.56;
 
@@ -100,6 +102,16 @@ export const KIT: Kit = {
       sockets: [end("base", "base", -0), end("b", "joint", CLAMP_LENGTH)].map((s) =>
         s.id === "base" ? { ...s, frame: { ...s.frame, out: [-1, 0, 0] as const } } : s,
       ),
+    },
+    {
+      id: "screen",
+      tags: ["screen"],
+      solid: [{ center: [0, 0, 0], size: [SCREEN.width, SCREEN.height, SCREEN.width] }],
+      // An eye at each corner of its top, for a wire to lift it by.
+      sockets: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z], i) => {
+        const inset = SCREEN.width / 2 - 0.15;
+        return { id: `eye${i}`, kind: "point", tag: "eye", frame: { at: [x * inset, SCREEN.height / 2, z * inset], out: [0, 1, 0], up: [0, 0, 1] } };
+      }),
     },
     {
       id: "head",

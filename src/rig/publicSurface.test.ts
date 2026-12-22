@@ -19,16 +19,19 @@ const RIG_SURFACE = [
   // Kits, registered by name by the application.
   "getKit", "listKits", "registerKit",
   // The nodes, for a graph written in TypeScript.
-  "rigAttach", "rigGrow",
+  "rigAttach", "rigGrow", "rigLink", "rigReserve",
+  // The curve of a link, for a host whose ends move.
+  "linkCurve",
 ] as const;
 
 const RIG_TYPE_SURFACE = [
   // What a kit is made of.
   "Kit", "KitBox", "KitRef", "PieceType", "RegisteredKit", "Socket", "SocketFrame", "Vec3",
   // What the nodes' json params hold: `rules`, `must` and `limits`.
-  "RailPlaces", "RigLimit", "RigMust", "RigOption", "RigRule", "RuleNumber",
+  "RailPlaces", "RigLimit", "RigMust", "RigOption", "RigRule", "RigSelector", "RuleNumber",
+  "RigLinkMust", "RigLinkRule", "RigReserveRule",
   // The nodes' params, with those types in place.
-  "RigAttachParams", "RigGrowParams",
+  "RigAttachParams", "RigGrowParams", "RigLinkParams", "RigReserveParams",
 ] as const;
 
 describe("public surface: pcg-ts/rig", () => {
@@ -55,9 +58,11 @@ describe("importing pcg-ts/rig", () => {
     .sort();
 
   it("registers the nodes it exports, beside the standard ones", () => {
-    expect(registered).toEqual(["rigAttach", "rigGrow"]);
+    expect(registered).toEqual(["rigAttach", "rigGrow", "rigLink", "rigReserve"]);
     expect(getNodeType("rigGrow").def).toBe(rig.rigGrow);
     expect(getNodeType("rigAttach").def).toBe(rig.rigAttach);
+    expect(getNodeType("rigLink").def).toBe(rig.rigLink);
+    expect(getNodeType("rigReserve").def).toBe(rig.rigReserve);
     expect(getNodeType("setAttribute")).toBeDefined();
   });
 

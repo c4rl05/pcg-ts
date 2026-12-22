@@ -10,7 +10,7 @@
  * by more than half, which a busy machine alone does not explain.
  */
 import { createPointCloud, makeGeometryItem } from "../dist/index.js";
-import { rigAttach, rigGrow } from "../dist/rig/index.js";
+import { rigAttach, rigGrow, rigLink } from "../dist/rig/index.js";
 
 const UP = [0, 1, 0];
 const HALF = 0.1816;
@@ -92,11 +92,7 @@ function roots(count, gap, piece) {
 const pieces = (out) => out.rig[0].geo.pointCount;
 
 /** Trusses, branches off them, and a head wherever one can hang. */
-function rig(starts, truss, depth) {
-  const trunk = run(rigGrow, { rules: grow(undefined, depth), pass: "trunk" }, starts);
-  const branch = run(rigGrow, { rules: BRANCHES, pass: "branch", limits: [{ tag: "truss", max: truss }] }, trunk);
-  return pieces(run(rigAttach, { rules: HEADS }, branch));
-}
+const rig = (starts, truss, depth) => pieces(whole(starts, truss, depth));
 
 /** One open socket at a time: the shape that gets least from evaluating fields once a wave. */
 function line(weight) {
@@ -106,14 +102,26 @@ function line(weight) {
   return pieces(run(rigGrow, { rules, limits: [{ max: 1000 }] }, roots(1, 1, "clamp")));
 }
 
+/** A cable from every other place on the sides, over a rig grown beforehand: the linking pass alone. */
+const CABLES = [{ from: { socket: ["front", "back"] }, at: { every: 0.6 }, distance: [1.5, 7], slack: [0.03, 0.2], sameRun: false, chance: 0.35, perPiece: 2, pick: "random" }];
+function whole(starts, truss, depth) {
+  const trunk = run(rigGrow, { rules: grow(undefined, depth), pass: "trunk" }, starts);
+  return run(rigAttach, { rules: HEADS }, run(rigGrow, { rules: BRANCHES, pass: "branch", limits: [{ tag: "truss", max: truss }] }, trunk));
+}
+const links = (rig) => run(rigLink, { rules: CABLES }, rig).rig[0].geo.primitiveCount;
+
 const NOISE = { fn: "add", args: [1, { fn: "mul", args: [0.8, { fn: "perlinNoise", opts: { frequency: 0.1 } }] }] };
 const starts5k = roots(12, 8, "section");
 const startsBlock = roots(1, 8, "section");
+const linked5k = whole(starts5k, 2260, 40);
+const linkedBlock = whole(startsBlock, 90, 12);
 const CASES = [
   { name: "finite rig, three passes", target: 30, run: () => rig(starts5k, 2260, 40) },
   { name: "one block, three passes", target: 2, run: () => rig(startsBlock, 90, 12) },
   { name: "one long line, plain weights", run: () => line(1) },
   { name: "one long line, a noise weight", run: () => line(NOISE) },
+  { name: "cables over the finite rig", run: () => links(linked5k) },
+  { name: "cables over the block", run: () => links(linkedBlock) },
 ];
 
 const WARM = 10;
@@ -128,7 +136,7 @@ for (let i = 0; i < WARM + ROUNDS; i++) {
 }
 
 let missed = false;
-console.log(`${"case".padEnd(32)}${"pieces".padStart(8)}${"median ms".padStart(11)}${"slowest".padStart(9)}${"us/piece".padStart(10)}${"target".padStart(8)}`);
+console.log(`${"case".padEnd(32)}${"made".padStart(8)}${"median ms".padStart(11)}${"slowest".padStart(9)}${"us each".padStart(10)}${"target".padStart(8)}`);
 for (const c of CASES) {
   c.ms.sort((a, b) => a - b);
   const median = c.ms[c.ms.length >> 1];

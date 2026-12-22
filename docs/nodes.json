@@ -3724,6 +3724,165 @@
     }
   },
   {
+    "type": "rigLink",
+    "description": "Runs links between pairs of pieces of a rig: cables that sag, straight braces, and closures that record a loop. Each place a rule picks tries the places in reach until a link fits, and every link keeps clear of all solids, clearances, reserved volumes and other links, tested along the curve it hangs in at rest; the passes after it keep clear of the links in turn. It may touch the two pieces it is tied to, and not enter them. A LINK is a two-ended polyline on the rig's own points, kept beside the pieces: `anchor` on each vertex is where it is tied, in that piece's space, and on the primitive are linkKind, linkType, linkId, restLength and radius. The sag is not stored, because the ends may move: linkCurve in pcg-ts/rig gives a host the same curve from two ends and restLength. `curves`, built only when read, holds this node's links as polylines at rest, ready for sweepProfile. Filters on a rig drop its links unless their `topology` is \"keep\", and mergePoints always does. `rejects`, built only when read, has a point per refused pair with its `rule`, `reason` and what it hit; `open` counts the places a link could start from that were left without one. Each link depends on those before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.",
+    "category": "rig",
+    "inputs": [
+      {
+        "name": "rig",
+        "kind": "geometry",
+        "multi": false,
+        "required": true
+      },
+      {
+        "name": "bodies",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "volumes",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "avoid",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "rig",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "bodies",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "volumes",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "curves",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "rejects",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "open",
+        "kind": "value",
+        "multi": false,
+        "required": false
+      }
+    ],
+    "params": {
+      "kit": {
+        "type": "json",
+        "default": "",
+        "description": "The kit the rules place pieces from: the name of one registered with registerKit, { \"name\", \"hash\" } to refuse any other version of it, or a whole kit written here, { \"name\", \"pieces\" }, which makes the graph self-contained. A name must be registered in every worker that cooks the graph too. Required."
+      },
+      "rules": {
+        "type": "json",
+        "default": [],
+        "description": "Each rule is an object. `from` says which sockets a link may start at (`tag`, `socket`, `piece`, `pieceTag`, `pass`, each a name or a list meaning any of them, all of which must hold) and `to` where it may end, by default the same; on rails, `at` and `toAt` list the places, as in rigGrow. A place holds one link, and only sockets still open are used. `distance` [least, most] is the metres between the two ends, and is required but for a closure. `kind` is \"cable\" (default), which hangs; \"brace\", which is straight; or \"closure\", which draws nothing and records that two point sockets facing each other already meet, so nothing else is offered them. `type` names it for the host in `linkType`. `slack` is how much longer than the distance a cable is, as a fraction: a number (default 0.1), [least, most] to draw between, or a field read at the first end. `radius` is in metres (default 0.02). `slope` [least, most] is degrees from level, and `facing` the most degrees between the line and each socket's own out. `perPiece` and `max` cap the links on one piece and in all; `sameRun` false refuses two ends on one straight stretch, `sameBody` false two on one body. `pick` tries the \"nearest\" pair first (default), the \"farthest\", or in \"random\" order; `tries` (default 16) is how many pairs a place may try. `chance` (0 to 1, or a field) is how likely a link starts from a place at all; `must` adds conditions; `name` is what rejects call it. Rules run in turn, each seeing the links of the ones before. Example, cables slung between the undersides of trusses: [{ \"from\": { \"tag\": \"under\" }, \"at\": { \"every\": 1 }, \"distance\": [2, 8], \"slack\": [0.05, 0.2], \"sameRun\": false, \"perPiece\": 1 }]. At least one rule is required."
+      },
+      "must": {
+        "type": "json",
+        "default": [],
+        "description": "Conditions every link must meet along its whole length: { rule: \"inside\" or \"outside\", region: a number or a serialized field of P }, inside being above 0 and read every 0.25 m; { rule: \"clearOfPath\", radius } or { rule: \"clearOfPath\", width, height }, from the polylines on the `avoid` pin. A rule's own `must` adds to them. Closures, which draw nothing, are not held to these."
+      },
+      "claims": {
+        "type": "stringList",
+        "default": [],
+        "description": "Tags of reserved volumes on the `volumes` pin this pass may build inside. Every other reserved volume is kept clear. Default none."
+      }
+    }
+  },
+  {
+    "type": "rigReserve",
+    "description": "Reserves room that later rig passes keep clear of: a stage, a doorway, a screen, the space in front of each lamp. The rig goes through unchanged, and the boxes join those on `volumes`, which has to be connected on to the next pass for them to count. Boxes come from two places. Each point on `in` reserves its own bounds, turned and scaled as the point is. Each of `rules` fixes a box to every piece it picks, in the piece's own space, and the box belongs to that piece's body. A later pass may not put a solid or a link in a reserved box unless its `claims` names the box's tag; clearances may enter one. What stands there already is left as it is. ",
+    "category": "rig",
+    "inputs": [
+      {
+        "name": "rig",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "bodies",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "volumes",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "in",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "rig",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "bodies",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      },
+      {
+        "name": "volumes",
+        "kind": "geometry",
+        "multi": false,
+        "required": false
+      }
+    ],
+    "params": {
+      "tag": {
+        "type": "string",
+        "default": "reserved",
+        "description": "The tag of the boxes reserved here, which a later pass names in `claims` to build inside them. A rule's own `tag` replaces it."
+      },
+      "rules": {
+        "type": "json",
+        "default": [],
+        "description": "Boxes fixed to pieces, as a list of { from?, box, tag? }: `from` picks pieces by `piece`, `pieceTag` and `pass` (each a name or a list, all of which must hold; every piece when absent), and `box` is { center, size, out?, up? } in the piece's own space. Example, 2 m kept free in front of every lamp: [{ \"from\": { \"pieceTag\": \"light\" }, \"box\": { \"center\": [0, 0, 1], \"size\": [0.5, 0.5, 2] } }]. Needs `kit` and the `rig` pin."
+      },
+      "kit": {
+        "type": "json",
+        "default": "",
+        "description": "The kit the pieces on `rig` are from, as the other rig nodes take it. Needed only when there are `rules`."
+      }
+    }
+  },
+  {
     "type": "runFit",
     "description": "Cuts every polyline into RUNS at along-arc GAPS, least-squares fits a numeric point attribute against arc position WITHIN each run, and writes the fit back onto every point of the run it belongs to. This is the node that turns 'those things line up' into numbers a filter can act on: a slope (how fast the value drifts per unit of arc), a worst-case residual (how far the furthest member sits off the fitted line) and a span (how much arc the run covers). Detection is the first use and CONSTRUCTION is the second — a run detected here has a start and a span, which are exactly what arcTile lays a repeated piece over, and the default names line up on purpose (`runStart`, `runSpan`). WHY A NODE AND NOT A FIELD: a gap is a fact about two points at once, and a field resolves each element from that element alone, so neither the grouping nor the fit has any formulation in the grammar. pathRuns cuts runs too, but at points something already FLAGGED — and nothing flags a barrier: what separates one row of posts from the next is empty arc, which is the thing no upstream column knows. IT FITS AGAINST RUN-LOCAL ARC, NOT THE PATH'S, and that is a numerical decision worth stating because it is invisible when it goes wrong. A least-squares fit only ever uses `s - mean(s)`, so fitting an O(1) quantity against an O(300) lap coordinate subtracts away every leading digit it was written with: in f64 that costs about four of seventeen digits and nobody notices, but in f32 there are seven digits and the spacing at 300 is ~3e-5, so a 40-unit run keeps about two digits of deviation — against divergence thresholds that live in the third. The detector would be reading its own quantisation. Subtracting the run's own start first is THE SAME LINE THROUGH THE SAME POINTS (a fit is translation-invariant in the abscissa; slope and residual are unchanged) computed where the numbers are small, so the fit is exactly translation-invariant here rather than approximately. It is also what makes the degenerate-run guard a plain `den > 0` rather than an epsilon: at lap arc those squared deviations were pure cancellation of the same order as any epsilon anyone would pick. THE FIT LANDS ON THE POINT DOMAIN, REPEATED ACROSS EACH RUN, and the alternative was considered and refused. A run is NOT a primitive — one path holds many runs, so the primitive domain has no element to hold one — and giving each run a primitive would mean re-topologising the path into fragments, which destroys the path to describe it. Repeated per point is also the shape the answer is USED in: every consumer is a per-point decision ('drop the middle member of every straight run longer than 4 units', filterByExpression), and a per-point decision needs the run's verdict AT the point. THE RESIDUAL IS THE WORST MEMBER, not an RMS: the rule these exist to serve is 'no member sits further than X off the line', and an RMS lets one outlier hide behind five good members, which is precisely the case that reads as a line to a human eye and passes as scatter to a mean. THE SEAM IS NOT A BREAK unless a gap makes it one. On a CLOSED path with `wrap` on, the walk starts at the first REAL break rather than at vertex zero, so a run straddling the start/finish line stays one run — the same rotation, the same fallback and the same reasoning as pathRuns, because a lap is the case this keeps meeting and one node disagreeing about where a lap begins is a bug nobody sees. A closed path with wrap on and NO gap anywhere is one cyclic run with nowhere to begin, so the seam stands in and the result is what `wrap` off gives. On an OPEN path `wrap` does nothing. TWO-POINT RUNS FIT EXACTLY AND REPORT A ZERO RESIDUAL (or the rounding noise left of one, ~1e-16 of the values' own size), which is the mistake this node most wants you to avoid: a line through two points is always perfect, so 'straight' is only evidence above three, and `countAttr` exists to be filtered on. Compare residuals against a threshold rather than against zero for the same reason every float is. NaN VALUES ARE EXCLUDED FROM THE FIT but stay members of their run (they hold their place along the arc; dropping them would join the two runs they separate), so `countAttr` reports what the line was actually fitted to. A NaN or infinite ARC is refused outright, naming the point — a point with no place along the path cannot be assigned to a run at all, and silently dropping it would merge its neighbours. Points in no polyline keep the defaults (-1 for the id and index, 0 elsewhere), and a point in several polylines takes the last in primitive order, both matching pathScan and pathRuns. TOPOLOGY SURVIVES: this node removes no points, so a path arrives a path and leaves a path — unlike anything downstream that can drop a point (filterByDensity, filterByBounds, filterByAttribute, filterByExpression, selfPrune, partitionByAttribute, mergePoints), which rebuilds the point domain and takes the primitives with it. It emits no points either, so it needs no ceiling: the output is exactly as big as the input.",
     "category": "attribute",

@@ -129,10 +129,14 @@ const UNSUPPORTED_SOCKET: Readonly<Record<string, string>> = {
   size: 'face sockets are not supported yet; use kind "rail" or "point"',
 };
 
-function checkVec(v: unknown, what: string, fail: (m: string) => Error): Vec3 {
+/** Metres past which positions and sizes are refused: f32 is 64 m coarse there already. */
+export const FARTHEST = 1e9;
+
+export function checkVec(v: unknown, what: string, fail: (m: string) => Error): Vec3 {
   if (!Array.isArray(v) || v.length !== 3 || !v.every((c) => typeof c === "number" && Number.isFinite(c))) {
     throw fail(`${what} must be three finite numbers [x, y, z], got ${JSON.stringify(v)}`);
   }
+  if (v.some((c) => Math.abs(c as number) > FARTHEST)) throw fail(`${what} must be within ${FARTHEST} of 0, got ${JSON.stringify(v)}`);
   return [v[0] as number, v[1] as number, v[2] as number];
 }
 
@@ -152,7 +156,7 @@ function checkSquare(out: unknown, up: unknown, what: string, fail: (m: string) 
   return { out: o, up: u };
 }
 
-function checkBox(v: unknown, what: string, fail: (m: string) => Error): KitBox {
+export function checkBox(v: unknown, what: string, fail: (m: string) => Error): KitBox {
   if (!isObject(v)) throw fail(`${what} must be a box { center, size }, got ${JSON.stringify(v)}`);
   checkKeys(v, ["center", "size", "out", "up"], fail, what);
   const center = checkVec(v.center, `${what} center`, fail);

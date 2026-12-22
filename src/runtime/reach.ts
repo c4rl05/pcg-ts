@@ -54,8 +54,8 @@
  *
  * And four things no halo fixes, reported separately from any number:
  * `selfPrune` and `pruneBoxes` in their default `"greedy"` mode,
- * `occlusionCull` with a `pushClearance` above 0, and the rig nodes
- * (`rigGrow`, `rigAttach`) however they are set. All of them chain — this point survives because that
+ * `occlusionCull` with a `pushClearance` above 0, and three rig
+ * nodes (`rigGrow`, `rigAttach`, `rigLink`) however they are set. All of them chain — this point survives because that
  * neighbour did not, which happened because ITS neighbour did; this point
  * settled here because that one settled there — with no bound, so a cell
  * cannot reproduce the whole-region answer from ANY halo width. Those are
@@ -187,7 +187,7 @@ export interface NeighborReach {
   /**
    * Nodes that no halo width can make exact, whatever the halo is
    * (`selfPrune` and `pruneBoxes` in `"greedy"` mode; `occlusionCull` above a
-   * `pushClearance` of 0; `rigGrow` and `rigAttach` always). Widening is not the fix for these, so they are
+   * `pushClearance` of 0; `rigGrow`, `rigAttach` and `rigLink` always). Widening is not the fix for these, so they are
    * not folded into {@link width}. Sampled the same way.
    */
   readonly unpartitionable: readonly NeighborQueryGap[];
@@ -258,12 +258,18 @@ const DERIVED_REACH: Readonly<Record<string, string>> = {
  *
  * Named by string because they register behind `pcg-ts/rig`, which the
  * runtime must not import: importing it is what registers them.
+ *
+ * `rigReserve`, the fourth rig node, is left out on purpose: each box it adds
+ * comes from one point or one piece and from nothing beside it, so a cell
+ * reserves exactly what the whole region would for the points it holds.
  */
 const ALWAYS_CHAINED: Readonly<Record<string, string>> = {
   rigGrow:
     "grows a structure one piece at a time, each placed clear of every piece before it, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces to the streamed level",
   rigAttach:
     "places pieces one at a time, each clear of every piece before it and counted against limits that span the whole rig, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces to the streamed level",
+  rigLink:
+    "hangs links one at a time, each clear of every piece and every link before it and counted against caps that span the whole rig, so a link in one cell depends on pieces and links any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces and curves to the streamed level",
 };
 
 /**

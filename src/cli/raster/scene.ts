@@ -358,8 +358,18 @@ function shade(
   return AMBIENT + (1 - AMBIENT) * d;
 }
 
-/** How one geometry's primitives are read, mirroring the three.js exporters. */
+/**
+ * How one geometry's primitives are read, mirroring the three.js exporters.
+ * A rig's links are not read at all: they are straight lines between the
+ * middles of the pieces they join, and rigLink's `curves` are the picture.
+ */
 function primitiveKinds(geo: Geometry): (p: number) => "face" | "line" | undefined {
+  const kind = taggedKinds(geo);
+  const link = geo.attrs.primitive.get("linkKind");
+  return link === undefined || link.type !== "string" ? kind : (p) => (link.getString(p) === "" ? kind(p) : undefined);
+}
+
+function taggedKinds(geo: Geometry): (p: number) => "face" | "line" | undefined {
   const tag = geo.attrs.primitive.get("primtype");
   if (tag !== undefined && tag.type === "string") {
     return (p) => {

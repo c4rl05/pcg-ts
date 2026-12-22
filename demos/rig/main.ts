@@ -12,8 +12,8 @@
  * makes the colour from the first and the chase from the second. The graph
  * has no clock and the shader has no idea where anything is.
  */
-import { type Graph, type InstanceBatch, cook, isDeviceResidentInstances } from "pcg-ts";
-import { type InstancedAsset, materialListOf, ownsGeometry, ownsMaterial, toInstancedMeshes } from "pcg-ts/three";
+import { type Geometry, type Graph, type InstanceBatch, cook, isDeviceResidentInstances } from "pcg-ts";
+import { type InstancedAsset, materialListOf, ownsGeometry, ownsMaterial, toBufferGeometry, toInstancedMeshes } from "pcg-ts/three";
 import "pcg-ts/rig";
 import {
   ACESFilmicToneMapping,
@@ -44,15 +44,16 @@ import { createOverlay } from "../../shared/overlay.js";
 import { makeRecooker } from "../../shared/recook.js";
 import { attachWordmark } from "../../shared/wordmark.js";
 import { CHANNELS, OUTPUTS, PASSES, type RigOptions, buildRigGraph, flightPath } from "./graph.js";
-import { beamGeometry, lensGeometry, pieceGeometries } from "./pieces.js";
+import { beamGeometry, lensGeometry, pieceGeometries, screenGeometry } from "./pieces.js";
 
 const query = new URLSearchParams(location.search);
 
 const state = {
-  seed: Number(query.get("seed") ?? 8),
+  seed: Number(query.get("seed") ?? 16),
   trusses: 420,
   lampEvery: 0.85,
   branches: 0.12,
+  cables: 0.16,
   clear: 1.1,
   fly: query.has("fly"),
   showPath: false,
@@ -193,10 +194,35 @@ const beamMaterial = new ShaderMaterial({
     }`,
 });
 
+// The screen: coloured bars that turn round its four faces, broken into pixels.
+const screenMaterial = new ShaderMaterial({
+  glslVersion: GLSL3,
+  uniforms: lampUniforms(),
+  vertexShader: `out vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform float uTime;
+    in vec2 vUv;
+    layout(location = 0) out vec4 frag;
+    void main() {
+      vec2 grid = vec2(192.0, 26.0);
+      vec2 cell = floor(vUv * grid) / grid;
+      vec2 dot2 = fract(vUv * grid) - 0.5;
+      // Whole turns in u, so the seam between the last face and the first does not show.
+      float a = sin(6.2832 * (cell.x * 3.0 + cell.y * 0.35) - uTime * 1.1);
+      float b = sin(6.2832 * (cell.x * 5.0 - cell.y * 0.6) + uTime * 0.7);
+      float level = smoothstep(0.1, 1.0, 0.5 + 0.5 * a * b);
+      vec3 colour = mix(vec3(0.05, 0.12, 0.34), mix(vec3(0.22, 0.5, 1.0), vec3(1.0, 0.56, 0.2), 0.5 + 0.5 * a), level);
+      frag = vec4(colour * (0.75 + 0.25 * smoothstep(0.5, 0.3, length(dot2))), 1.0);
+    }`,
+});
+const cableMaterial = new MeshStandardMaterial({ color: 0x15171b, roughness: 0.65, metalness: 0.05 });
+const wireMaterial = new MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.35, metalness: 0.6 });
+
 const assets: Record<string, InstancedAsset> = {};
 for (const [id, geometry] of Object.entries(pieceGeometries())) {
   assets[id] = { geometry, material: id === "head" ? casing : aluminium };
 }
+const faces = screenGeometry();
 const lens = lensGeometry();
 const beam = beamGeometry();
 
@@ -207,6 +233,8 @@ const beam = beamGeometry();
 let meshes: InstancedMesh[] = [];
 let lit: ShaderMaterial[] = [];
 let beams: InstancedMesh[] = [];
+/** Wires and cables: the graph hands these back as finished tubes. */
+let links: Mesh[] = [];
 
 function clearRig(): void {
   for (const mesh of meshes) {
@@ -215,12 +243,17 @@ function clearRig(): void {
     if (ownsMaterial(mesh)) for (const m of materialListOf(mesh.material)) m.dispose();
     if (ownsGeometry(mesh)) mesh.geometry.dispose();
   }
+  for (const mesh of links) {
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+  }
+  links = [];
   meshes = [];
   lit = [];
   beams = [];
 }
 
-function draw(batches: readonly InstanceBatch[]): void {
+function draw(batches: readonly InstanceBatch[], tubes: readonly (readonly [Geometry, MeshStandardMaterial])[]): void {
   clearRig();
   const solid = toInstancedMeshes(batches, assets);
   for (const mesh of solid) {
@@ -236,8 +269,15 @@ function draw(batches: readonly InstanceBatch[]): void {
     // Culled by the unit cone, a beam would go out while it still crosses the frame.
     mesh.frustumCulled = false;
   }
-  meshes = [...solid, ...lenses, ...beams];
-  lit = [...lenses, ...beams].flatMap((m) => materialListOf(m.material) as ShaderMaterial[]);
+  const screens = toInstancedMeshes(batches.filter((b) => b.assetId === "screen"), { screen: { geometry: faces, material: screenMaterial } });
+  links = tubes.filter(([geo]) => geo.primitiveCount > 0).map(([geo, material]) => new Mesh(toBufferGeometry(geo), material));
+  for (const mesh of links) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  meshes = [...solid, ...lenses, ...beams, ...screens];
+  lit = [...lenses, ...beams, ...screens].flatMap((m) => materialListOf(m.material) as ShaderMaterial[]);
   scene.add(...meshes);
 }
 
@@ -248,33 +288,48 @@ function batchesOf(graphOut: Awaited<ReturnType<typeof cook>>): readonly Instanc
   throw new Error("rig: the graph produced no instances");
 }
 
+function geometryOf(graphOut: Awaited<ReturnType<typeof cook>>, name: string): Geometry {
+  for (const item of graphOut.outputs[name] ?? []) if (item.kind === "geometry") return item.geo;
+  throw new Error(`rig: the graph produced no "${name}"`);
+}
+
 const overlay = createOverlay({
   title: "Rig",
   info:
-    "Trusses, branches and lamps, grown one piece at a time in four passes. Each piece is tested against " +
-    "everything already standing, and nothing may enter the camera's path: tick Fly to go down it.",
+    "Trusses, branches, lamps and cables, added one at a time in seven passes. Each is tested against " +
+    "everything already standing, a cable along the whole curve it hangs in, and nothing may enter the " +
+    "camera's path: tick Fly to go down it.",
 });
+
+/** How many cables a mesh of them holds: the ids on its triangles, each once. */
+function cablesOf(mesh: Geometry): number {
+  const id = mesh.attrs.primitive.get("linkId")?.data;
+  const seen = new Set<string>();
+  if (id !== undefined) for (let i = 0; i < mesh.primitiveCount; i++) seen.add(`${id[i * 2]},${id[i * 2 + 1]}`);
+  return seen.size;
+}
 
 let graphPanel: GraphPanelHandle | undefined;
 let graph: Graph | undefined;
 let builtFor = "";
 
 const recook = makeRecooker(async () => {
-  const { seed, trusses, lampEvery, branches, clear } = state;
-  const options: RigOptions = { seed, trusses, lampEvery, branches, clear };
+  const { seed, trusses, lampEvery, branches, cables, clear } = state;
+  const options: RigOptions = { seed, trusses, lampEvery, branches, cables, clear };
   const key = JSON.stringify(options);
   if (graph === undefined || builtFor !== key) graph = buildRigGraph(options);
   builtFor = key;
   const times = new Map<string, number>();
   const out = await cook(graph, { onNodeDone: (n) => times.set(n.id, n.elapsedMs) });
   const batches = batchesOf(out);
-  draw(batches);
+  draw(batches, [[geometryOf(out, OUTPUTS.wires), wireMaterial], [geometryOf(out, OUTPUTS.cables), cableMaterial]]);
   drawPath();
   const count = (id: string): number => batches.filter((b) => b.assetId === id).reduce((n, b) => n + b.count, 0);
   const lamps = count("head");
   const all = batches.reduce((n, b) => n + b.count, 0);
-  statTruss((all - lamps).toLocaleString());
+  statTruss((all - lamps - count("screen")).toLocaleString());
   statLamps(lamps.toLocaleString());
+  statCables(cablesOf(geometryOf(out, OUTPUTS.cables)).toLocaleString());
   let total = 0;
   for (const pass of PASSES) total += times.get(pass) ?? 0;
   statSolve(`${total.toFixed(1)} ms`);
@@ -298,6 +353,10 @@ overlay.addSlider("Branches", { min: 0, max: 0.5, step: 0.01, value: state.branc
 });
 overlay.addSlider("Lamp every", { min: 0.55, max: 3, step: 0.05, value: state.lampEvery }, (v) => {
   state.lampEvery = v;
+  recook();
+});
+overlay.addSlider("Cables", { min: 0, max: 1, step: 0.01, value: state.cables }, (v) => {
+  state.cables = v;
   recook();
 });
 overlay.addSlider("Path radius", { min: 0, max: 2.5, step: 0.1, value: state.clear }, (v) => {
@@ -325,7 +384,8 @@ overlay.addCheckbox("Beams", state.beams, (on) => {
 const statFps = overlay.addStat("FPS");
 const statTruss = overlay.addStat("Truss pieces");
 const statLamps = overlay.addStat("Lamps");
-const statSolve = overlay.addStat("Solve, four passes");
+const statCables = overlay.addStat("Cables");
+const statSolve = overlay.addStat("Solve, seven passes");
 const graphSlot = overlay.addSlot();
 attachWordmark();
 

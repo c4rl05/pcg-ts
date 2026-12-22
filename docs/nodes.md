@@ -2,7 +2,7 @@
 
 Generated from the node registry metadata (`listNodeTypes()`) by `node scripts/gen-node-reference.mjs` — do not edit by hand. The same metadata, machine-readable, is in [nodes.json](./nodes.json). For the graph JSON format and field-expression grammar see [authoring.md](./authoring.md).
 
-83 node types, grouped by `category` (node sections below are alphabetical):
+85 node types, grouped by `category` (node sections below are alphabetical):
 
 **attribute**
 
@@ -80,6 +80,8 @@ Generated from the node registry metadata (`listNodeTypes()`) by `node scripts/g
 
 - [rigAttach](#rigattach) — Joins ONE generation of pieces to the open sockets of a rig: lamps under a truss, brackets on a wall, caps on loose ends.
 - [rigGrow](#riggrow) — Grows a structure out of the pieces on `rig`: each open socket is offered pieces by the rules, one that fits is joined there, and its own sockets open in turn, until nothing more fits.
+- [rigLink](#riglink) — Runs links between pairs of pieces of a rig: cables that sag, straight braces, and closures that record a loop.
+- [rigReserve](#rigreserve) — Reserves room that later rig passes keep clear of: a stage, a doorway, a screen, the space in front of each lamp.
 
 **sampler**
 
@@ -1422,6 +1424,47 @@ Grows a structure out of the pieces on `rig`: each open socket is offered pieces
 | `maxRetreats` | i32 | `32` | 0..1048576 |  |  | The most retreats one branch may make, a branch being all that grew from one socket of an input piece. A branch that reaches it keeps what it has, and `converged` reports 0. A branch with no more room spends every one of them before it stops, so this is the price of each dead end: in a crowded hall 16 filled as much as 1024 did, and only a long way out of a narrow place needs more. |
 | `maxRetreatsTotal` | i32 | `10000` | 0..1048576 |  |  | The most retreats of the whole cook, over every branch. Reaching it ends retreating, not growth, and `converged` reports 0. |
 | `pass` | string | `"grow"` |  |  |  | What the pieces placed here carry in their `pass` column, so later rules (`from.pass`), filters and the host can tell one pass from another. |
+
+## rigLink
+
+Runs links between pairs of pieces of a rig: cables that sag, straight braces, and closures that record a loop. Each place a rule picks tries the places in reach until a link fits, and every link keeps clear of all solids, clearances, reserved volumes and other links, tested along the curve it hangs in at rest; the passes after it keep clear of the links in turn. It may touch the two pieces it is tied to, and not enter them. A LINK is a two-ended polyline on the rig's own points, kept beside the pieces: `anchor` on each vertex is where it is tied, in that piece's space, and on the primitive are linkKind, linkType, linkId, restLength and radius. The sag is not stored, because the ends may move: linkCurve in pcg-ts/rig gives a host the same curve from two ends and restLength. `curves`, built only when read, holds this node's links as polylines at rest, ready for sweepProfile. Filters on a rig drop its links unless their `topology` is "keep", and mergePoints always does. `rejects`, built only when read, has a point per refused pair with its `rule`, `reason` and what it hit; `open` counts the places a link could start from that were left without one. Each link depends on those before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.
+
+**Category:** rig
+
+**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional), `avoid` (geometry, optional)
+
+**Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry), `curves` (geometry), `rejects` (geometry), `open` (value)
+
+**Examples:** [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 1 total (`pcg graphs --node rigLink`)
+
+**Params:**
+
+| Param | Type | Default | Range | Enum | Field | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kit` | json | `""` |  |  |  | The kit the rules place pieces from: the name of one registered with registerKit, { "name", "hash" } to refuse any other version of it, or a whole kit written here, { "name", "pieces" }, which makes the graph self-contained. A name must be registered in every worker that cooks the graph too. Required. |
+| `rules` | json | `[]` |  |  |  | Each rule is an object. `from` says which sockets a link may start at (`tag`, `socket`, `piece`, `pieceTag`, `pass`, each a name or a list meaning any of them, all of which must hold) and `to` where it may end, by default the same; on rails, `at` and `toAt` list the places, as in rigGrow. A place holds one link, and only sockets still open are used. `distance` [least, most] is the metres between the two ends, and is required but for a closure. `kind` is "cable" (default), which hangs; "brace", which is straight; or "closure", which draws nothing and records that two point sockets facing each other already meet, so nothing else is offered them. `type` names it for the host in `linkType`. `slack` is how much longer than the distance a cable is, as a fraction: a number (default 0.1), [least, most] to draw between, or a field read at the first end. `radius` is in metres (default 0.02). `slope` [least, most] is degrees from level, and `facing` the most degrees between the line and each socket's own out. `perPiece` and `max` cap the links on one piece and in all; `sameRun` false refuses two ends on one straight stretch, `sameBody` false two on one body. `pick` tries the "nearest" pair first (default), the "farthest", or in "random" order; `tries` (default 16) is how many pairs a place may try. `chance` (0 to 1, or a field) is how likely a link starts from a place at all; `must` adds conditions; `name` is what rejects call it. Rules run in turn, each seeing the links of the ones before. Example, cables slung between the undersides of trusses: [{ "from": { "tag": "under" }, "at": { "every": 1 }, "distance": [2, 8], "slack": [0.05, 0.2], "sameRun": false, "perPiece": 1 }]. At least one rule is required. |
+| `must` | json | `[]` |  |  |  | Conditions every link must meet along its whole length: { rule: "inside" or "outside", region: a number or a serialized field of P }, inside being above 0 and read every 0.25 m; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from the polylines on the `avoid` pin. A rule's own `must` adds to them. Closures, which draw nothing, are not held to these. |
+| `claims` | stringList | `[]` |  |  |  | Tags of reserved volumes on the `volumes` pin this pass may build inside. Every other reserved volume is kept clear. Default none. |
+
+## rigReserve
+
+Reserves room that later rig passes keep clear of: a stage, a doorway, a screen, the space in front of each lamp. The rig goes through unchanged, and the boxes join those on `volumes`, which has to be connected on to the next pass for them to count. Boxes come from two places. Each point on `in` reserves its own bounds, turned and scaled as the point is. Each of `rules` fixes a box to every piece it picks, in the piece's own space, and the box belongs to that piece's body. A later pass may not put a solid or a link in a reserved box unless its `claims` names the box's tag; clearances may enter one. What stands there already is left as it is. 
+
+**Category:** rig
+
+**Inputs:** `rig` (geometry, optional), `bodies` (geometry, optional), `volumes` (geometry, optional), `in` (geometry, optional)
+
+**Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry)
+
+**Examples:** [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 1 total (`pcg graphs --node rigReserve`)
+
+**Params:**
+
+| Param | Type | Default | Range | Enum | Field | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tag` | string | `"reserved"` |  |  |  | The tag of the boxes reserved here, which a later pass names in `claims` to build inside them. A rule's own `tag` replaces it. |
+| `rules` | json | `[]` |  |  |  | Boxes fixed to pieces, as a list of { from?, box, tag? }: `from` picks pieces by `piece`, `pieceTag` and `pass` (each a name or a list, all of which must hold; every piece when absent), and `box` is { center, size, out?, up? } in the piece's own space. Example, 2 m kept free in front of every lamp: [{ "from": { "pieceTag": "light" }, "box": { "center": [0, 0, 1], "size": [0.5, 0.5, 2] } }]. Needs `kit` and the `rig` pin. |
+| `kit` | json | `""` |  |  |  | The kit the pieces on `rig` are from, as the other rig nodes take it. Needed only when there are `rules`. |
 
 ## runFit
 

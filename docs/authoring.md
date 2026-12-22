@@ -3937,10 +3937,10 @@ the trails come out, and what comes out is still a network.
 
 ## Rigs: structures that grow
 
-`rigGrow` and `rigAttach` join pieces from a kit into one structure: pipes,
-trusses, scaffolds, and the lamps that hang from them. Each new piece knows
-what it is joined to and is refused where it would overlap another. The two
-nodes are in `pcg-ts/rig`, and importing it registers them:
+Four nodes join pieces from a kit into one structure: pipes, trusses,
+scaffolds, the lamps that hang from them and the cables between them. Each new
+piece knows what it is joined to and is refused where it would overlap another.
+The nodes are in `pcg-ts/rig`, and importing it registers them:
 
 ```ts
 import "pcg-ts/rig";
@@ -3954,6 +3954,8 @@ library's cook workers import it already.
   pieces open, until nothing more fits.
 - `rigAttach` does one round of the same. What it places opens nothing in
   that node.
+- `rigLink` runs cables and braces between pieces that already stand.
+- `rigReserve` keeps room free: boxes that the passes after it stay out of.
 
 This graph starts from one truss section placed by hand, grows a truss that
 stays within 6 m of the origin, and hangs a lamp under each section that lies
@@ -4146,17 +4148,143 @@ each other.
 `"by": "cost"` for the sum of the pieces' costs. They count what is already in
 the rig as well.
 
-Boxes to keep clear go on the `volumes` pin, as points with `boundsMin` and
-`boundsMax`. One with a string `tag` can be opened to a pass by naming the tag
-in `claims`.
+Boxes to keep clear go on the `volumes` pin. `rigReserve` makes them.
+
+### Links: cables, braces and closures
+
+`rigLink` joins two pieces that already stand. It places no piece. It lists the
+places its rules allow, and each place tries the others in reach until a link
+fits:
+
+```json
+{
+  "nodes": [
+    { "id": "cables", "type": "rigLink",
+      "params": {
+        "rules": [
+          { "name": "slung", "from": { "socket": ["front", "back"], "pieceTag": "truss" },
+            "at": { "every": 0.6 }, "distance": [3, 8], "slack": [0.04, 0.2],
+            "radius": 0.04, "sameRun": false, "perPiece": 1, "pick": "random", "max": 18 } ] } },
+    { "id": "cableSkin", "type": "sweepProfile",
+      "params": { "profile": "circle", "radius": { "fn": "attribute", "name": "radius" } } }
+  ],
+  "connections": [
+    { "from": ["lamps", "rig"], "to": ["cables", "rig"] },
+    { "from": ["lamps", "bodies"], "to": ["cables", "bodies"] },
+    { "from": ["lamps", "volumes"], "to": ["cables", "volumes"] },
+    { "from": ["cables", "curves"], "to": ["cableSkin", "in"] }
+  ]
+}
+```
+
+These are nodes to add to a graph, not a graph. They need the `kit` param too,
+and a kit whose trusses have rails along their sides.
+`graphs/examples-truss-rig.json` is the whole thing.
+
+There are three kinds:
+
+- `"cable"` (default) hangs between its ends. `slack` is how much longer it is
+  than the distance it crosses, as a fraction: 0 is taut, and 0.1 makes a cable
+  across 5 m 5.5 m long.
+- `"brace"` is straight.
+- `"closure"` draws nothing. It records that two point sockets which face each
+  other already meet, as where a truss grows back to its own start, so that no
+  later pass offers either of them a piece.
+
+A link keeps clear of every solid, clearance, reserved box and other link,
+tested along the curve it hangs in. It may touch the two pieces it is tied to
+but not enter them. The passes after it keep clear of the link in turn, so put
+`rigLink` before `rigAttach` if the lamps should make way for the cables, and
+after it if the cables should find their way between the lamps.
+
+| Key | Meaning |
+| --- | --- |
+| `from`, `to` | the sockets a link may start at and end on, picked as in the other rules. `to` is the same as `from` unless given. Only open sockets are used, and a place holds one link. |
+| `at`, `toAt` | on rails, the places to try, as above. `toAt` is the same as `at` unless given. |
+| `distance` | `[least, most]` metres between the two ends. Required, but for a closure, where it is `[0, 0.01]`. |
+| `kind` | `"cable"`, `"brace"` or `"closure"`. |
+| `type` | a name of yours, written to `linkType`. The default is the kind. |
+| `slack` | cables: a number (default 0.1), `[least, most]` to draw between, or a field read at the first end. |
+| `radius` | metres, 0.02 by default. |
+| `facing` | the most degrees between the straight line from end to end and each socket's `out`. Below 90 keeps a link from leaving backwards through its own piece. |
+| `slope` | `[least, most]` degrees between that line and level: `[50, 90]` for a wire that lifts something. |
+| `perPiece`, `max` | the most links of this rule on one piece, and in all. |
+| `sameRun` | `false` refuses two ends on one straight stretch of pieces. |
+| `sameBody` | `false` refuses two ends on one body. Every piece is on the same body until moving joints are supported, so leave it out for now. |
+| `pick` | which end to try first: `"nearest"` (default), `"farthest"` or `"random"`. |
+| `tries` | how many ends one place may try, 16 by default. |
+| `chance` | 0 to 1, or a field: how likely a link starts from a place at all. |
+| `must` | `inside`, `outside` and `clearOfPath`, held along the whole link. |
+| `name` | what `rejects` calls the rule. |
+
+The rules run in turn, and each sees the links of the ones before it.
+
+### Links as geometry
+
+A link travels on the `rig` output as a polyline of two vertices, on the points
+of the two pieces it joins:
+
+| Attribute | Domain | Holds |
+| --- | --- | --- |
+| `anchor` | vertex | where that end is tied, in the piece's own frame |
+| `linkKind`, `linkType` | primitive | the kind, and the name the rule gave it |
+| `linkId` | primitive | two u32 values, the same from one cook to the next, as `pieceId` is |
+| `restLength` | primitive | the length of the cable, in metres |
+| `radius` | primitive | in metres |
+
+A filter drops every link by default. Set its `topology` to `"keep"`, and the
+links whose two pieces both survive stay. `mergePoints` always drops them.
+
+The polyline is a straight line even for a cable, because its ends may move. To
+draw the links, read one of these:
+
+- `curves`, an output of `rigLink`, holds the links of that node as they hang,
+  one polyline each, closures left out. `radius` is on its points as well, so
+  `sweepProfile` can take it as a field, as above.
+- `linkCurve(a, b, restLength, points)`, from `pcg-ts/rig`, returns the same
+  curve as a flat `Float32Array`. A host whose pieces move calls it each frame,
+  with each end at `P + rot * anchor`. Draw a brace as a straight line.
+
+### Reserving room
+
+`rigReserve` passes the rig through unchanged and adds boxes to `volumes`. A
+later pass puts no solid and no link in them. Clearances may enter one, and what
+stands there already is left as it is. The boxes come from two places:
+
+- Each point on the `in` pin reserves its own `boundsMin` and `boundsMax`,
+  turned and scaled as the point is: a stage, a doorway.
+- Each of `rules` fixes a box to every piece it picks, in the piece's own frame:
+  the room in front of a lamp. This one keeps 2 m clear below each lamp of the
+  kit above:
+
+```json
+{ "from": { "piece": "lamp" }, "box": { "center": [0, -1.4, 0], "size": [0.4, 2, 0.4] } }
+```
+
+`from` takes `piece`, `pieceTag` and `pass`. Rules need the `kit` param and the
+`rig` pin; points need neither.
+
+**The boxes count only for the passes that `volumes` is wired on to.** Connect
+it from `rigReserve` to the next pass, and from each pass to the one after.
+
+Every box carries a tag, from the node's `tag` param (`"reserved"` by default)
+or the rule's own. A pass that names the tag in `claims` may build in those
+boxes: reserve the view of a screen, and let only the wires that hold the screen
+claim it.
 
 ### Why nothing grew there
 
 Read the `rejects` output. It has one point per refused candidate, at the pose
 it would have had, with its `pieceType`, `parentId`, `parentSocket`, `rule`,
 `wave` and `reason`: `overlap`, `spacing`, the name of the condition, or
-`limit <tag>`. For an overlap, `hitId` and `hitKind` say what it hit. The
-output is only built when something reads it.
+`limit <tag>`. For an overlap, `hitKind` says what it hit (`piece`, `link` or
+`reserved`), and `hitId` which piece or link. The output is only built when
+something reads it.
+
+`rigLink` has a `rejects` output too, with a point halfway between the two ends
+of each pair it refused. It carries `fromId`, `fromSocket`, `toId`, `toSocket`,
+`distance`, `rule` and `reason`: `overlap`, the name of the condition, `no pair`
+(nothing in reach suited the rule), `tries` (the place ran out of them) or `max`.
 
 `open` counts the places a rule answered for that were left empty. `converged`
 is 0 when `rigGrow` was stopped by a bound (`maxPieces`, `maxWaves`,
@@ -4188,7 +4316,8 @@ wave together, so it costs per wave and not per candidate. A structure that
 branches has few waves with many sockets each. One long line has a single
 socket in each wave, and pays for the field once per piece.
 
-A piece depends on every piece placed before it, so neither node can be cooked
+A piece or a link depends on everything placed before it, so `rigGrow`,
+`rigAttach` and `rigLink` cannot be cooked
 cell by cell in a streamed level (see
 [Content that must NOT vary per cell](#content-that-must-not-vary-per-cell)). Cook a rig whole, on an
 unbounded level or one structure at a time.

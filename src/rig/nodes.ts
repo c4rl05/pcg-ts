@@ -1,5 +1,7 @@
 /**
- * `rigGrow` and `rigAttach`: the solver as two graph nodes.
+ * The rig nodes: `rigGrow` and `rigAttach`, which are the solver, `rigLink`,
+ * which runs cables between what they placed, and `rigReserve`, which keeps
+ * room free.
  *
  * One node per PASS rather than one node holding a list of them. A pass takes
  * a rig and returns a bigger one, so a later pass cannot move what an earlier
@@ -14,14 +16,23 @@ import type {
   RigGrowInputs,
   RigGrowOutputs,
   RigGrowParams as RigGrowJson,
+  RigLinkInputs,
+  RigLinkOutputs,
+  RigLinkParams as RigLinkJson,
+  RigReserveInputs,
+  RigReserveOutputs,
+  RigReserveParams as RigReserveJson,
 } from "../nodes/params.generated.js";
 import { withoutNegativeZero } from "../graph/paramValue.js";
 import { standardNode } from "../nodes/registry.js";
 import { optionalGeometry, requireGeometry } from "../nodes/util.js";
-import { noVolumes, readRig, readVolumes, staticBodies, writeRejects, writeRig } from "./columns.js";
+import { noVolumes, readRig, readVolumes, staticBodies, writeCurves, writeLinkRejects, writeLinks, writeRejects, writeRig, writeVolumes } from "./columns.js";
 import { type Kit, type KitRef, kitKey, resolveKitParam } from "./kit.js";
+import { type RigLinkMust, type RigLinkRule, compileLinkRules } from "./linkRules.js";
+import { type LinkRejects, runLinks } from "./linker.js";
 import { AvoidPaths } from "./paths.js";
-import { PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigRule, compileLimits, compileRules } from "./rules.js";
+import { type RigReserveRule, reserveByRule, reservePoints } from "./reserve.js";
+import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigRule, compileLimits, compileRules } from "./rules.js";
 import { type Rejects, Solver } from "./solver.js";
 
 const RULE_FORMAT =
@@ -113,12 +124,46 @@ type Typed<P> = Omit<P, keyof TypedJson> & TypedJson;
 export type RigGrowParams = Typed<RigGrowJson>;
 /** What `rigAttach` takes. */
 export type RigAttachParams = Typed<RigAttachJson>;
+/** What `rigLink` takes. */
+export type RigLinkParams = Omit<RigLinkJson, "kit" | "rules" | "must"> & {
+  kit: string | KitRef | Kit;
+  rules: readonly RigLinkRule[];
+  must: readonly RigLinkMust[];
+};
+/** What `rigReserve` takes. */
+export type RigReserveParams = Omit<RigReserveJson, "kit" | "rules"> & { kit: string | KitRef | Kit; rules: readonly RigReserveRule[] };
 
 interface SharedParams extends Readonly<TypedJson> {
   readonly claims: readonly string[];
   readonly maxPieces: number;
   readonly pass: string;
 }
+
+/** The paths on the `avoid` pin, when a rule keeps clear of them. */
+function readPaths(node: string, inputs: Record<string, DataCollection>, rules: readonly { readonly must: readonly CompiledMust[] }[]): AvoidPaths | undefined {
+  let reach = -1;
+  for (const r of rules) {
+    for (const m of r.must) {
+      if (m.code === PATH_RADIUS) reach = Math.max(reach, m.a);
+      // The farthest corner of the section, carried past the segment's ends.
+      if (m.code === PATH_SECTION) reach = Math.max(reach, 2 * m.halfW + m.halfH);
+    }
+  }
+  if (reach < 0) return undefined;
+  const avoid = optionalGeometry(inputs, "avoid", node);
+  if (avoid === undefined) {
+    throw new Error(`${node}: a rule has "clearOfPath", but nothing is connected to the "avoid" pin; connect the path (a polyline) there, or drop the condition`);
+  }
+  const paths = new AvoidPaths(node, avoid, reach);
+  if (paths.segments === 0 && avoid.pointCount > 0) {
+    throw new Error(`${node}: the geometry on pin "avoid" is points with no polylines, so there is no path to keep clear of; make one with pointsToPath`);
+  }
+  return paths;
+}
+
+/** Bodies and volumes a pass did not change go on as the items they came as, so what reads only them stays cached. */
+const through = (inputs: Record<string, DataCollection>, pin: "bodies" | "volumes", empty: () => ReturnType<typeof staticBodies>): DataCollection =>
+  (inputs[pin] ?? []).length > 0 ? inputs[pin] : [makeGeometryItem(empty())];
 
 function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs & { waves: DataCollection } {
   const { inputs, params, seed, readOutputs, checkCancelled } = args;
@@ -129,22 +174,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
   const rules = compileRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit), set.grows);
   const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims);
 
-  let reach = -1;
-  for (const r of rules) {
-    for (const m of r.must) {
-      if (m.code === PATH_RADIUS) reach = Math.max(reach, m.a);
-      // The farthest corner of the section, carried past the segment's ends.
-      if (m.code === PATH_SECTION) reach = Math.max(reach, 2 * m.halfW + m.halfH);
-    }
-  }
-  const avoid = optionalGeometry(inputs, "avoid", node);
-  if (reach >= 0 && avoid === undefined) {
-    throw new Error(`${node}: a rule has "clearOfPath", but nothing is connected to the "avoid" pin; connect the path (a polyline) there, or drop the condition`);
-  }
-  const paths = reach >= 0 ? new AvoidPaths(node, avoid!, reach) : undefined;
-  if (paths !== undefined && paths.segments === 0 && avoid!.pointCount > 0) {
-    throw new Error(`${node}: the geometry on pin "avoid" is points with no polylines, so there is no path to keep clear of; make one with pointsToPath`);
-  }
+  const paths = readPaths(node, inputs, rules);
 
   const explain = readOutputs === undefined || readOutputs.has("rejects");
   const rejects: Rejects | undefined = explain
@@ -159,6 +189,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     limits: compileLimits(node, params.limits, rig.table, kitKey(kit)),
     volumes,
     paths,
+    links: rig.links,
     grows: set.grows,
     maxPieces: params.maxPieces,
     maxWaves: set.maxWaves,
@@ -169,14 +200,10 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     checkCancelled,
   }).run();
 
-  // Bodies and volumes this pass did not change go on as the items they came
-  // as, so what reads only them stays cached.
-  const through = (pin: "bodies" | "volumes", empty: () => ReturnType<typeof staticBodies>): DataCollection =>
-    (inputs[pin] ?? []).length > 0 ? inputs[pin] : [makeGeometryItem(empty())];
   return {
     rig: [makeGeometryItem(writeRig(node, src, rig, placed, params.pass))],
-    bodies: through("bodies", staticBodies),
-    volumes: through("volumes", noVolumes),
+    bodies: through(inputs, "bodies", staticBodies),
+    volumes: through(inputs, "volumes", noVolumes),
     rejects: rejects === undefined ? [] : [makeGeometryItem(writeRejects(rejects, rig, volumes, rules))],
     open: [makeValueItem(result.open)],
     waves: [makeValueItem(result.waves)],
@@ -286,5 +313,127 @@ export const rigAttach = standardNode<RigAttachParams, RigAttachInputs, RigAttac
   execute: (args) => {
     const { waves: _, ...out } = solve(args, { node: "rigAttach", grows: false, maxWaves: 1, maxRetreats: 0, maxRetreatsTotal: 0 });
     return out;
+  },
+});
+
+const LINK_FORMAT =
+  "Each rule is an object. `from` says which sockets a link may start at (`tag`, `socket`, `piece`, `pieceTag`, `pass`, each a name or a list meaning any of them, all of which must hold) and `to` where it may end, by default the same; on rails, `at` and `toAt` list the places, as in rigGrow. A place holds one link, and only sockets still open are used. " +
+  "`distance` [least, most] is the metres between the two ends, and is required but for a closure. " +
+  "`kind` is \"cable\" (default), which hangs; \"brace\", which is straight; or \"closure\", which draws nothing and records that two point sockets facing each other already meet, so nothing else is offered them. `type` names it for the host in `linkType`. " +
+  "`slack` is how much longer than the distance a cable is, as a fraction: a number (default 0.1), [least, most] to draw between, or a field read at the first end. `radius` is in metres (default 0.02). " +
+  "`slope` [least, most] is degrees from level, and `facing` the most degrees between the line and each socket's own out. `perPiece` and `max` cap the links on one piece and in all; `sameRun` false refuses two ends on one straight stretch, `sameBody` false two on one body. " +
+  "`pick` tries the \"nearest\" pair first (default), the \"farthest\", or in \"random\" order; `tries` (default 16) is how many pairs a place may try. `chance` (0 to 1, or a field) is how likely a link starts from a place at all; `must` adds conditions; `name` is what rejects call it. ";
+
+/** Join pieces that already stand with cables, braces and closures. */
+export const rigLink = standardNode<RigLinkParams, RigLinkInputs, RigLinkOutputs>({
+  type: "rigLink",
+  category: "rig",
+  description:
+    "Runs links between pairs of pieces of a rig: cables that sag, straight braces, and closures that record a loop. Each place a rule picks tries the places in reach until a link fits, and every link keeps clear of all solids, clearances, reserved volumes and other links, tested along the curve it hangs in at rest; the passes after it keep clear of the links in turn. It may touch the two pieces it is tied to, and not enter them. " +
+    "A LINK is a two-ended polyline on the rig's own points, kept beside the pieces: `anchor` on each vertex is where it is tied, in that piece's space, and on the primitive are linkKind, linkType, linkId, restLength and radius. The sag is not stored, because the ends may move: linkCurve in pcg-ts/rig gives a host the same curve from two ends and restLength. `curves`, built only when read, holds this node's links as polylines at rest, ready for sweepProfile. " +
+    "Filters on a rig drop its links unless their `topology` is \"keep\", and mergePoints always does. " +
+    "`rejects`, built only when read, has a point per refused pair with its `rule`, `reason` and what it hit; `open` counts the places a link could start from that were left without one. " +
+    "Each link depends on those before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.",
+  inputs: RIG_PINS,
+  outputs: [
+    { name: "rig", kind: "geometry" },
+    { name: "bodies", kind: "geometry" },
+    { name: "volumes", kind: "geometry" },
+    { name: "curves", kind: "geometry", onDemand: true },
+    { name: "rejects", kind: "geometry", onDemand: true },
+    { name: "open", kind: "value" },
+  ],
+  params: {
+    kit: KIT,
+    rules: {
+      type: "json",
+      default: [],
+      description:
+        LINK_FORMAT +
+        'Rules run in turn, each seeing the links of the ones before. Example, cables slung between the undersides of trusses: [{ "from": { "tag": "under" }, "at": { "every": 1 }, "distance": [2, 8], "slack": [0.05, 0.2], "sameRun": false, "perPiece": 1 }]. At least one rule is required.',
+    },
+    must: {
+      type: "json",
+      default: [],
+      description:
+        'Conditions every link must meet along its whole length: { rule: "inside" or "outside", region: a number or a serialized field of P }, inside being above 0 and read every 0.25 m; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from the polylines on the `avoid` pin. A rule\'s own `must` adds to them. Closures, which draw nothing, are not held to these.',
+    },
+    claims: CLAIMS,
+  },
+  execute: ({ inputs, params, seed, readOutputs, checkCancelled }) => {
+    const node = "rigLink";
+    const src = requireGeometry(inputs, "rig", node);
+    const kit = resolveKitParam(params.kit, node);
+    const rig = readRig(node, src, kit, "");
+    const rules = compileLinkRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit));
+    const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims);
+    const reads = (pin: string): boolean => readOutputs === undefined || readOutputs.has(pin);
+    const rejects: LinkRejects | undefined = reads("rejects")
+      ? { P: [], from: [], to: [], fromSocket: [], toSocket: [], distance: [], rule: [], reason: [], hit: [], dropped: 0 }
+      : undefined;
+    const first = rig.links.count;
+    const open = runLinks({ node, seed, rig, rules, volumes, paths: readPaths(node, inputs, rules), rejects, checkCancelled });
+    return {
+      rig: [makeGeometryItem(writeLinks(node, src, rig, first))],
+      bodies: through(inputs, "bodies", staticBodies),
+      volumes: through(inputs, "volumes", noVolumes),
+      curves: reads("curves") ? [makeGeometryItem(writeCurves(rig, first))] : [],
+      rejects: rejects === undefined ? [] : [makeGeometryItem(writeLinkRejects(rejects, rig, volumes, rules.map((r) => r.name)))],
+      open: [makeValueItem(open)],
+    };
+  },
+});
+
+/** Keep room free: boxes later passes must stay out of. */
+export const rigReserve = standardNode<RigReserveParams, RigReserveInputs, RigReserveOutputs>({
+  type: "rigReserve",
+  category: "rig",
+  description:
+    "Reserves room that later rig passes keep clear of: a stage, a doorway, a screen, the space in front of each lamp. The rig goes through unchanged, and the boxes join those on `volumes`, which has to be connected on to the next pass for them to count. " +
+    "Boxes come from two places. Each point on `in` reserves its own bounds, turned and scaled as the point is. Each of `rules` fixes a box to every piece it picks, in the piece's own space, and the box belongs to that piece's body. " +
+    "A later pass may not put a solid or a link in a reserved box unless its `claims` names the box's tag; clearances may enter one. What stands there already is left as it is. ",
+  inputs: [
+    { name: "rig", kind: "geometry", optional: true },
+    { name: "bodies", kind: "geometry", optional: true },
+    { name: "volumes", kind: "geometry", optional: true },
+    { name: "in", kind: "geometry", optional: true },
+  ],
+  outputs: [
+    { name: "rig", kind: "geometry" },
+    { name: "bodies", kind: "geometry" },
+    { name: "volumes", kind: "geometry" },
+  ],
+  params: {
+    tag: {
+      type: "string",
+      default: "reserved",
+      description: "The tag of the boxes reserved here, which a later pass names in `claims` to build inside them. A rule's own `tag` replaces it.",
+    },
+    rules: {
+      type: "json",
+      default: [],
+      description:
+        'Boxes fixed to pieces, as a list of { from?, box, tag? }: `from` picks pieces by `piece`, `pieceTag` and `pass` (each a name or a list, all of which must hold; every piece when absent), and `box` is { center, size, out?, up? } in the piece\'s own space. Example, 2 m kept free in front of every lamp: [{ "from": { "pieceTag": "light" }, "box": { "center": [0, 0, 1], "size": [0.5, 0.5, 2] } }]. Needs `kit` and the `rig` pin.',
+    },
+    kit: { ...KIT, description: "The kit the pieces on `rig` are from, as the other rig nodes take it. Needed only when there are `rules`." },
+  },
+  execute: ({ inputs, params }) => {
+    const node = "rigReserve";
+    const src = optionalGeometry(inputs, "rig", node);
+    const given = optionalGeometry(inputs, "volumes", node);
+    const points = optionalGeometry(inputs, "in", node);
+    const rules = withoutNegativeZero(params.rules) as unknown;
+    if (!Array.isArray(rules)) throw new Error(`${node}: param "rules" must be a list, got ${JSON.stringify(rules)}`);
+    const added = points === undefined ? [] : reservePoints(node, points, params.tag);
+    if (rules.length > 0) {
+      if (src === undefined) throw new Error(`${node}: \`rules\` fix boxes to pieces, but nothing is connected to the "rig" pin; connect the rig, or reserve points on "in"`);
+      const kit = resolveKitParam(params.kit, node);
+      added.push(...reserveByRule(node, rules, readRig(node, src, kit, ""), kitKey(kit), params.tag));
+    }
+    return {
+      rig: inputs.rig ?? [],
+      bodies: through(inputs, "bodies", staticBodies),
+      volumes: added.length === 0 ? through(inputs, "volumes", noVolumes) : [makeGeometryItem(writeVolumes(node, given, added))],
+    };
   },
 });

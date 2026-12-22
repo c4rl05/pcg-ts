@@ -527,6 +527,8 @@ describe("category metadata", () => {
       valueConstant: "value",
       rigGrow: "rig",
       rigAttach: "rig",
+      rigLink: "rig",
+      rigReserve: "rig",
       spawnInstances: "spawn",
       dataInput: "io",
       subgraph: "composite",

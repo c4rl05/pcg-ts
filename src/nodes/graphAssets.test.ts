@@ -34,7 +34,7 @@ import { resolveExposedParam } from "./subgraphParams.js";
 // side effect that lets `deserializeGraph` resolve a `ref` by name.
 import { loadGraphs } from "../docs/graphIndex.js";
 import "../primitives/index.js";
-import "../rig/index.js";
+import { rigAttach, rigGrow, rigLink, rigReserve } from "../rig/index.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -80,6 +80,33 @@ function soleReason(found: DescribedSpawnerLike): string {
   expect(found.open).toHaveLength(1);
   return found.open[0].reason;
 }
+
+describe("describeGraphAssets: a rig", () => {
+  it("reads the pieces the passes place through a link and a reserve pass, which place none", () => {
+    const graph = new Graph(4);
+    const start = graph.add(setAttribute, { name: "pieceType", type: "string", stringValue: "foot" }, "start");
+    const grow = graph.add(rigGrow, { rules: [{ from: { tag: "end" }, place: [{ piece: "bar", socket: "a" }], else: { piece: "cap", socket: "a" } }] }, "grow");
+    const lamps = graph.add(rigAttach, { rules: [{ from: { tag: "side" }, place: [{ piece: "lamp", socket: "clamp" }] }] }, "lamps");
+    // Their rules name pieces too, but only to pick them.
+    const beams = graph.add(rigReserve, { rules: [{ from: { piece: "gone" }, box: { center: [0, 0, 1], size: [1, 1, 1] } }] }, "beams");
+    const cables = graph.add(rigLink, { rules: [{ from: { piece: "missing" }, distance: [1, 2] }] }, "cables");
+    const spawn = graph.add(spawnInstances, { assetAttr: "pieceType" }, "spawn");
+    graph.connect(start, "out", grow, "rig");
+    graph.connect(grow, "rig", lamps, "rig");
+    graph.connect(lamps, "rig", beams, "rig");
+    for (const pin of ["rig", "bodies", "volumes"] as const) graph.connect(beams, pin, cables, pin);
+    graph.connect(cables, "rig", spawn, "in");
+
+    const [found] = describeGraphAssets(graph);
+    expect(found.open).toEqual([]);
+    expect(found.ids.map((o) => `${o.id} by ${o.from === "attribute" ? o.writtenBy : o.from}`).sort()).toEqual([
+      "bar by grow",
+      "cap by grow",
+      "foot by start",
+      "lamp by lamps",
+    ]);
+  });
+});
 
 describe("describeGraphAssets: constant mode", () => {
   it("reports the node's own assetId, and carries no assetAttr key at all", () => {

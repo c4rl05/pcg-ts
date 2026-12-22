@@ -9092,6 +9092,53 @@
     },
     "examples-truss-rig.json": {
       "outputs": {
+        "cables": [
+          {
+            "kind": "geometry",
+            "tags": [],
+            "counts": {
+              "point": 3536,
+              "vertex": 17496,
+              "primitive": 5832,
+              "detail": 1
+            },
+            "attrs": {
+              "point": [
+                "P:f32x3",
+                "rot:f32x4",
+                "scale:f32x3",
+                "density:f32",
+                "boundsMin:f32x3",
+                "boundsMax:f32x3",
+                "seed:u32",
+                "radius:f32",
+                "color:f32x3",
+                "normal:f32x3",
+                "uv:f32x2"
+              ],
+              "primitive": [
+                "primtype:string",
+                "linkKind:string",
+                "linkType:string",
+                "linkId:u32x2",
+                "restLength:f32",
+                "radius:f32"
+              ]
+            },
+            "bounds": {
+              "min": [
+                -8.1174,
+                5.0479,
+                -5.4377
+              ],
+              "max": [
+                8.1193,
+                7.8233,
+                5.4364
+              ]
+            }
+          }
+        ],
         "cap": [
           {
             "kind": "geometry",
