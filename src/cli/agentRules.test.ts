@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import "../primitives/index.js";
+import "../rig/index.js";
 import { VERSION, listFieldFns, listNodeTypes, listSubgraphs } from "../index.js";
 import {
   AGENT_BLOCK_BEGIN,

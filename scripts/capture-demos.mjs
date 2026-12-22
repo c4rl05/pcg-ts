@@ -140,6 +140,7 @@ const SIZES = {
   city: { css: [1454, 783], out: [1454, 783] },
   terrain: { css: [1454, 783], out: [1454, 783] },
   planet: { css: [1454, 783], out: [1454, 783] },
+  rig: { css: [1454, 783], out: [1454, 783] },
 };
 
 /**
@@ -518,6 +519,12 @@ const DEMOS = [
     id: "planet",
     // Orbit, with the clouds parked.
     path: "demos/planet/?still",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
+    id: "rig",
+    // `?still` stops the turntable and the lamps' chase.
+    path: "demos/rig/?still",
     ready: () => document.body.dataset.ready === "1",
   },
 ];

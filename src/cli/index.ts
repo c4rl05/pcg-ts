@@ -23,6 +23,8 @@
 // unreachable in the same package. It is imported here, at the single CLI
 // entry, rather than per command, so no command can be added that forgets.
 import "../primitives/index.js";
+// And the rig nodes, which register the same way behind their own subpath.
+import "../rig/index.js";
 import { suggestNames } from "../diagnostics/didYouMean.js";
 import { type Diagnostic, VERSION, diagnosticsOf } from "../index.js";
 import {

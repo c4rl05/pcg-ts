@@ -71,6 +71,7 @@ import { agentRulesData, renderAgentBlock, renderLlmsIndex } from "../src/cli/ag
 import { COMMANDS } from "../src/cli/commands.js";
 import { VERSION } from "../src/index.js";
 import "../src/primitives/index.js";
+import "../src/rig/index.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
@@ -144,6 +145,7 @@ const MODULE_SCOPE_EFFECT: readonly RegExp[] = [
 const REGISTERS_ON_IMPORT: ReadonlyArray<readonly [subpath: string, why: string]> = [
   [".", "bare-imports a chunk, and pulls the field-grammar registrations transitively"],
   ["./primitives", "the whole point of the subpath: importing it registers every primitive"],
+  ["./rig", "importing it registers rigGrow and rigAttach"],
   ["./gpu", "module-scope HANDLERS.set(...) in src/gpu/compile.ts lower the field grammar"],
   ["./cli", 'imports "../primitives/index.js" for effect, to fill the registry `pcg run` reads'],
   ["./worker", "bare-imports the chunks the pool's host shares"],
@@ -202,6 +204,7 @@ describe("package.json sideEffects", () => {
       "./src/nodes/serialize.ts",
       "./src/fields/fieldJson.ts",
       "./src/primitives/index.ts",
+      "./src/rig/index.ts",
       "./src/gpu/compile.ts",
       "./shared/assets.ts",
       "./demos/racetrack/graph.ts",

@@ -19,6 +19,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import "../primitives/index.js";
+import "../rig/index.js";
 import { type Diagnostic, isDiagnostic } from "../diagnostics/index.js";
 import { suggestNames } from "../diagnostics/didYouMean.js";
 import { FieldJsonError, fieldFromJson } from "../fields/fieldJson.js";

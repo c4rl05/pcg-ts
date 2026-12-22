@@ -18,8 +18,13 @@
  * using it below, so no tree shaker drops the import — turns that
  * ordering into symbol edges, which code splitting does preserve. Any
  * top-level code that needs standard node types resolvable (today: the
- * primitive registrations in `src/primitives/index.ts`) must call
+ * primitive registrations in `src/primitives/index.ts`, and `src/rig`, whose
+ * nodes sit among standard ones) must call
  * {@link ensureStandardNodesRegistered} first.
+ *
+ * It covers the two standard nodes outside this folder as well. They were
+ * missing until adding the `pcg-ts/rig` entry changed the order of the
+ * chunks, and `pcg-ts/primitives` alone then failed on `spawnInstances`.
  */
 import { setAttribute } from "./attributes.js";
 import { voronoiCells } from "./cells.js";
@@ -51,10 +56,16 @@ import { quotaRebalance } from "./quotas.js";
 import { packBricks } from "./bricks.js";
 import { polygonBoolean } from "./polygons.js";
 import { segmentCrossings } from "./crossings.js";
+import { pathShift } from "./pathShift.js";
+import { pointScatterOnPath } from "./pointScatterOnPath.js";
+import { transferAlongPath } from "./transferAlongPath.js";
+import { transferByIndex } from "./transferByIndex.js";
+import { dataInput } from "../runtime/dataInput.js";
+import { spawnInstances } from "../spawn/spawnNode.js";
 
 /**
- * One value per standard-node module. Keep this list in sync with the
- * module list in `./index.ts`: a module missing here can legally be
+ * One value per standard-node module, which `registerAll.test.ts` checks
+ * against the files that register one: a module missing here can legally be
  * evaluated *after* the caller, resurrecting the ordering bug for the
  * node types it defines.
  */
@@ -89,6 +100,12 @@ const MODULE_WITNESSES: readonly { readonly type: string }[] = [
   packBricks, // bricks.ts
   polygonBoolean, // polygons.ts
   segmentCrossings, // crossings.ts
+  pathShift, // pathShift.ts
+  pointScatterOnPath, // pointScatterOnPath.ts
+  transferAlongPath, // transferAlongPath.ts
+  transferByIndex, // transferByIndex.ts
+  dataInput, // runtime/dataInput.ts
+  spawnInstances, // spawn/spawnNode.ts
 ];
 
 /**

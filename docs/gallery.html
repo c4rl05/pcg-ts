@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
 <title>PCG-TS — the graph corpus</title>
-<meta name="description" content="Every graph in the PCG-TS corpus, cooked in the editor: 110 files, 90 basics, 12 examples, 8 pipeline." />
+<meta name="description" content="Every graph in the PCG-TS corpus, cooked in the editor: 111 files, 90 basics, 13 examples, 8 pipeline." />
 <link rel="icon" href="./icon.svg" type="image/svg+xml" />
 </head>
 <body>
@@ -516,8 +516,8 @@ body:has(.shell) .grid-guide .wrap { max-width: 1180px; }
 <header class="page-head">
   <div class="wrap">
     <p class="eyebrow">Corpus</p>
-    <h1>110 graphs, every one a file you can cook</h1>
-    <p class="lead">Every graph in <code>graphs/</code>, cooked in the editor and shot from the frame it draws into. <strong>90 basics, 12 examples, 8 pipeline.</strong> Each file teaches one thing and cooks from JSON alone — <code>pcg cook graphs/&lt;name&gt;.json</code> reproduces what you see here from the seed the file carries, on any machine and in any cook order.</p>
+    <h1>111 graphs, every one a file you can cook</h1>
+    <p class="lead">Every graph in <code>graphs/</code>, cooked in the editor and shot from the frame it draws into. <strong>90 basics, 13 examples, 8 pipeline.</strong> Each file teaches one thing and cooks from JSON alone — <code>pcg cook graphs/&lt;name&gt;.json</code> reproduces what you see here from the seed the file carries, on any machine and in any cook order.</p>
     <p class="sub">Hover a card for the node graph behind the frame. Click to open it in the <a href="./editor/">editor</a> and change it live. The files themselves are in <a href="https://github.com/C4RL05/pcg-ts/tree/main/graphs">graphs/</a>; the same index in prose is <a href="./graphs.md">graphs.md</a>.</p>
   </div>
 </header>
@@ -533,7 +533,7 @@ body:has(.shell) .grid-guide .wrap { max-width: 1180px; }
         <button type="button" data-family="pipeline" aria-pressed="false">pipeline</button>
       </div>
       <label class="switch"><input type="checkbox" id="graphs-on"> node graphs</label>
-      <span class="count" id="count" aria-live="polite">110 graphs</span>
+      <span class="count" id="count" aria-live="polite">111 graphs</span>
     </div>
   </div>
 </div>
@@ -636,7 +636,7 @@ body:has(.shell) .grid-guide .wrap { max-width: 1180px; }
     </div>
   </section>
   <section class="family" id="family-examples">
-    <p class="eyebrow">examples · 12 graphs</p>
+    <p class="eyebrow">examples · 13 graphs</p>
     <p class="blurb">Whole scenes rather than single ideas — each one exists because something in the library only shows up at that size.</p>
     <div class="grid">
       <a class="tile" id="examples-archipelago" href="./editor/?graph=examples-archipelago" data-family="examples" data-find="examples-archipelago an archipelago with forests, towns and roads examples terrain island scatter network spawner"><span class="frame"><img class="scene" src="./gallery/examples-archipelago.webp" width="720" height="480" loading="lazy" decoding="async" alt="examples-archipelago cooked in the editor: An archipelago with forests, towns and roads — 40,401 points, 2,915 instances"><img class="graph" src="./gallery/examples-archipelago.graph.webp" width="720" height="480" loading="lazy" decoding="async" alt=""></span><span class="meta"><b>examples-archipelago</b><span class="what">An archipelago with forests, towns and roads</span><span class="facts">34 nodes · 40,401 pts · 2,915 inst</span></span></a>
@@ -651,6 +651,7 @@ body:has(.shell) .grid-guide .wrap { max-width: 1180px; }
       <a class="tile" id="examples-riverbank" href="./editor/?graph=examples-riverbank" data-family="examples" data-find="examples-riverbank riverbank river scatter distance-falloff path spawn"><span class="frame"><img class="scene" src="./gallery/examples-riverbank.webp" width="720" height="480" loading="lazy" decoding="async" alt="examples-riverbank cooked in the editor: Riverbank — 673 points, 1,502 instances"><img class="graph" src="./gallery/examples-riverbank.graph.webp" width="720" height="480" loading="lazy" decoding="async" alt=""></span><span class="meta"><b>examples-riverbank</b><span class="what">Riverbank</span><span class="facts">18 nodes · 673 pts · 1,502 inst</span></span></a>
       <a class="tile" id="examples-streamed-terrain" href="./editor/?graph=examples-streamed-terrain" data-family="examples" data-find="examples-streamed-terrain one cell of a streamed world, halo and all examples world streaming halo determinism"><span class="frame"><img class="scene" src="./gallery/examples-streamed-terrain.webp" width="720" height="480" loading="lazy" decoding="async" alt="examples-streamed-terrain cooked in the editor: One cell of a streamed world, halo and all — 1,742 points"><img class="graph" src="./gallery/examples-streamed-terrain.graph.webp" width="720" height="480" loading="lazy" decoding="async" alt=""></span><span class="meta"><b>examples-streamed-terrain</b><span class="what">One cell of a streamed world, halo and all</span><span class="facts">7 nodes · 1,742 pts</span></span></a>
       <a class="tile" id="examples-tree" href="./editor/?graph=examples-tree" data-family="examples" data-find="examples-tree grow a tree by rewriting a point cloud examples growth repeat paths"><span class="frame"><img class="scene" src="./gallery/examples-tree.webp" width="720" height="480" loading="lazy" decoding="async" alt="examples-tree cooked in the editor: Grow a tree by rewriting a point cloud — 4,213 points"><img class="graph" src="./gallery/examples-tree.graph.webp" width="720" height="480" loading="lazy" decoding="async" alt=""></span><span class="meta"><b>examples-tree</b><span class="what">Grow a tree by rewriting a point cloud</span><span class="facts">12 nodes · 4,213 pts · 1,040 prims</span></span></a>
+      <a class="tile" id="examples-truss-rig" href="./editor/?graph=examples-truss-rig" data-family="examples" data-find="examples-truss-rig grow a truss rig and hang the lamps examples rig growth json instancing"><span class="frame"><img class="scene" src="./gallery/examples-truss-rig.webp" width="720" height="480" loading="lazy" decoding="async" alt="examples-truss-rig cooked in the editor: Grow a truss rig and hang the lamps — 1,968 points, 292 instances"><img class="graph" src="./gallery/examples-truss-rig.graph.webp" width="720" height="480" loading="lazy" decoding="async" alt=""></span><span class="meta"><b>examples-truss-rig</b><span class="what">Grow a truss rig and hang the lamps</span><span class="facts">20 nodes · 1,968 pts · 292 inst</span></span></a>
     </div>
   </section>
   <section class="family" id="family-pipeline">
@@ -673,7 +674,7 @@ body:has(.shell) .grid-guide .wrap { max-width: 1180px; }
 <footer>
   <div class="wrap">
     <span>PCG-TS v0.19.0</span>
-    <span>110 graphs</span>
+    <span>111 graphs</span>
     <a href="./index.html">home</a>
     <a href="./manual.html">user manual</a>
     <a href="https://github.com/C4RL05/pcg-ts">github.com/C4RL05/pcg-ts</a>

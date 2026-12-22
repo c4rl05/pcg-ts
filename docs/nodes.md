@@ -2,7 +2,7 @@
 
 Generated from the node registry metadata (`listNodeTypes()`) by `node scripts/gen-node-reference.mjs` — do not edit by hand. The same metadata, machine-readable, is in [nodes.json](./nodes.json). For the graph JSON format and field-expression grammar see [authoring.md](./authoring.md).
 
-81 node types, grouped by `category` (node sections below are alphabetical):
+83 node types, grouped by `category` (node sections below are alphabetical):
 
 **attribute**
 
@@ -75,6 +75,11 @@ Generated from the node registry metadata (`listNodeTypes()`) by `node scripts/g
 - [transformBox](#transformbox) — SCALES every cell's box ABOUT A PIVOT and then MOVES it — the transform of a modelling package applied to geometry that is a box, and the way a set of boxes goes from one coordinate system to another: a lattice of whole studs and plates to units, an assembly centred on its lot, a piece shrunk about its own centre.
 - [transformPoints](#transformpoints) — Transforms every point: P' = R * (scale * P) + translate, with R from rotateEuler (degrees, extrinsic XYZ order — world X applied first, then world Y, then world Z; equivalent to intrinsic ZYX, three.js Euler order 'ZYX').
 - [voronoiCells](#voronoicells) — Turns a point cloud into its VORONOI DIAGRAM: one closed `polyline` primitive per site, bounding the ground that site is nearer to than any other.
+
+**rig**
+
+- [rigAttach](#rigattach) — Joins ONE generation of pieces to the open sockets of a rig: lamps under a truss, brackets on a wall, caps on loose ends.
+- [rigGrow](#riggrow) — Grows a structure out of the pieces on `rig`: each open socket is offered pieces by the rules, one that fits is joined there, and its own sockets open in turn, until nothing more fits.
 
 **sampler**
 
@@ -258,7 +263,7 @@ TURNS every cell's box into MESH FACES, built where the box is: the step from a 
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-split-box.json](../graphs/basics-split-box.json), [basics-claim-a-wall.json](../graphs/basics-claim-a-wall.json), [basics-apply-rules.json](../graphs/basics-apply-rules.json) — 5 total (`pcg graphs --node boxesToMesh`)
+**Examples:** [basics-split-box.json](../graphs/basics-split-box.json), [basics-claim-a-wall.json](../graphs/basics-claim-a-wall.json), [basics-apply-rules.json](../graphs/basics-apply-rules.json) — 6 total (`pcg graphs --node boxesToMesh`)
 
 **Params:**
 
@@ -519,7 +524,7 @@ Keeps WHOLE PRIMITIVES whose named PRIMITIVE attribute satisfies a comparison, a
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-filter-primitives-by-attribute.json](../graphs/basics-filter-primitives-by-attribute.json), [examples-rig.json](../graphs/examples-rig.json) — 2 total (`pcg graphs --node filterPrimitivesByAttribute`)
+**Examples:** [basics-filter-primitives-by-attribute.json](../graphs/basics-filter-primitives-by-attribute.json), [examples-truss-rig.json](../graphs/examples-truss-rig.json), [examples-rig.json](../graphs/examples-rig.json) — 3 total (`pcg graphs --node filterPrimitivesByAttribute`)
 
 **Params:**
 
@@ -730,7 +735,7 @@ Sets the standard rot point attribute (f32 tuple 4 quaternion, [x, y, z, w]) so 
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-orient-along-vector.json](../graphs/basics-orient-along-vector.json), [basics-orient-along-path.json](../graphs/basics-orient-along-path.json), [basics-where-bars-cross.json](../graphs/basics-where-bars-cross.json) — 13 total (`pcg graphs --node orientAlongVector`)
+**Examples:** [basics-orient-along-vector.json](../graphs/basics-orient-along-vector.json), [basics-orient-along-path.json](../graphs/basics-orient-along-path.json), [basics-where-bars-cross.json](../graphs/basics-where-bars-cross.json) — 14 total (`pcg graphs --node orientAlongVector`)
 
 **Params:**
 
@@ -1077,7 +1082,7 @@ Creates one point per [x, y, z] triple in `positions`, in list order, and writes
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-a-table-of-points.json](../graphs/basics-a-table-of-points.json), [basics-pack-bricks.json](../graphs/basics-pack-bricks.json), [basics-cells-to-instances.json](../graphs/basics-cells-to-instances.json) — 3 total (`pcg graphs --node pointList`)
+**Examples:** [basics-a-table-of-points.json](../graphs/basics-a-table-of-points.json), [basics-pack-bricks.json](../graphs/basics-pack-bricks.json), [basics-cells-to-instances.json](../graphs/basics-cells-to-instances.json) — 4 total (`pcg graphs --node pointList`)
 
 **Params:**
 
@@ -1186,7 +1191,7 @@ Turns a point cloud into one or more paths by building `polyline` primitives ove
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-points-to-path.json](../graphs/basics-points-to-path.json), [basics-path-resample.json](../graphs/basics-path-resample.json), [basics-paths-by-group.json](../graphs/basics-paths-by-group.json) — 27 total (`pcg graphs --node pointsToPath`)
+**Examples:** [basics-points-to-path.json](../graphs/basics-points-to-path.json), [basics-path-resample.json](../graphs/basics-path-resample.json), [basics-paths-by-group.json](../graphs/basics-paths-by-group.json) — 28 total (`pcg graphs --node pointsToPath`)
 
 **Params:**
 
@@ -1248,7 +1253,7 @@ Moves an attribute between domains using the geometry's topology, creating or ov
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-promote-attribute.json](../graphs/basics-promote-attribute.json), [basics-runs-along-a-path.json](../graphs/basics-runs-along-a-path.json), [basics-density-along-a-path.json](../graphs/basics-density-along-a-path.json) — 7 total (`pcg graphs --node promoteAttribute`)
+**Examples:** [basics-promote-attribute.json](../graphs/basics-promote-attribute.json), [basics-runs-along-a-path.json](../graphs/basics-runs-along-a-path.json), [basics-density-along-a-path.json](../graphs/basics-density-along-a-path.json) — 8 total (`pcg graphs --node promoteAttribute`)
 
 **Params:**
 
@@ -1367,6 +1372,57 @@ Composite node that cooks an inner graph REPEATEDLY, feeding each round's output
 | `maxRounds` | u32 | `12` | 1..1024 |  |  | Hard ceiling on how many times the body cooks. Reaching it WITHOUT the settle signal going to zero is not an error and is not silent: the loop stops, "rounds" reports this number and "converged" reports false, so a host or a downstream branch can tell a settled result from a truncated one. This is a budget, not a target — a body with a fixed point normally reaches it in a handful of rounds, and a body that reliably needs the whole ceiling is telling you it has no fixed point (the usual cause being a seed that varies per round, which this node deliberately does not do; see the node description). Raising it is the wrong first response to a false `converged`: find out whether the body is converging slowly or not at all, because those need opposite fixes. Minimum 1 — one round means cook the body exactly once and report whether that one round settled, which is a legitimate way to ASK the question without paying for the loop. |
 | `settleAttr` | string | `"moves"` |  |  |  | Name of the DETAIL-domain attribute the body writes to say whether anything still changed. Read after every round from every geometry item on the carry output: all zero means settled (stop, and that round counts), anything else means loop. The detail domain is used because it is the one domain that holds exactly one value per geometry, and because a subgraph wrapper has no non-geometry output pin a scalar could ride out on — attributeReduce is what normally writes it (mode 'count' over a filtered cloud, or 'sum' of a per-point moved flag). The attribute MUST exist on the carry geometry every round: an absent one is refused by name rather than treated as zero, because treating it as zero turns a typo here, or a body that never wired the reduction, into 'converged on round one' — a wrong answer that cooks cleanly and saves cleanly. A tuple attribute settles only when every component is zero, and NaN never settles (so unmeasurable data runs the budget out and reports converged false, instead of stopping on garbage). |
 
+## rigAttach
+
+Joins ONE generation of pieces to the open sockets of a rig: lamps under a truss, brackets on a wall, caps on loose ends. What it places opens nothing in this node; for pieces that go on growing, use rigGrow, whose rules these are. THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr "pieceType" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. `bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. `group` numbers the rows it makes, on from the numbers already in the rig, a row being the pieces along one side of one straight stretch however many sections that is, and `groupIndex` counts along each. `open` counts the places a rule answered for that were left empty, and `converged` is 0 only when maxPieces stopped it. Each piece depends on those placed before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.
+
+**Category:** rig
+
+**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional), `avoid` (geometry, optional)
+
+**Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry), `rejects` (geometry), `open` (value), `converged` (value)
+
+**Examples:** [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 1 total (`pcg graphs --node rigAttach`)
+
+**Params:**
+
+| Param | Type | Default | Range | Enum | Field | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kit` | json | `""` |  |  |  | The kit the rules place pieces from: the name of one registered with registerKit, { "name", "hash" } to refuse any other version of it, or a whole kit written here, { "name", "pieces" }, which makes the graph self-contained. A name must be registered in every worker that cooks the graph too. Required. |
+| `rules` | json | `[]` |  |  |  | Each rule is an object. `from` says which open sockets it answers for: `tag` (the socket's), `socket` (its id), `piece`, `pieceTag` and `pass`, each a name or a list meaning any of them, all of which must hold; the FIRST rule that matches a socket has it. `place` lists what it offers: `{ piece, socket, turns?, weight? }`, where `socket` is the offered piece's own point socket that meets the open one, `turns` are degrees about the join (default [0]; each turn is a candidate, quarter turns exact) and `weight` (default 1) is its share of the draw, split over its turns. `else` is one option tried when nothing in `place` fits. On a RAIL, `at` says where to try: `{ every: metres }`, `{ count: n }` spread evenly (default 1, the middle), `{ random: n }`, or a list of metres from the rail's start. `chance` (0 to 1) is how likely a place is used at all; `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root its pieces may be; `pick` "best" takes the heaviest that fits instead of drawing; `shareClearance` lets its pieces' clearances overlap other clearances; `name` is what rejects call it. `weight` and `chance` also take a FIELD in its serialized form, read at the open socket: P, rot, seed, depth, along and socketAt. `must` lists conditions, as the node's own `must` does; `retreat` belongs to rigGrow. Example, a lamp each metre under every truss that lies level: [{ "from": { "tag": "chord" }, "at": { "every": 1 }, "place": [{ "piece": "lamp", "socket": "clamp" }], "must": [{ "rule": "upright" }] }]. At least one rule is required. |
+| `must` | json | `[]` |  |  |  | Conditions a piece must meet, as objects: { rule: "upright", within: degrees (default 5), axis: the piece's own up (default [0, 1, 0]) }; { rule: "inside" or "outside", region: a number or a serialized field of P }, inside being above 0, sampled at the 8 corners and the centre of the piece's box, so something thinner than a piece can slip between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from the polylines on the `avoid` pin; { rule: "minDistance", tag, distance } from every piece with the tag, origin to origin; { rule: "maxRun", tag, metres } of structure since the last piece with the tag, or the root. These hold for every rule of the node; a rule's own `must` adds to them. That no piece may overlap another is always checked and is not written here. |
+| `limits` | json | `[]` |  |  |  | Budgets, checked as each piece is placed: a list of { tag?, max, by? }. It counts the pieces with that tag (every piece when there is no tag), the ones already in the rig included; `by` is "count" (default) or "cost", the sum of the pieces' own cost. |
+| `claims` | stringList | `[]` |  |  |  | Tags of reserved volumes on the `volumes` pin this pass may build inside. Every other reserved volume is kept clear. Default none. |
+| `maxPieces` | i32 | `20000` | 1..1048576 |  |  | The most pieces this pass may place. Reaching it stops the pass and `converged` reports 0; it is the guard on rules that never end, so use `limits` for a budget you mean. |
+| `pass` | string | `"attach"` |  |  |  | What the pieces placed here carry in their `pass` column, so later rules (`from.pass`), filters and the host can tell one pass from another. |
+
+## rigGrow
+
+Grows a structure out of the pieces on `rig`: each open socket is offered pieces by the rules, one that fits is joined there, and its own sockets open in turn, until nothing more fits. This is the node for pipes, trusses, scaffolds and branches; for one layer onto what exists (lamps along a truss), use rigAttach. Growth runs in WAVES: every socket open when a wave starts is decided in it, by priority and then by id, each seeing all that was placed before it; what a wave opens waits for the next. THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr "pieceType" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. `bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. WHEN NOTHING FITS a socket takes the rule's `else`, or stays open, or, with `retreat: n`, the last n pieces of that branch are undone and grown another way, which is how a pipe finds its way out of a corner. `converged` is 1 when growth ended by itself, and 0 when maxPieces, maxWaves or a retreat bound stopped it or a retreating branch ran out of ways; `open` counts the places a rule answered for that were left empty, `waves` the waves run. SPEED: a field in a rule is evaluated once a wave over the whole wave, so its cost is per wave and not per candidate, and one long line, whose waves hold a single socket, pays it once a piece. Growth depends on everything grown before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.
+
+**Category:** rig
+
+**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional), `avoid` (geometry, optional)
+
+**Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry), `rejects` (geometry), `open` (value), `waves` (value), `converged` (value)
+
+**Examples:** [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 1 total (`pcg graphs --node rigGrow`)
+
+**Params:**
+
+| Param | Type | Default | Range | Enum | Field | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kit` | json | `""` |  |  |  | The kit the rules place pieces from: the name of one registered with registerKit, { "name", "hash" } to refuse any other version of it, or a whole kit written here, { "name", "pieces" }, which makes the graph self-contained. A name must be registered in every worker that cooks the graph too. Required. |
+| `rules` | json | `[]` |  |  |  | Each rule is an object. `from` says which open sockets it answers for: `tag` (the socket's), `socket` (its id), `piece`, `pieceTag` and `pass`, each a name or a list meaning any of them, all of which must hold; the FIRST rule that matches a socket has it. `place` lists what it offers: `{ piece, socket, turns?, weight? }`, where `socket` is the offered piece's own point socket that meets the open one, `turns` are degrees about the join (default [0]; each turn is a candidate, quarter turns exact) and `weight` (default 1) is its share of the draw, split over its turns. `else` is one option tried when nothing in `place` fits. On a RAIL, `at` says where to try: `{ every: metres }`, `{ count: n }` spread evenly (default 1, the middle), `{ random: n }`, or a list of metres from the rail's start. `chance` (0 to 1) is how likely a place is used at all; `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root its pieces may be; `pick` "best" takes the heaviest that fits instead of drawing; `shareClearance` lets its pieces' clearances overlap other clearances; `name` is what rejects call it. `weight` and `chance` also take a FIELD in its serialized form, read at the open socket: P, rot, seed, depth, along and socketAt. `retreat` (default 0) is how many pieces back to undo when nothing fits: 1 tries every way on in turn, and more leaves a long dead end sooner but can step over the only exit. `must` lists conditions, as the node's own `must` does. Example: [{ "from": { "tag": "end" }, "place": [{ "piece": "section", "socket": "a", "weight": 6 }, { "piece": "corner", "socket": "a", "turns": [0, 90, 180, 270], "weight": 2 }], "maxDepth": 40 }]. At least one rule is required. |
+| `must` | json | `[]` |  |  |  | Conditions a piece must meet, as objects: { rule: "upright", within: degrees (default 5), axis: the piece's own up (default [0, 1, 0]) }; { rule: "inside" or "outside", region: a number or a serialized field of P }, inside being above 0, sampled at the 8 corners and the centre of the piece's box, so something thinner than a piece can slip between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from the polylines on the `avoid` pin; { rule: "minDistance", tag, distance } from every piece with the tag, origin to origin; { rule: "maxRun", tag, metres } of structure since the last piece with the tag, or the root. These hold for every rule of the node; a rule's own `must` adds to them. That no piece may overlap another is always checked and is not written here. |
+| `limits` | json | `[]` |  |  |  | Budgets, checked as each piece is placed: a list of { tag?, max, by? }. It counts the pieces with that tag (every piece when there is no tag), the ones already in the rig included; `by` is "count" (default) or "cost", the sum of the pieces' own cost. |
+| `claims` | stringList | `[]` |  |  |  | Tags of reserved volumes on the `volumes` pin this pass may build inside. Every other reserved volume is kept clear. Default none. |
+| `maxPieces` | i32 | `20000` | 1..1048576 |  |  | The most pieces this pass may place. Reaching it stops the pass and `converged` reports 0; it is the guard on rules that never end, so use `limits` for a budget you mean. |
+| `maxWaves` | i32 | `10000` | 1..1048576 |  |  | The most waves to run, which bounds how many joins long a branch can get. Reaching it ends growth and `converged` reports 0. |
+| `maxRetreats` | i32 | `32` | 0..1048576 |  |  | The most retreats one branch may make, a branch being all that grew from one socket of an input piece. A branch that reaches it keeps what it has, and `converged` reports 0. A branch with no more room spends every one of them before it stops, so this is the price of each dead end: in a crowded hall 16 filled as much as 1024 did, and only a long way out of a narrow place needs more. |
+| `maxRetreatsTotal` | i32 | `10000` | 0..1048576 |  |  | The most retreats of the whole cook, over every branch. Reaching it ends retreating, not growth, and `converged` reports 0. |
+| `pass` | string | `"grow"` |  |  |  | What the pieces placed here carry in their `pass` column, so later rules (`from.pass`), filters and the host can tell one pass from another. |
+
 ## runFit
 
 Cuts every polyline into RUNS at along-arc GAPS, least-squares fits a numeric point attribute against arc position WITHIN each run, and writes the fit back onto every point of the run it belongs to. This is the node that turns 'those things line up' into numbers a filter can act on: a slope (how fast the value drifts per unit of arc), a worst-case residual (how far the furthest member sits off the fitted line) and a span (how much arc the run covers). Detection is the first use and CONSTRUCTION is the second — a run detected here has a start and a span, which are exactly what arcTile lays a repeated piece over, and the default names line up on purpose (`runStart`, `runSpan`). WHY A NODE AND NOT A FIELD: a gap is a fact about two points at once, and a field resolves each element from that element alone, so neither the grouping nor the fit has any formulation in the grammar. pathRuns cuts runs too, but at points something already FLAGGED — and nothing flags a barrier: what separates one row of posts from the next is empty arc, which is the thing no upstream column knows. IT FITS AGAINST RUN-LOCAL ARC, NOT THE PATH'S, and that is a numerical decision worth stating because it is invisible when it goes wrong. A least-squares fit only ever uses `s - mean(s)`, so fitting an O(1) quantity against an O(300) lap coordinate subtracts away every leading digit it was written with: in f64 that costs about four of seventeen digits and nobody notices, but in f32 there are seven digits and the spacing at 300 is ~3e-5, so a 40-unit run keeps about two digits of deviation — against divergence thresholds that live in the third. The detector would be reading its own quantisation. Subtracting the run's own start first is THE SAME LINE THROUGH THE SAME POINTS (a fit is translation-invariant in the abscissa; slope and residual are unchanged) computed where the numbers are small, so the fit is exactly translation-invariant here rather than approximately. It is also what makes the degenerate-run guard a plain `den > 0` rather than an epsilon: at lap arc those squared deviations were pure cancellation of the same order as any epsilon anyone would pick. THE FIT LANDS ON THE POINT DOMAIN, REPEATED ACROSS EACH RUN, and the alternative was considered and refused. A run is NOT a primitive — one path holds many runs, so the primitive domain has no element to hold one — and giving each run a primitive would mean re-topologising the path into fragments, which destroys the path to describe it. Repeated per point is also the shape the answer is USED in: every consumer is a per-point decision ('drop the middle member of every straight run longer than 4 units', filterByExpression), and a per-point decision needs the run's verdict AT the point. THE RESIDUAL IS THE WORST MEMBER, not an RMS: the rule these exist to serve is 'no member sits further than X off the line', and an RMS lets one outlier hide behind five good members, which is precisely the case that reads as a line to a human eye and passes as scatter to a mean. THE SEAM IS NOT A BREAK unless a gap makes it one. On a CLOSED path with `wrap` on, the walk starts at the first REAL break rather than at vertex zero, so a run straddling the start/finish line stays one run — the same rotation, the same fallback and the same reasoning as pathRuns, because a lap is the case this keeps meeting and one node disagreeing about where a lap begins is a bug nobody sees. A closed path with wrap on and NO gap anywhere is one cyclic run with nowhere to begin, so the seam stands in and the result is what `wrap` off gives. On an OPEN path `wrap` does nothing. TWO-POINT RUNS FIT EXACTLY AND REPORT A ZERO RESIDUAL (or the rounding noise left of one, ~1e-16 of the values' own size), which is the mistake this node most wants you to avoid: a line through two points is always perfect, so 'straight' is only evidence above three, and `countAttr` exists to be filtered on. Compare residuals against a threshold rather than against zero for the same reason every float is. NaN VALUES ARE EXCLUDED FROM THE FIT but stay members of their run (they hold their place along the arc; dropping them would join the two runs they separate), so `countAttr` reports what the line was actually fitted to. A NaN or infinite ARC is refused outright, naming the point — a point with no place along the path cannot be assigned to a run at all, and silently dropping it would merge its neighbours. Points in no polyline keep the defaults (-1 for the id and index, 0 elsewhere), and a point in several polylines takes the last in primitive order, both matching pathScan and pathRuns. TOPOLOGY SURVIVES: this node removes no points, so a path arrives a path and leaves a path — unlike anything downstream that can drop a point (filterByDensity, filterByBounds, filterByAttribute, filterByExpression, selfPrune, partitionByAttribute, mergePoints), which rebuilds the point domain and takes the primitives with it. It emits no points either, so it needs no ceiling: the output is exactly as big as the input.
@@ -1474,7 +1530,7 @@ Creates or overwrites an attribute on the chosen domain. Numeric types fill from
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-attribute-from-noise.json](../graphs/basics-attribute-from-noise.json), [basics-mask-by-species.json](../graphs/basics-mask-by-species.json), [basics-attribute-remap.json](../graphs/basics-attribute-remap.json) — 73 total (`pcg graphs --node setAttribute`)
+**Examples:** [basics-attribute-from-noise.json](../graphs/basics-attribute-from-noise.json), [basics-mask-by-species.json](../graphs/basics-mask-by-species.json), [basics-attribute-remap.json](../graphs/basics-attribute-remap.json) — 74 total (`pcg graphs --node setAttribute`)
 
 **Params:**
 
@@ -1572,7 +1628,7 @@ Spawner terminal: converts the input point cloud into render-agnostic instance b
 
 **Outputs:** `instances` (instances), `points` (geometry)
 
-**Examples:** [basics-spawn-instances.json](../graphs/basics-spawn-instances.json), [basics-props-along-a-path.json](../graphs/basics-props-along-a-path.json), [basics-radial-on-curve.json](../graphs/basics-radial-on-curve.json) — 31 total (`pcg graphs --node spawnInstances`)
+**Examples:** [basics-spawn-instances.json](../graphs/basics-spawn-instances.json), [basics-props-along-a-path.json](../graphs/basics-props-along-a-path.json), [basics-radial-on-curve.json](../graphs/basics-radial-on-curve.json) — 32 total (`pcg graphs --node spawnInstances`)
 
 **Params:**
 
@@ -1704,7 +1760,7 @@ Places a cross-section on EVERY POINT of every polyline primitive and stitches c
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-sweep-profile.json](../graphs/basics-sweep-profile.json), [basics-clip-a-path.json](../graphs/basics-clip-a-path.json), [basics-colonnade.json](../graphs/basics-colonnade.json) — 4 total (`pcg graphs --node sweepProfile`)
+**Examples:** [basics-sweep-profile.json](../graphs/basics-sweep-profile.json), [basics-clip-a-path.json](../graphs/basics-clip-a-path.json), [basics-colonnade.json](../graphs/basics-colonnade.json) — 5 total (`pcg graphs --node sweepProfile`)
 
 **Params:**
 

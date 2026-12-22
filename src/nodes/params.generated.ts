@@ -21,6 +21,7 @@
  * stale file causes is the one that names the command — not a type error
  * in whichever node's `execute` reads the new param.
  */
+import type { JsonValue } from "../diagnostics/index.js";
 import type { DataItem } from "../graph/index.js";
 import type { FieldParam } from "./util.js";
 
@@ -5510,6 +5511,228 @@ export interface RepeatUntilParams {
    */
   settleAttr: string;
 }
+
+/**
+ * Params of the `rigAttach` node type.
+ */
+export interface RigAttachParams {
+  /**
+   * The kit the rules place pieces from: the name of one registered with registerKit, {
+   * "name", "hash" } to refuse any other version of it, or a whole kit written here, {
+   * "name", "pieces" }, which makes the graph self-contained. A name must be registered in
+   * every worker that cooks the graph too. Required.
+   *
+   * @defaultValue `""`
+   */
+  kit: JsonValue;
+  /**
+   * Each rule is an object. `from` says which open sockets it answers for: `tag` (the
+   * socket's), `socket` (its id), `piece`, `pieceTag` and `pass`, each a name or a list
+   * meaning any of them, all of which must hold; the FIRST rule that matches a socket has
+   * it. `place` lists what it offers: `{ piece, socket, turns?, weight? }`, where `socket`
+   * is the offered piece's own point socket that meets the open one, `turns` are degrees
+   * about the join (default [0]; each turn is a candidate, quarter turns exact) and `weight`
+   * (default 1) is its share of the draw, split over its turns. `else` is one option tried
+   * when nothing in `place` fits. On a RAIL, `at` says where to try: `{ every: metres }`, `{
+   * count: n }` spread evenly (default 1, the middle), `{ random: n }`, or a list of metres
+   * from the rail's start. `chance` (0 to 1) is how likely a place is used at all;
+   * `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root
+   * its pieces may be; `pick` "best" takes the heaviest that fits instead of drawing;
+   * `shareClearance` lets its pieces' clearances overlap other clearances; `name` is what
+   * rejects call it. `weight` and `chance` also take a FIELD in its serialized form, read at
+   * the open socket: P, rot, seed, depth, along and socketAt. `must` lists conditions, as
+   * the node's own `must` does; `retreat` belongs to rigGrow. Example, a lamp each metre
+   * under every truss that lies level: [{ "from": { "tag": "chord" }, "at": { "every": 1 },
+   * "place": [{ "piece": "lamp", "socket": "clamp" }], "must": [{ "rule": "upright" }] }].
+   * At least one rule is required.
+   *
+   * @defaultValue `[]`
+   */
+  rules: JsonValue;
+  /**
+   * Conditions a piece must meet, as objects: { rule: "upright", within: degrees (default
+   * 5), axis: the piece's own up (default [0, 1, 0]) }; { rule: "inside" or "outside",
+   * region: a number or a serialized field of P }, inside being above 0, sampled at the 8
+   * corners and the centre of the piece's box, so something thinner than a piece can slip
+   * between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from
+   * the polylines on the `avoid` pin; { rule: "minDistance", tag, distance } from every
+   * piece with the tag, origin to origin; { rule: "maxRun", tag, metres } of structure since
+   * the last piece with the tag, or the root. These hold for every rule of the node; a
+   * rule's own `must` adds to them. That no piece may overlap another is always checked and
+   * is not written here.
+   *
+   * @defaultValue `[]`
+   */
+  must: JsonValue;
+  /**
+   * Budgets, checked as each piece is placed: a list of { tag?, max, by? }. It counts the
+   * pieces with that tag (every piece when there is no tag), the ones already in the rig
+   * included; `by` is "count" (default) or "cost", the sum of the pieces' own cost.
+   *
+   * @defaultValue `[]`
+   */
+  limits: JsonValue;
+  /**
+   * Tags of reserved volumes on the `volumes` pin this pass may build inside. Every other
+   * reserved volume is kept clear. Default none.
+   *
+   * @defaultValue `[]`
+   */
+  claims: readonly string[];
+  /**
+   * The most pieces this pass may place. Reaching it stops the pass and `converged` reports
+   * 0; it is the guard on rules that never end, so use `limits` for a budget you mean.
+   *
+   * - Range: `1..1048576`
+   *
+   * @defaultValue `20000`
+   */
+  maxPieces: number;
+  /**
+   * What the pieces placed here carry in their `pass` column, so later rules (`from.pass`),
+   * filters and the host can tell one pass from another.
+   *
+   * @defaultValue `"attach"`
+   */
+  pass: string;
+}
+
+/**
+ * The input pin names of the `rigAttach` node type.
+ */
+export type RigAttachInputs = "rig" | "bodies" | "volumes" | "avoid";
+
+/**
+ * The output pin names of the `rigAttach` node type.
+ */
+export type RigAttachOutputs = "rig" | "bodies" | "volumes" | "rejects" | "open" | "converged";
+
+/**
+ * Params of the `rigGrow` node type.
+ */
+export interface RigGrowParams {
+  /**
+   * The kit the rules place pieces from: the name of one registered with registerKit, {
+   * "name", "hash" } to refuse any other version of it, or a whole kit written here, {
+   * "name", "pieces" }, which makes the graph self-contained. A name must be registered in
+   * every worker that cooks the graph too. Required.
+   *
+   * @defaultValue `""`
+   */
+  kit: JsonValue;
+  /**
+   * Each rule is an object. `from` says which open sockets it answers for: `tag` (the
+   * socket's), `socket` (its id), `piece`, `pieceTag` and `pass`, each a name or a list
+   * meaning any of them, all of which must hold; the FIRST rule that matches a socket has
+   * it. `place` lists what it offers: `{ piece, socket, turns?, weight? }`, where `socket`
+   * is the offered piece's own point socket that meets the open one, `turns` are degrees
+   * about the join (default [0]; each turn is a candidate, quarter turns exact) and `weight`
+   * (default 1) is its share of the draw, split over its turns. `else` is one option tried
+   * when nothing in `place` fits. On a RAIL, `at` says where to try: `{ every: metres }`, `{
+   * count: n }` spread evenly (default 1, the middle), `{ random: n }`, or a list of metres
+   * from the rail's start. `chance` (0 to 1) is how likely a place is used at all;
+   * `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root
+   * its pieces may be; `pick` "best" takes the heaviest that fits instead of drawing;
+   * `shareClearance` lets its pieces' clearances overlap other clearances; `name` is what
+   * rejects call it. `weight` and `chance` also take a FIELD in its serialized form, read at
+   * the open socket: P, rot, seed, depth, along and socketAt. `retreat` (default 0) is how
+   * many pieces back to undo when nothing fits: 1 tries every way on in turn, and more
+   * leaves a long dead end sooner but can step over the only exit. `must` lists conditions,
+   * as the node's own `must` does. Example: [{ "from": { "tag": "end" }, "place": [{
+   * "piece": "section", "socket": "a", "weight": 6 }, { "piece": "corner", "socket": "a",
+   * "turns": [0, 90, 180, 270], "weight": 2 }], "maxDepth": 40 }]. At least one rule is
+   * required.
+   *
+   * @defaultValue `[]`
+   */
+  rules: JsonValue;
+  /**
+   * Conditions a piece must meet, as objects: { rule: "upright", within: degrees (default
+   * 5), axis: the piece's own up (default [0, 1, 0]) }; { rule: "inside" or "outside",
+   * region: a number or a serialized field of P }, inside being above 0, sampled at the 8
+   * corners and the centre of the piece's box, so something thinner than a piece can slip
+   * between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from
+   * the polylines on the `avoid` pin; { rule: "minDistance", tag, distance } from every
+   * piece with the tag, origin to origin; { rule: "maxRun", tag, metres } of structure since
+   * the last piece with the tag, or the root. These hold for every rule of the node; a
+   * rule's own `must` adds to them. That no piece may overlap another is always checked and
+   * is not written here.
+   *
+   * @defaultValue `[]`
+   */
+  must: JsonValue;
+  /**
+   * Budgets, checked as each piece is placed: a list of { tag?, max, by? }. It counts the
+   * pieces with that tag (every piece when there is no tag), the ones already in the rig
+   * included; `by` is "count" (default) or "cost", the sum of the pieces' own cost.
+   *
+   * @defaultValue `[]`
+   */
+  limits: JsonValue;
+  /**
+   * Tags of reserved volumes on the `volumes` pin this pass may build inside. Every other
+   * reserved volume is kept clear. Default none.
+   *
+   * @defaultValue `[]`
+   */
+  claims: readonly string[];
+  /**
+   * The most pieces this pass may place. Reaching it stops the pass and `converged` reports
+   * 0; it is the guard on rules that never end, so use `limits` for a budget you mean.
+   *
+   * - Range: `1..1048576`
+   *
+   * @defaultValue `20000`
+   */
+  maxPieces: number;
+  /**
+   * The most waves to run, which bounds how many joins long a branch can get. Reaching it
+   * ends growth and `converged` reports 0.
+   *
+   * - Range: `1..1048576`
+   *
+   * @defaultValue `10000`
+   */
+  maxWaves: number;
+  /**
+   * The most retreats one branch may make, a branch being all that grew from one socket of
+   * an input piece. A branch that reaches it keeps what it has, and `converged` reports 0. A
+   * branch with no more room spends every one of them before it stops, so this is the price
+   * of each dead end: in a crowded hall 16 filled as much as 1024 did, and only a long way
+   * out of a narrow place needs more.
+   *
+   * - Range: `0..1048576`
+   *
+   * @defaultValue `32`
+   */
+  maxRetreats: number;
+  /**
+   * The most retreats of the whole cook, over every branch. Reaching it ends retreating, not
+   * growth, and `converged` reports 0.
+   *
+   * - Range: `0..1048576`
+   *
+   * @defaultValue `10000`
+   */
+  maxRetreatsTotal: number;
+  /**
+   * What the pieces placed here carry in their `pass` column, so later rules (`from.pass`),
+   * filters and the host can tell one pass from another.
+   *
+   * @defaultValue `"grow"`
+   */
+  pass: string;
+}
+
+/**
+ * The input pin names of the `rigGrow` node type.
+ */
+export type RigGrowInputs = "rig" | "bodies" | "volumes" | "avoid";
+
+/**
+ * The output pin names of the `rigGrow` node type.
+ */
+export type RigGrowOutputs = "rig" | "bodies" | "volumes" | "rejects" | "open" | "waves" | "converged";
 
 /**
  * Params of the `runFit` node type.

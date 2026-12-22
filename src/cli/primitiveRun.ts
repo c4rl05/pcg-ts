@@ -279,6 +279,14 @@ export function parseParamValue(
     }
     case "string":
       return raw;
+    case "json":
+      try {
+        return JSON.parse(raw) as unknown;
+      } catch (err) {
+        throw new CliUsageError(
+          `run: --param ${name} expects JSON (quote it for your shell): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
   }
   return raw;
 }

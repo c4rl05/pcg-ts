@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 // A documented graph may name ANY registered type, so the test has to see
 // the same registry a `pcg` run does.
 import { deserializeGraph, registerSubgraph } from "../index.js";
+import "../rig/index.js";
 import { __resetSubgraphRegistry } from "./subgraphRegistry.js";
 
 const ROOT = new URL("../../", import.meta.url);

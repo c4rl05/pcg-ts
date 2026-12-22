@@ -88,8 +88,9 @@ function fmtValue(view: ParamView): string {
   if (Array.isArray(v)) {
     return v.length === 0
       ? "–"
-      : v.map((x) => (typeof x === "number" ? fmtNumber(x) : String(x))).join(", ");
+      : v.map((x) => (typeof x === "number" ? fmtNumber(x) : typeof x === "object" ? JSON.stringify(x) : String(x))).join(", ");
   }
+  if (typeof v === "object" && v !== null) return JSON.stringify(v);
   return v === undefined || v === null ? "–" : String(v);
 }
 

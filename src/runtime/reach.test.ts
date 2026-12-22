@@ -18,6 +18,7 @@ import { pointNeighborhood, sampleNearestPoint } from "../nodes/neighborhood.js"
 import { pointScatterInWorld, type PointScatterInWorldParams } from "../nodes/sources.js";
 import { connectPoints } from "../nodes/topology.js";
 import { occlusionCull } from "../nodes/visibility.js";
+import { rigAttach, rigGrow } from "../rig/index.js";
 import { EXEMPLAR_LIMIT, neighborReach } from "./reach.js";
 import type { CellOutputs, LevelDef } from "./types.js";
 import { World, WorldValidationError } from "./world.js";
@@ -240,6 +241,24 @@ describe("neighborReach", () => {
     expect(local.unbounded).toHaveLength(1);
     expect(local.unbounded[0]).toMatchObject({ type: "pruneBoxes", param: undefined });
     expect(local.unbounded[0].why).toMatch(/halo of TWICE the farthest any box corner lies from its own point/);
+  });
+
+  it("reports the rig nodes as unpartitionable, whatever their params", () => {
+    for (const def of [rigGrow, rigAttach]) {
+      const graph = new Graph(1);
+      const roots = graph.add(pointScatterInWorld, { density: 0.3, cellSize: 4, latticeMode: "xz" });
+      const rig = graph.add(def as typeof rigAttach, {}, "rig");
+      graph.connect(roots, "out", rig, "rig");
+      graph.output(rig, "rig", "rig");
+      const reach = neighborReach(graph);
+      expect(reach.unpartitionable).toHaveLength(1);
+      expect(reach.unpartitionable[0]).toMatchObject({ node: "rig", type: def.type, param: undefined });
+      expect(reach.unbounded).toEqual([]);
+      expect(reach.width).toBe(0);
+      // And a level that declares a halo is refused, naming the node.
+      const level: LevelDef = { name: "rigs", cellSize: 16, generationRadius: 16, halo: 100, graph };
+      expect(() => new World({ seed: 1, levels: [level] })).toThrow(/node "rig" (grows|places).*no halo width.*widening it is not the fix/);
+    }
   });
 
   it("reports transferAttribute, whose default mapping caps nothing", () => {

@@ -9,6 +9,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import "../primitives/index.js";
+import "../rig/index.js";
 import { loadGraphs } from "../docs/graphIndex.js";
 import { cook } from "../graph/execute.js";
 import { Graph } from "../graph/graph.js";

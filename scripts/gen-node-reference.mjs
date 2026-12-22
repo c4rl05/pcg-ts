@@ -44,6 +44,9 @@ async function importDist(relative) {
 }
 
 const lib = await importDist("../dist/index.js");
+// Side effect only: the rig nodes register behind their own subpath, and the
+// reference lists what is registered.
+await importDist("../dist/rig/index.js");
 const docs = await importDist("../dist/docs/index.js");
 
 if (typeof lib.listNodeTypes !== "function") {

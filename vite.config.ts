@@ -88,6 +88,7 @@ export default defineConfig({
     // `pcg-ts/primitives` to `src/index.ts/primitives`.
     alias: {
       "pcg-ts/primitives": here("./src/primitives/index.ts"),
+      "pcg-ts/rig": here("./src/rig/index.ts"),
       "pcg-ts/panels": here("./src/panels/index.ts"),
       "pcg-ts/three": here("./src/three/index.ts"),
       "pcg-ts/gpu": here("./src/gpu/index.ts"),
@@ -138,6 +139,7 @@ export default defineConfig({
         racetrack: here("demos/racetrack/index.html"),
         road: here("demos/road/index.html"),
         lanterns: here("demos/lanterns/index.html"),
+        rig: here("demos/rig/index.html"),
         cave: here("demos/cave/index.html"),
         eiffel: here("demos/eiffel/index.html"),
         "brick-build": here("demos/brick-build/index.html"),

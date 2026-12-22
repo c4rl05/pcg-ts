@@ -6,6 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import "../primitives/index.js";
+import "../rig/index.js";
 import { loadGraphs } from "../docs/graphIndex.js";
 import { checkSerializedGraph } from "./checkGraph.js";
 

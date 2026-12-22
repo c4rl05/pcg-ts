@@ -21,6 +21,7 @@
  * panel shows is still addressable, and that is exactly the case this
  * exists to make findable.
  */
+import { copyParamValue } from "../graph/paramValue.js";
 import { isField } from "../fields/index.js";
 // Straight from the grammar module, not through `src/fields/index.ts`:
 // that barrel deliberately does not re-export it (the noise modules would
@@ -215,11 +216,6 @@ export function inlineParamSchema(
   return undefined;
 }
 
-
-/** A defensive copy of a param value, whatever kind it is. */
-function copyParamValue(v: ParamValue): ParamValue {
-  return Array.isArray(v) ? ([...v] as ParamValue) : v;
-}
 
 /** The inline field params of one node param, in spec-walk order. */
 function fieldParamsOf(

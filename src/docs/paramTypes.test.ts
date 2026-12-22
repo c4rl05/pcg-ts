@@ -17,6 +17,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { NodeTypeInfo } from "../nodes/registry.js";
 import { listNodeTypes } from "../index.js";
+import "../rig/index.js";
 import {
   PARAM_TYPES_COMMAND,
   PER_INSTANCE_PIN_TYPES,

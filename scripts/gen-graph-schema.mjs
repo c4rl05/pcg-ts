@@ -18,7 +18,7 @@
  * validate against the published file. The drift test imports the same
  * module for the same reason.
  *
- * Reads dist/index.js and dist/primitives/index.js (run `npm run build`
+ * Reads dist/index.js, dist/primitives/index.js and dist/rig/index.js (run `npm run build`
  * first). Output is deterministic: keys sorted by the generator, two-space
  * indentation, LF newlines, a trailing newline, no timestamp.
  */
@@ -54,6 +54,8 @@ async function importDist(relative) {
 const lib = await importDist("../dist/index.js");
 // Side effect only: this is what puts the primitives in the registry.
 await importDist("../dist/primitives/index.js");
+// And the rig nodes, whose types and params the schema lists too.
+await importDist("../dist/rig/index.js");
 
 if (typeof lib.graphJsonSchema !== "function") {
   console.error("gen-graph-schema: dist/index.js does not export graphJsonSchema(); rebuild with `npm run build`.");

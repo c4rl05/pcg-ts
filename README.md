@@ -58,8 +58,9 @@ three kinds of work:
 
 It runs in the browser and in Node. three.js interop
 (`pcg-ts/three`), WebGPU field evaluation (`pcg-ts/gpu`), off-thread
-cooking (`pcg-ts/worker`) and the shipped primitive vocabulary
-(`pcg-ts/primitives`) are each optional and each its own import — the
+cooking (`pcg-ts/worker`), the shipped primitive vocabulary
+(`pcg-ts/primitives`) and structures that grow from a kit of pieces
+([`pcg-ts/rig`](./docs/authoring.md#rigs-structures-that-grow)) are each optional and each its own import — the
 core never reaches for a renderer or a GPU on its own.
 
 Cooking in workers with node types of your own takes a small worker module
@@ -1182,7 +1183,7 @@ what the rules add.
 has its own chapter above.
 
 A recipe that is only one cook of one graph is not a demo here; it is
-one of the 110 files in `graphs/`, cooked by `pcg cook`, rendered by
+one of the 111 files in `graphs/`, cooked by `pcg cook`, rendered by
 `npm run preview`, editable in the editor, and pictured in [the
 gallery](https://c4rl05.github.io/pcg-ts/gallery.html). All of it runs
 locally from one vite server:

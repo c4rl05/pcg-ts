@@ -80,6 +80,16 @@ describe("pcg bin", () => {
     expect(read("src/cli/index.ts")).toContain('import "../primitives/index.js"');
   });
 
+  it("declares the rig subpath the CLI imports to register its nodes", () => {
+    expect(pkg.exports["./rig"]).toEqual({
+      types: "./dist/rig/index.d.ts",
+      import: "./dist/rig/index.js",
+      require: "./dist/rig/index.js",
+    });
+    expect(read("tsup.config.ts")).toContain('"src/rig/index.ts"');
+    expect(read("src/cli/index.ts")).toContain('import "../rig/index.js"');
+  });
+
   it("every command the CLI dispatches is named in the shipped help", () => {
     const names = COMMANDS.map((c) => c.spec.name);
     expect(names).toEqual([

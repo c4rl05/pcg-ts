@@ -5,6 +5,7 @@
  * source — and so graphs referencing node types by name can be
  * serialized and deserialized (see serialize.ts).
  */
+import { copyParamValue } from "../graph/paramValue.js";
 import {
   type NodeDef,
   type NodeExecuteArgs,
@@ -22,6 +23,7 @@ import {
 // graph layer's index no longer republishes.
 import { paramSchemaError } from "../graph/params.js";
 import { defParamSchemas } from "../graph/paramSchemaLink.js";
+import { unknownNodeTypeImportFix } from "./subpathTypes.js";
 
 /**
  * A node definition plus registry metadata, passed to {@link standardNode}.
@@ -144,10 +146,6 @@ const registry = new Map<string, RegisteredNodeType>();
 
 function specError(type: string, message: string): Error {
   return new Error(`standardNode "${type}": ${message}`);
-}
-
-function copyParamValue(v: ParamValue): ParamValue {
-  return Array.isArray(v) ? ([...v] as ParamValue) : v;
 }
 
 function copySchema(schema: ParamSchema): ParamSchema {
@@ -300,8 +298,9 @@ export function standardNode<P, I extends string = string, O extends string = st
 export function getNodeType(type: string): RegisteredNodeType {
   const entry = registry.get(type);
   if (!entry) {
+    const importFix = unknownNodeTypeImportFix(type);
     throw new Error(
-      `unknown node type "${type}"; registered types: ${[...registry.keys()].sort().join(", ")}`,
+      `unknown node type "${type}"; ${importFix === undefined ? "" : `${importFix}; `}registered types: ${[...registry.keys()].sort().join(", ")}`,
     );
   }
   return entry;

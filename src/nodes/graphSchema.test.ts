@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import "../primitives/index.js";
+import "../rig/index.js";
 import { listFieldFnInfos } from "../fields/fieldJson.js";
 import { MAX_FBM_OCTAVES } from "../noise/util.js";
 import type { ParamSchema } from "../graph/index.js";

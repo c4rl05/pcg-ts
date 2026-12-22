@@ -47,7 +47,7 @@ export {
   type WorkerToMainMessage,
 } from "./protocol.js";
 // host.js is deliberately NOT exported here: importing it REGISTERS the
-// whole vocabulary (standard nodes + primitives), which is the worker
+// whole vocabulary (standard nodes, primitives and rig nodes), which is the worker
 // entries' business. A pool user importing `pcg-ts/worker` on the main
 // thread must not pick up that side effect (the same reasoning that keeps
 // `pcg-ts/primitives` out of the root import).

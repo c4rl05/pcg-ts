@@ -22,6 +22,7 @@
  * committed demo screenshots.
  */
 import "pcg-ts/primitives";
+import "pcg-ts/rig";
 import {
   cook,
   deserializeGraph,

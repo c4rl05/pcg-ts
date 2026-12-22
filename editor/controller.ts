@@ -94,8 +94,10 @@ export interface ParamView {
   readonly key: string;
   readonly schema: ParamSchema;
   readonly mode: "constant" | "field" | "items";
-  /** Plain value for constant mode (arrays copied). */
+  /** Plain value for constant mode (lists and objects copied). */
   readonly value: unknown;
+  /** The graph param that declares this value, when one targets the slot. */
+  readonly drivenBy?: string;
   /** Pretty JSON of the FieldSpec for field mode. */
   readonly specText: string | null;
 }
@@ -212,8 +214,16 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/**
+ * A copy sharing nothing with the original: a json param nests lists and
+ * objects. Anything that is not plain data (a live DataItem) is passed on.
+ */
 function copyPlain(v: unknown): unknown {
-  return Array.isArray(v) ? [...v] : v;
+  if (Array.isArray(v)) return v.map(copyPlain);
+  if (isPlainObject(v) && Object.getPrototypeOf(v) === Object.prototype) {
+    return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, copyPlain(e)]));
+  }
+  return v;
 }
 
 function isNumberArray(v: unknown): v is readonly number[] {
@@ -485,8 +495,23 @@ export class EditorController {
         }
         return { key, schema, mode: "field", value: null, specText };
       }
-      return { key, schema, mode: "constant", value: copyPlain(v), specText: null };
+      const drivenBy = this.driverOf(id, key);
+      return {
+        key,
+        schema,
+        mode: "constant",
+        value: copyPlain(v),
+        specText: null,
+        ...(drivenBy !== undefined ? { drivenBy } : {}),
+      };
     });
+  }
+
+  /** The graph param whose `targets` name this slot, if any. */
+  private driverOf(node: string, param: string): string | undefined {
+    return this.mirror.graphParams.find((p) =>
+      p.targets?.some((t) => t.node === node && t.param === param),
+    )?.name;
   }
 
   /**
@@ -700,10 +725,16 @@ export class EditorController {
    * schema — and a silently dropped write leaves a widget showing a number
    * the graph does not have. So it reports, and the caller decides where
    * to put it.
+   *
+   * A slot a graph param drives is written through its declaration, which
+   * moves every slot it drives. Written on the node alone, the value would
+   * disagree with its driver and the saved graph would refuse to open.
    */
   setPlainParam(id: string, key: string, value: unknown): string | null {
     try {
-      this.mirror.setParam({ id } as NodeHandle<Record<string, unknown>>, key, copyPlain(value));
+      const driver = this.driverOf(id, key);
+      if (driver !== undefined) this.mirror.setGraphParam(driver, copyPlain(value) as ParamValue);
+      else this.mirror.setParam({ id } as NodeHandle<Record<string, unknown>>, key, copyPlain(value));
     } catch (err) {
       return errorMessage(err);
     }
@@ -727,6 +758,10 @@ export class EditorController {
    * meet the shape of the tree — a spec that parses but does not build.
    */
   applyFieldParam(id: string, key: string, text: string): string | null {
+    const driver = this.driverOf(id, key);
+    if (driver !== undefined) {
+      return `"${id}".${key} is driven by the graph param "${driver}", which holds a plain value: set a constant here to change it everywhere it drives, or drop this target from the graph param to give the node its own expression`;
+    }
     let spec: unknown;
     try {
       spec = parseFieldText(text);

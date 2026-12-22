@@ -42,6 +42,7 @@ import { fileURLToPath } from "node:url";
 // The side-effect import registers the shipped primitives; loading a
 // corpus graph that names one fails without it.
 import "pcg-ts/primitives";
+import "pcg-ts/rig";
 import {
   Graph,
   createPointCloud,

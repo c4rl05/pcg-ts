@@ -57,6 +57,7 @@
     "./dist/gpu/index.js",
     "./dist/cli/index.js",
     "./dist/primitives/index.js",
+    "./dist/rig/index.js",
     "./dist/worker/index.js",
     "./dist/worker/entryNode.js",
     "./dist/worker/entryBrowser.js",
@@ -87,6 +88,11 @@
       "types": "./dist/primitives/index.d.ts",
       "import": "./dist/primitives/index.js",
       "require": "./dist/primitives/index.js"
+    },
+    "./rig": {
+      "types": "./dist/rig/index.d.ts",
+      "import": "./dist/rig/index.js",
+      "require": "./dist/rig/index.js"
     },
     "./worker": {
       "types": "./dist/worker/index.d.ts",
@@ -122,6 +128,7 @@
     "capture:gallery": "node scripts/capture-gallery.mjs",
     "capture:guides": "node scripts/capture-guides.mjs",
     "capture:landing": "node scripts/capture-landing.mjs",
+    "bench:rig": "node scripts/bench-rig.mjs",
     "preview": "node scripts/preview.mjs",
     "docs": "npm run docs:nodes && npm run docs:primitives && npm run docs:schema && npm run docs:graphs && npm run docs:gallery && npm run docs:errors && npm run docs:llms && npm run docs:site",
     "docs:nodes": "node scripts/gen-node-reference.mjs",

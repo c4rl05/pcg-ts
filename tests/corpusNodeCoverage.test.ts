@@ -13,6 +13,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import "../src/primitives/index.js";
+import "../src/rig/index.js";
 import { listNodeTypes } from "../src/index.js";
 import { describeExample, loadGraphs } from "../src/docs/graphIndex.js";
 

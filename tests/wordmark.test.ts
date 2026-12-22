@@ -78,6 +78,7 @@ describe("the wordmark", () => {
       "lanterns",
       "planet",
       "racetrack",
+      "rig",
       "road",
       "terrain",
     ]) {

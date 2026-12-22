@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 // Side-effect imports: register the standard types living outside
 // src/nodes, so the sweep below sees the whole standard library.
 import "../runtime/index.js";
+import "../rig/index.js";
 import "../spawn/index.js";
 import { cook, type NodeDoneInfo } from "../graph/execute.js";
 import { Graph } from "../graph/graph.js";

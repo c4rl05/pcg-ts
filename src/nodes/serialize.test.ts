@@ -6,6 +6,7 @@ import {
   deserializeGraph,
   fieldFromJson,
   filterByDensity,
+  getNodeType,
   jitterPoints,
   pointScatterInBounds,
   serializeGraph,
@@ -373,6 +374,26 @@ describe("deserializeGraph validation", () => {
     expect(() =>
       deserializeGraph({ ...base, nodes: [{ id: "a", type: "warpDrive", params: {} }] }),
     ).toThrow(/node "a": unknown node type "warpDrive"; registered types: .*pointGrid/);
+  });
+
+  it("names the missing import for a type that ships behind its own subpath", () => {
+    // This file never imports the rig nodes, which is the case being tested.
+    for (const type of ["rigGrow", "rigAttach"]) {
+      let error: unknown;
+      try {
+        deserializeGraph({ ...base, nodes: [{ id: "a", type, params: {} }] });
+      } catch (err) {
+        error = err;
+      }
+      expect(error).toBeInstanceOf(GraphSerializationError);
+      const { message, diagnostics } = error as GraphSerializationError;
+      expect(message).toContain(`node "a": unknown node type "${type}"; add import "pcg-ts/rig" before loading the graph, which registers it`);
+      expect(message).toMatch(/; registered types: .*pointGrid/);
+      expect(diagnostics[0]?.code).toBe("unknown-node-type");
+      expect(diagnostics[0]?.fix).toMatch(/^add import "pcg-ts\/rig" before loading the graph/);
+      expect(diagnostics[0]?.didYouMean).toBeUndefined();
+      expect(() => getNodeType(type)).toThrow(/add import "pcg-ts\/rig"/);
+    }
   });
 
   it("rejects params of the wrong type, naming node and param", () => {

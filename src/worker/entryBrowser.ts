@@ -10,8 +10,8 @@
  * // createWorker: () => new Worker("<url to it>", { type: "module" }).
  * ```
  *
- * Spawned directly, the worker knows the standard nodes and the shipped
- * primitives only. For node types of your own, spawn a module of yours
+ * Spawned directly, the worker knows the standard nodes, the shipped
+ * primitives and the rig nodes only. For node types of your own, spawn a module of yours
  * instead, which registers them and then imports this one:
  *
  * ```ts

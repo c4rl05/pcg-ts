@@ -105,6 +105,9 @@ export const PARAM_TYPE_SPELLINGS: { readonly [T in ParamType]: ParamTypeSpellin
     field: "FieldParam",
     json: { type: "array", items: { type: "number" } },
   },
+  // No constraint: the shape is the node's own, stated in the param's
+  // description and checked by the node when it cooks.
+  json: { plain: "JsonValue", imports: { JsonValue: "../diagnostics/index.js" }, json: {} },
 };
 
 /** The TypeScript type of one param, and the type-only imports it needs. */

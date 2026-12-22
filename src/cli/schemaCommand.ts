@@ -15,6 +15,8 @@ import { graphJsonSchema, listNodeTypes } from "../index.js";
 // shipped primitives must be registered first — as the generator script and
 // the CLI entry both do. Idempotent when the entry already imported it.
 import "../primitives/index.js";
+// And the rig nodes, for the same reason: the schema lists registered types.
+import "../rig/index.js";
 import { DIAGNOSTIC_CODES, type Diagnostic, type JsonValue } from "../diagnostics/index.js";
 import { suggestNames } from "../diagnostics/didYouMean.js";
 import { CliUsageError, boolFlag, stringFlag } from "./args.js";

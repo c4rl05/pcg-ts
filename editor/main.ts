@@ -16,6 +16,8 @@
  * registered subgraphs, and the palette lists node types.
  */
 import "pcg-ts/primitives";
+/** Registers the rig nodes, which the palette then lists and corpus graphs name. */
+import "pcg-ts/rig";
 /**
  * The overlay's shared vocabulary, as a stylesheet rather than as a
  * `<style>` block in `index.html`. It moved to `shared/graph/` when the

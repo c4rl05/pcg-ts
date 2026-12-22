@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import "../primitives/index.js";
+import "../rig/index.js";
 import { listFieldFns, listNodeTypes, listSubgraphs } from "../index.js";
 import {
   GRAMMAR_SECTION,

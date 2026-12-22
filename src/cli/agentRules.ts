@@ -110,7 +110,8 @@ export function skillDescription(file: string, text: string): string {
  * Gather the data from the live registries and the shipped skills.
  * `readShipped(rel)` returns a package-relative file's text (the CLI passes
  * its io; the generator reads the repository). The registries must already
- * hold the shipped primitives: import `pcg-ts/primitives` first.
+ * hold the shipped primitives and the rig nodes: import `pcg-ts/primitives`
+ * and `pcg-ts/rig` first.
  */
 export function agentRulesData(opts: {
   readonly version: string;
@@ -147,6 +148,7 @@ const CATEGORY_ORDER = [
   "attribute",
   "filter",
   "value",
+  "rig",
   "spawn",
   "composite",
   "io",
@@ -218,7 +220,7 @@ export function agentBlockSections(data: AgentRulesData): AgentBlockSection[] {
         has("graphs") ? ", starting from the closest shipped graph that cooks" : ""
       }. Do not generate it with \`new Graph()\` and \`serializeGraph\`: \`{ "fn": ... }\` field specs are graph JSON, not TypeScript param values.`,
       '- Give every noise `"seed": { "from": "node", "variant": N }` in its opts. A literal or omitted seed gives the same shape at every graph seed.',
-      '- Keep scratch files in the project directory, not /tmp: pcg-ts only resolves from the project, and on Windows bash and node disagree about /tmp. Scripts are ESM (`import`, never `require`) and must `import "pcg-ts/primitives"` before loading a graph that uses primitives.',
+      '- Keep scratch files in the project directory, not /tmp: pcg-ts only resolves from the project, and on Windows bash and node disagree about /tmp. Scripts are ESM (`import`, never `require`) and must `import "pcg-ts/primitives"` before loading a graph that uses primitives, and `import "pcg-ts/rig"` before one that uses a rig node.',
     ],
   };
 

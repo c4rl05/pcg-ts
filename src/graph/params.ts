@@ -18,6 +18,8 @@
  * own error type.
  */
 import { canonicalOneOf } from "../diagnostics/canonical.js";
+import type { JsonValue } from "../diagnostics/index.js";
+import { isField } from "../fields/index.js";
 import type { DataItem } from "./data.js";
 
 /**
@@ -33,6 +35,13 @@ import type { DataItem } from "./data.js";
  * digit strings (`["4","2","1","2"]`), which asks every reader of the
  * machine-readable schema to learn a convention the type could simply
  * state.
+ *
+ * `json` is authoring data with a shape of its own: an object or a list the
+ * NODE defines, validates and documents (`rigGrow.rules`). This layer checks
+ * only that it is JSON. It is the last resort, for data no other type can
+ * state: nothing generic can draw a widget for it, bound it or read a name
+ * inside it, and it never holds a live `Field` (a field written inside one
+ * is its serialized spec, which the node parses).
  */
 export type ParamType =
   | "f32"
@@ -45,7 +54,8 @@ export type ParamType =
   | "enum"
   | "items"
   | "stringList"
-  | "numberList";
+  | "numberList"
+  | "json";
 
 /** Plain (non-field) values a param can hold. */
 export type ParamValue =
@@ -54,7 +64,8 @@ export type ParamValue =
   | string
   | readonly number[]
   | readonly string[]
-  | readonly DataItem[];
+  | readonly DataItem[]
+  | JsonValue;
 
 /**
  * Machine-readable schema of one node param. Descriptions are agent-facing
@@ -357,6 +368,17 @@ export function paramSchemaError(schema: ParamSchema): string | undefined {
         return "cannot declare min/max — string lists have no numeric bounds";
       }
       break;
+    case "json": {
+      const bad = jsonError(d, "");
+      if (bad !== undefined) return `default must be plain JSON: ${bad}`;
+      if (schema.acceptsField === true) {
+        return "cannot accept fields: a json param is authoring data the node reads whole, and a field inside it is written as its serialized spec";
+      }
+      if (schema.min !== undefined || schema.max !== undefined) {
+        return "cannot declare min/max: a json param has no numeric bounds";
+      }
+      break;
+    }
     default:
       return `has unknown type "${(schema as { type: string }).type}"`;
   }
@@ -410,7 +432,7 @@ export function paramValueError(schema: ParamSchema, value: unknown): string | u
   const bad = valueError(schema, value, false);
   // The advice rides the REFUSAL rather than replacing it: the shape error
   // is still the fact, and this is what to do about it.
-  if (bad !== undefined && schema.acceptsField !== true && looksLikeFieldSpec(value)) {
+  if (bad !== undefined && schema.acceptsField !== true && schema.type !== "json" && looksLikeFieldSpec(value)) {
     return bad + fieldSpecAdvice(schema);
   }
   return bad;
@@ -459,7 +481,7 @@ function looksLikeFieldSpec(value: unknown): boolean {
  *     the rig panel's very first knob — and self-contradicting, since the
  *     same sentence listed vec3 among the types that do read a field.
  */
-const NEVER_FIELD_CAPABLE = ["i32", "u32", "bool", "string", "enum", "items", "stringList"] as const;
+const NEVER_FIELD_CAPABLE = ["i32", "u32", "bool", "string", "enum", "items", "stringList", "json"] as const;
 
 /**
  * "a" or "an" for a type name, spoken rather than spelled: "an f32" and
@@ -559,6 +581,58 @@ function valueError(schema: ParamSchema, value: unknown, allowInfinite: boolean)
         !value.every((v) => typeof v === "number" && Number.isFinite(v))
         ? `expected an array of finite numbers, got ${JSON.stringify(value)}`
         : undefined;
+    case "json": {
+      const bad = jsonError(value, "");
+      return bad === undefined ? undefined : `expected plain JSON: ${bad}`;
+    }
+  }
+  return undefined;
+}
+
+/** `path` with one more key: bare where it can be, quoted where a bare one would be lost or misread. */
+function keyPath(path: string, key: string): string {
+  if (!/^[\w$-]+$/.test(key)) return `${path}[${JSON.stringify(key)}]`;
+  return path === "" ? key : `${path}.${key}`;
+}
+
+/**
+ * The first thing in `value` JSON cannot carry, as "<path> is <what>", or
+ * undefined. Stricter than `JSON.stringify`, which drops an undefined or a
+ * function and turns NaN into null without a word.
+ */
+function jsonError(value: unknown, path: string, within: readonly object[] = []): string | undefined {
+  const at = path === "" ? "the value" : path;
+  switch (typeof value) {
+    case "string":
+    case "boolean":
+      return undefined;
+    case "number":
+      return Number.isFinite(value) ? undefined : `${at} is ${value}, and JSON has only finite numbers`;
+    case "object":
+      break;
+    default:
+      return `${at} is ${typeof value === "undefined" ? "undefined" : `a ${typeof value}`}`;
+  }
+  if (value === null) return undefined;
+  if (within.includes(value)) return `${at} contains itself`;
+  const chain = [...within, value];
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const bad = jsonError(value[i], `${path}[${i}]`, chain);
+      if (bad !== undefined) return bad;
+    }
+    return undefined;
+  }
+  if (isField(value)) {
+    return `${at} is a live Field; write its serialized spec there instead (fieldToJson(field))`;
+  }
+  const proto = Object.getPrototypeOf(value) as object | null;
+  if (proto !== Object.prototype && proto !== null) {
+    return `${at} is a ${value.constructor?.name ?? "class"} instance`;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    const bad = jsonError(v, keyPath(path, k), chain);
+    if (bad !== undefined) return bad;
   }
   return undefined;
 }

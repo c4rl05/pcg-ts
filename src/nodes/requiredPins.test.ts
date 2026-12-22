@@ -21,6 +21,7 @@
  */
 import { describe, expect, it } from "vitest";
 import "../runtime/index.js";
+import "../rig/index.js";
 import "../spawn/index.js";
 import { createPointCloud } from "../data/index.js";
 import { type DataCollection, makeGeometryItem, makeValueItem } from "../graph/data.js";
@@ -33,9 +34,14 @@ import { forEachNode } from "./forEach.js";
 import { attributeReduce, getNodeType, listNodeTypes, mergePoints, transformPoints } from "./index.js";
 import { repeatUntilNode } from "./repeatUntil.js";
 
-/** A small cloud on a line: enough for any node that reads points. */
+/**
+ * A small cloud on a line: enough for any node that reads points. Each point
+ * names a piece of the bar kit in `RIG_PARAMS`, which the rig nodes need
+ * and every other node carries along.
+ */
 function trivialCloud(): DataCollection {
   const geo = createPointCloud(4);
+  geo.attrs.point.add("pieceType", "string", 1, "bar");
   const P = geo.attrs.point.require("P");
   for (let i = 0; i < 4; i++) P.setTuple(i, [i, 0, i * 0.5]);
   return [makeGeometryItem(geo)];
@@ -74,6 +80,25 @@ async function cookWithOpenPin(
   }
 }
 
+/** A kit of one bar, and a rule that joins another to its end. */
+const RIG_PARAMS = {
+  kit: {
+    name: "bars",
+    pieces: [
+      {
+        id: "bar",
+        tags: ["bar"],
+        solid: [{ center: [0, 0, 0.5], size: [0.2, 0.2, 1] }],
+        sockets: [
+          { id: "a", kind: "point", tag: "start", frame: { at: [0, 0, 0], out: [0, 0, -1], up: [0, 1, 0] } },
+          { id: "b", kind: "point", tag: "end", frame: { at: [0, 0, 1], out: [0, 0, 1], up: [0, 1, 0] } },
+        ],
+      },
+    ],
+  },
+  rules: [{ from: { tag: "end" }, place: [{ piece: "bar", socket: "a" }], maxDepth: 2 }],
+};
+
 /**
  * Params for the types whose DEFAULTS are refused before the inputs are
  * read — a node that checks its params first never reaches the pin. Only
@@ -82,6 +107,8 @@ async function cookWithOpenPin(
 const PARAMS: Record<string, Record<string, unknown>> = {
   pathShift: { attributes: ["density"], outNames: ["nextDensity"] },
   quotaRebalance: { min: [0.1, 0.3, 0.6], max: [0.2, 0.4, 0.7] },
+  rigGrow: RIG_PARAMS,
+  rigAttach: RIG_PARAMS,
 };
 
 /** Skip the `__test_*` fixtures other suites register. */
@@ -120,6 +147,12 @@ describe("PinDef.optional, measured against the cook", () => {
       "mergePrimitives.in",
       "meshFromField.in",
       "polygonBoolean.clip",
+      "rigAttach.avoid",
+      "rigAttach.bodies",
+      "rigAttach.volumes",
+      "rigGrow.avoid",
+      "rigGrow.bodies",
+      "rigGrow.volumes",
       "volumeSample.in",
     ]);
   });

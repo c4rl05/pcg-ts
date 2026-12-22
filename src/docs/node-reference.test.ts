@@ -16,6 +16,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { listNodeTypes } from "../index.js";
+// Side effect only: the rig nodes register behind their own subpath, and the
+// reference lists them too.
+import "../rig/index.js";
 import { describeExample, loadGraphs } from "./graphIndex.js";
 import { renderNodeReference } from "./node-reference.js";
 

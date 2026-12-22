@@ -293,6 +293,7 @@ describe("the demos are wired to it", () => {
     "lanterns",
     "planet",
     "racetrack",
+    "rig",
     "road",
     "terrain",
   ];

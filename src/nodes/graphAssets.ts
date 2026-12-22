@@ -404,6 +404,12 @@ class Scan {
       this.readTable(params, path);
       return false;
     }
+    // A rig pass adds pieces to the rig it is given, so its own types join
+    // whatever is above it rather than replacing it.
+    if ((type === "rigGrow" || type === "rigAttach") && this.attr === "pieceType") {
+      this.readRigRules(params, path);
+      return true;
+    }
     const opaque = opaqueReason(type, params, path, this.attr);
     if (opaque !== undefined) this.open.push({ node: path, type, reason: opaque });
     return true;
@@ -415,6 +421,19 @@ class Scan {
       stringParam(params, "name", DEFAULT_ATTR_NAME) === this.attr &&
       stringParam(params, "domain", DEFAULT_DOMAIN) === DEFAULT_DOMAIN
     );
+  }
+
+  /** The piece types a rig pass can place: those its rules name. */
+  private readRigRules(params: Params, path: string): void {
+    this.wrote = true;
+    const rules = Array.isArray(params.rules) ? (params.rules as readonly unknown[]) : [];
+    for (const rule of rules) {
+      const { place, else: otherwise } = (rule ?? {}) as { place?: unknown; else?: unknown };
+      for (const option of [...(Array.isArray(place) ? (place as readonly unknown[]) : []), otherwise]) {
+        const piece = (option as { piece?: unknown } | null | undefined)?.piece;
+        if (typeof piece === "string") this.add({ id: piece, from: "attribute", writtenBy: path });
+      }
+    }
   }
 
   /** The ids one `setAttribute` in string mode can put on a point. */

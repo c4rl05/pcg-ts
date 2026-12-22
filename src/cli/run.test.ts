@@ -282,6 +282,20 @@ describe("pcg run — --param typing", () => {
     expect(fromFile.params).toEqual(inline.params);
   });
 
+  it("reads a json param as JSON of any shape, and names it when the text is not JSON", () => {
+    const schema: ParamSchema = { type: "json", default: [], description: "Data." };
+    const parse = (raw: string): unknown => parseParamValue(fakeIo().io, "rules", schema, raw);
+    expect(parse('[{"from":{"tag":"end"},"turns":[0,90]}]')).toEqual([{ from: { tag: "end" }, turns: [0, 90] }]);
+    expect(parse('"truss"')).toBe("truss");
+    expect(parse("null")).toBe(null);
+    // An object is the value, not a field spec: a json param never takes a field.
+    expect(parse('{"fn":"constant","value":2}')).toEqual({ fn: "constant", value: 2 });
+    for (const raw of ["truss", "{from: 1}", ""]) {
+      expect(() => parse(raw), raw).toThrow(CliUsageError);
+      expect(() => parse(raw), raw).toThrow(/^run: --param rules expects JSON \(quote it for your shell\): /);
+    }
+  });
+
   it("names the param and lists the alternatives on a miss", async () => {
     const enumMiss = await run(["run", "test/scatter", "--param", "domain=pointy"]);
     expect(enumMiss.code).toBe(EXIT_USAGE);

@@ -5,7 +5,7 @@
  * run exactly this code.
  *
  * Importing this module REGISTERS the shipped vocabulary — the full
- * standard node library plus every primitive — the same side-effect
+ * standard node library, every primitive and the rig nodes — the same side-effect
  * imports the CLI entry performs, and for the same reason: names are
  * resolved inside `deserializeGraph` against a global registry, so a
  * worker that forgot them would reject every graph it was sent. It never
@@ -14,6 +14,7 @@
  */
 import "../index.js";
 import "../primitives/index.js";
+import "../rig/index.js";
 import { cook, type Graph } from "../graph/index.js";
 import type { Diagnostic } from "../diagnostics/index.js";
 import { GraphSerializationError, deserializeGraph, type SerializedGraph } from "../nodes/serialize.js";
@@ -33,7 +34,7 @@ interface GraphEntry {
 
 /** What to do about a name this worker's registry does not hold; appended to the loader's own message. */
 const UNREGISTERED_IN_WORKER =
-  "this graph was loaded in a cook worker, which has a registry of its own: it holds the standard nodes and the shipped primitives, " +
+  "this graph was loaded in a cook worker, which has a registry of its own: it holds the standard nodes, the shipped primitives and the rig nodes, " +
   "and not what your app registered on the main thread. If the name is one of yours, import the module that registers it in the worker too, " +
   'before "pcg-ts/worker/browser" (or "pcg-ts/worker/node"), and start that worker module from CookWorkerPool\'s createWorker; ' +
   'see "Custom nodes in workers" in docs/authoring.md';

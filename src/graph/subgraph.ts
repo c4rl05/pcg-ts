@@ -5,6 +5,7 @@ import { type Field, isField } from "../fields/index.js";
 // boundary: this is the grammar itself, which the graph layer needs
 // because a body's field expressions are rebuilt against a wrapper's
 // exposed values at cook time and building is the only door a value has.
+import { copyParamValue } from "./paramValue.js";
 import { type FieldBindings, fieldFromJson } from "../fields/fieldJson.js";
 import { type ParamFieldRef, type ParamScan, paramScan, refLabel } from "./paramScan.js";
 import { hashCombine, hashString } from "../random/index.js";
@@ -710,11 +711,6 @@ function checkSlotConflicts(scan: ParamScan, paramList: readonly ExposedParam[])
   }
 }
 
-/** Array defaults are copied so no two instances share one mutable list. */
-function copyParamDefault(v: ParamValue): ParamValue {
-  return Array.isArray(v) ? ([...v] as ParamValue) : v;
-}
-
 /** Detached copy of one exposed param: handles become bare ids, arrays are copied. */
 function detachParam(exp: ExposedParam): ExposedParam {
   return {
@@ -724,7 +720,7 @@ function detachParam(exp: ExposedParam): ExposedParam {
       param: t.param,
       ...(t.acceptsField !== undefined ? { acceptsField: t.acceptsField } : {}),
     })),
-    schema: { ...exp.schema, default: copyParamDefault(exp.schema.default) },
+    schema: { ...exp.schema, default: copyParamValue(exp.schema.default) },
   };
 }
 
@@ -1413,7 +1409,7 @@ export function prepareWrapper(
       }
       slotOwners.set(slot, exp.name);
     }
-    defaultParams[exp.name] = copyParamDefault(exp.schema.default);
+    defaultParams[exp.name] = copyParamValue(exp.schema.default);
   }
   checkBodyReferences(scan, paramNames);
   checkSlotConflicts(scan, exposedParams);

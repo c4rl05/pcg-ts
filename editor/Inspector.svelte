@@ -3,8 +3,8 @@
    * Schema-driven param inspector for the selected node. Widgets derive
    * entirely from the registry's ParamSchema: numbers respect min/max,
    * enums become selects, vecs get one input per component, stringLists
-   * are row-editable, items are read-only, and field-capable params get
-   * the constant/field toggle (FieldParam).
+   * are row-editable, json is a text box (JsonParam), items are read-only,
+   * and field-capable params get the constant/field toggle (FieldParam).
    *
    * Pure content: the floating card around it — width, backing, scroll,
    * and the narrow-screen drawer — belongs to Editor, which renders this
@@ -12,6 +12,7 @@
    * reason: "nothing selected" is expressed by the panel not existing.
    */
   import FieldParam from "./FieldParam.svelte";
+  import JsonParam from "./JsonParam.svelte";
   import NumberBox from "../shared/NumberBox.svelte";
   import { clampToSchema } from "./controller.js";
   import type { EditorController, ParamView } from "./controller.js";
@@ -164,6 +165,11 @@
             {/each}
             <button class="add" onclick={() => addListItem(view)}>+ Add</button>
           </div>
+        {:else if view.schema.type === "json"}
+          <JsonParam {view} onPlain={(value) => onPlain(node.id, view.key, value)} />
+        {/if}
+        {#if view.drivenBy !== undefined}
+          <div class="driven">Driven by the graph param "{view.drivenBy}": an edit here changes every node it drives</div>
         {/if}
       </div>
     {/each}
@@ -247,6 +253,12 @@
   .ptype {
     color: var(--ed-ink-ghost);
     font-size: 10px;
+  }
+  .driven {
+    margin-top: 4px;
+    color: var(--ed-ink-faint);
+    font-size: var(--ed-t-meta);
+    line-height: 1.5;
   }
   .readonly {
     color: var(--ed-ink-faint);

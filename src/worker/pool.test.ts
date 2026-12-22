@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // Registers the full vocabulary main-side, exactly like the worker host
 // does worker-side — the corpus graphs reference registered primitives.
 import "../primitives/index.js";
+import "../rig/index.js";
 import {
   CookCancelledError,
   Graph,
@@ -137,6 +138,30 @@ afterAll(() => {
 });
 
 describe("CookWorkerPool", () => {
+  it("grows a rig byte-identically to the main thread, every column of it", async () => {
+    const pool = new CookWorkerPool({ workers: 1, createWorker: entry.createWorker });
+    try {
+      const json = loadGraphJson("examples-truss-rig.json");
+      // The corpus graph hands back instances; the solver's own answer is the
+      // columns behind them, and why it refused what it did.
+      const whole: SerializedGraph = {
+        ...json,
+        outputs: [
+          ...json.outputs,
+          { id: "lights", pin: "rig", name: "columns" },
+          { id: "mains", pin: "rejects", name: "rejects" },
+        ],
+      };
+      const local = await cookLocally(whole);
+      const remote = await pool.cook({ graph: whole });
+      expect(outputsDiff(local, remote.outputs)).toBeNull();
+      const columns = local.columns![0];
+      expect(columns.kind === "geometry" && columns.geo.pointCount).toBeGreaterThan(200);
+    } finally {
+      await pool.close();
+    }
+  }, 60_000);
+
   it("cooks a corpus of example graphs byte-identically to the main thread", async () => {
     const pool = new CookWorkerPool({ workers: 2, createWorker: entry.createWorker });
     try {

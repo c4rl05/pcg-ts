@@ -34,6 +34,7 @@ import { resolveExposedParam } from "./subgraphParams.js";
 // side effect that lets `deserializeGraph` resolve a `ref` by name.
 import { loadGraphs } from "../docs/graphIndex.js";
 import "../primitives/index.js";
+import "../rig/index.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -499,8 +500,8 @@ describe("describeGraphAssets: the graph corpus", () => {
   );
 
   it("finds every spawner in the corpus, bodies included", () => {
-    expect(new Set(spawners.map((s) => s.file)).size).toBe(31);
-    expect(spawners).toHaveLength(49);
+    expect(new Set(spawners.map((s) => s.file)).size).toBe(32);
+    expect(spawners).toHaveLength(50);
     // Eight of them are inside a `write/instances-by-species` body.
     expect(spawners.filter((s) => s.node.includes(" > "))).toHaveLength(8);
   });
@@ -553,6 +554,14 @@ describe("describeGraphAssets: the graph corpus", () => {
         // here for the plain reason the rest of this list exists.
         "reed",
         "rod",
+        // The pieces of `examples-truss-rig`: "section" is written by a
+        // setAttribute and the rest are read out of the rig nodes' rules.
+        "cap",
+        "corner",
+        "head",
+        "joiner",
+        "section",
+        "stub",
         // Orion's stars in `basics-a-table-of-points`.
         "sphere",
         "stud",

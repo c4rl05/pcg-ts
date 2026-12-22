@@ -26,6 +26,7 @@ import { describe, expect, it } from "vitest";
 // the whole public barrel so "every registered node type" means every node
 // type the library ships (spawnInstances lives outside `src/nodes`).
 import "../index.js";
+import "../rig/index.js";
 import { createPolyline, createTriangleMesh } from "../data/index.js";
 import {
   evaluateField,

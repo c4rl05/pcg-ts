@@ -5,6 +5,7 @@ import { type Field, isField } from "../fields/index.js";
 // graph layer needs it because rebinding a graph param means REBUILDING the
 // expressions that read it, and building is the only door a value has into
 // `Field.key`.
+import { frozenParamValue } from "./paramValue.js";
 import { fieldFromJson } from "../fields/fieldJson.js";
 import { hashCombine, hashString } from "../random/index.js";
 import type { DataCollection } from "./data.js";
@@ -526,7 +527,7 @@ export class Graph {
       out.push(
         Object.freeze({
           ...param,
-          value: Array.isArray(param.value) ? Object.freeze([...param.value]) : param.value,
+          value: frozenParamValue(param.value),
         }) as GraphParam,
       );
     }
@@ -576,7 +577,7 @@ export class Graph {
     const params = [...this._graphParams];
     params[index] = Object.freeze({
       ...next,
-      value: Array.isArray(value) ? Object.freeze([...value]) : value,
+      value: frozenParamValue(value),
     }) as GraphParam;
     this._graphParams = Object.freeze(params);
     // The slots it DRIVES take the value outright. This is the half a field

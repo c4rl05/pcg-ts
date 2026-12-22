@@ -69,6 +69,8 @@ import {
 import { type BatchSummary, summarizeItem } from "../cli/summary.js";
 // Side effect only: this is what makes `ref: { name }` resolvable.
 import "../primitives/index.js";
+// And this is what makes `rigGrow` and `rigAttach` node types a graph can name.
+import "../rig/index.js";
 
 /**
  * Cooperative yield budget handed to every corpus cook. Not a

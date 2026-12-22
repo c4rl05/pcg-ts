@@ -4,7 +4,7 @@ Generated from the graphs in [`graphs`](../graphs) by `node scripts/gen-graphs.m
 
 Each file teaches ONE thing and cooks from JSON alone — no runtime-injected data, so `pcg cook <file>` on a clean install reproduces exactly what the corpus test asserts.
 
-110 examples, alphabetical by file:
+111 examples, alphabetical by file:
 
 - [basics-a-draw-that-survives-a-move.json](#basics-a-draw-that-survives-a-movejson) — Keep a random draw when the point moves
 - [basics-a-table-of-points.json](#basics-a-table-of-pointsjson) — Write a table of points into the graph
@@ -108,6 +108,7 @@ Each file teaches ONE thing and cooks from JSON alone — no runtime-injected da
 - [examples-riverbank.json](#examples-riverbankjson) — Riverbank
 - [examples-streamed-terrain.json](#examples-streamed-terrainjson) — One cell of a streamed world, halo and all
 - [examples-tree.json](#examples-treejson) — Grow a tree by rewriting a point cloud
+- [examples-truss-rig.json](#examples-truss-rigjson) — Grow a truss rig and hang the lamps
 - [pipeline-1-boundary.json](#pipeline-1-boundaryjson) — Staged pipeline 1/5 — the ground and the wall
 - [pipeline-2-districts.json](#pipeline-2-districtsjson) — Staged pipeline 2/5 — district centres and the field they claim
 - [pipeline-3-lots-edits.json](#pipeline-3-lots-editsjson) — Staged pipeline 3/5, edited — hand-placed plots that win on priority
@@ -2128,6 +2129,24 @@ GROWTH AS A FIXED POINT, because this library has no recursion: a subgraph may n
 **Outputs:** `tree` (from `branches`.`out`)
 
 Cook it: `pcg cook graphs/examples-tree.json --stats`
+
+## examples-truss-rig.json
+
+**Grow a truss rig and hang the lamps**
+
+FOUR PIECES ARE PLACED BY HAND AND THE REST GROW FROM THEM, in three passes that each take the rig the last one made. A RIG IS ORDINARY GEOMETRY, one point per piece with its type in `pieceType`, so the hand-placed start is four points standing on end (`stand`) and labelled `section` (`start`). THE KIT, the graph param `kit`, says what the pieces are in metres: `solid` boxes nothing else may enter, `clearance` boxes that must stay empty, and SOCKETS where others join, a point at each end of a truss and a rail along each side. One declaration drives all three passes. A PASS IS A LIST OF RULES, and the first rule whose `from` matches an open socket has it. `mains` (rigGrow) sends each start up as a mast: `maxDepth` ends the `mast` rule after three joins, so the next socket falls to `shoulder`, which turns the corner, and everything after that to `span`, which weighs running straight 6 to 1 against a corner and is held level by a `must` that keeps it inside a slab 0.6 m deep around 7.79 m. The foot plate under a mast is that same `mast` rule's `else`: a joiner there would go through the floor, so the cap is placed instead. `branches` (rigGrow) starts on the side rails of the first pass only, which is what `from.pass` is for. A branch leaves sideways at deck height or drops by one section, and a drop's end is told from every other end by its HEIGHT: `weight` is a field read at the open socket, 1 for a corner there and 0 anywhere else. `lights` (rigAttach) places one generation, up to three lamps to a rail (a drop leaves room for two), and `must` upright with the lamp's own -x up refuses the top and both sides of a level truss and all four sides of a mast. Nothing overlaps because every candidate is tested against all placed boxes; a truss with no room for its next piece ends in a dark cap, and so does a branch whose draw picks one. The colours are the types: grey sections, blue joiners, orange corners, green stubs, dark caps, yellow lamps. The meshes come from the graph too, each named after the piece it draws and filling that piece's boxes: the trusses from `tubeLines`, a table of tube centre lines swept once and split by `piece`, the cap and the lamp from their boxes. TRY: another graph seed for another rig, `chance` in `branches` for more or fewer of them, or the `rejects` output of a pass for the pieces that were refused and why. The rules are JSON, so a height is written in each rule that needs it: a graph param cannot reach a number inside them.
+
+**Tags:** `examples`, `rig`, `growth`, `json`, `instancing`
+
+**Seed:** 7
+
+**Node types:** `boxesToMesh`, `filterPrimitivesByAttribute`, `orientAlongVector`, `pointList`, `pointsToPath`, `promoteAttribute`, `rigAttach`, `rigGrow`, `setAttribute`, `spawnInstances`, `sweepProfile`
+
+**Primitives:** *(none)*
+
+**Outputs:** `rig` (from `rig`.`instances`), `section` (from `sectionMesh`.`out`), `joiner` (from `joinerMesh`.`out`), `corner` (from `cornerMesh`.`out`), `stub` (from `stubMesh`.`out`), `cap` (from `capMesh`.`out`), `head` (from `headMesh`.`out`)
+
+Cook it: `pcg cook graphs/examples-truss-rig.json --stats`
 
 ## pipeline-1-boundary.json
 

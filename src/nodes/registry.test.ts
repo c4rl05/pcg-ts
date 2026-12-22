@@ -4,6 +4,7 @@ import type { DataItem } from "../graph/index.js";
 // src/nodes (spawnInstances, dataInput) so the category sweep sees the
 // whole standard library.
 import "../runtime/index.js";
+import "../rig/index.js";
 import "../spawn/index.js";
 import { getNodeType, hasNodeType, listNodeTypes, standardNode } from "./index.js";
 
@@ -524,6 +525,8 @@ describe("category metadata", () => {
       smoothNormals: "surface",
       boxesToMesh: "surface",
       valueConstant: "value",
+      rigGrow: "rig",
+      rigAttach: "rig",
       spawnInstances: "spawn",
       dataInput: "io",
       subgraph: "composite",

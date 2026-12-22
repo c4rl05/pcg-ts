@@ -56,6 +56,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DOMAINS, type DataCollection, cook, deserializeGraph, listNodeTypes } from "../src/index.js";
+import "../src/rig/index.js";
 import {
   GRAPHS_TIME_LIMIT_MS,
   type GraphsGolden,

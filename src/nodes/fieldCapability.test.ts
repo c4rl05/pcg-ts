@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 // src/nodes (spawnInstances, dataInput) so the sweep sees the whole
 // standard library, exactly as registry.test.ts does.
 import "../runtime/index.js";
+import "../rig/index.js";
 import "../spawn/index.js";
 import { listNodeTypes } from "./index.js";
 

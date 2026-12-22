@@ -50,8 +50,9 @@ async function importDist(relative) {
 }
 
 const lib = await importDist("../dist/index.js");
-// Side effect only: the primitives must be registered for the data to name them.
+// Side effect only: the primitives and the rig nodes must be registered for the data to name them.
 await importDist("../dist/primitives/index.js");
+await importDist("../dist/rig/index.js");
 const docs = await importDist("../dist/docs/index.js");
 
 if (typeof docs.renderLlmsIndex !== "function" || typeof docs.cliCommandNames !== "function") {

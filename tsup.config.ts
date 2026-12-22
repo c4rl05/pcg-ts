@@ -10,6 +10,9 @@ export default defineConfig({
     // REGISTERS every primitive: a corpus that registers on import must
     // not be unshakeable weight in `import "pcg-ts"`.
     "src/primitives/index.ts",
+    // Structures that grow round what is already there. Its own entry for the
+    // same reason: importing it registers the rig nodes.
+    "src/rig/index.ts",
     // Off-thread cooking. The pool (worker/index) must be its own entry
     // so its `new URL("./entryNode.js", import.meta.url)` default keeps
     // resolving next to it in dist/worker/, and the two worker entries

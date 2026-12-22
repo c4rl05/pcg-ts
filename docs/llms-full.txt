@@ -3,7 +3,8 @@
 PCG-TS is a deterministic procedural content generation library for
 TypeScript (browser + Node, ESM, package `pcg-ts`, optional three.js
 adapter `pcg-ts/three`, optional WebGPU field evaluation `pcg-ts/gpu`,
-shipped primitive vocabulary `pcg-ts/primitives`).
+shipped primitive vocabulary `pcg-ts/primitives`, structures grown from a
+kit of pieces `pcg-ts/rig`).
 It combines a domain-based attribute data model
 (SoA typed arrays), deferred field expressions, a memoizing node-graph
 executor, and a hierarchical streaming runtime. It is designed to be
@@ -939,7 +940,7 @@ parens are accepted. `P` is NOT sugar for `position()`; the error says so.
 Proven rather than asserted: `parseFieldText(printFieldSpec(s))`
 deep-equals `s` for every corpus spec, and printing is idempotent.
 
-WHICH PARAMS ACCEPT ONE — 100 of the standard library's 448, across 47
+WHICH PARAMS ACCEPT ONE — 100 of the standard library's 465, across 47
 node types, after the rule was swept over every numeric param rather
 than applied case by case (it started at 20; ELEVEN numeric params on
 nodes that take an input are refused today, and they no longer share
@@ -1604,7 +1605,9 @@ so nothing has to be describable and the graph serializes normally.
 `listNodeTypes()` entries carry an optional `category` grouping label
 (absent when a type declared none); the standard library is fully
 categorized: source, sampler, surface, point op, filter, attribute,
-value, spawn, io, composite.
+value, spawn, io, composite. The two `rig` types are listed here too, but
+they register only on `import "pcg-ts/rig"` (see "Rigs"); the `pcg` CLI and
+the library's workers import it themselves.
 
 - applyRules — composite wrapper running a REWRITING GRAMMAR over labelled cells, one round at a time: the recursion of a split grammar in a graph that cannot wire a cycle. A rule is a PIN PAIR: an exposed input and an exposed output with the SAME name, and that name is the label it rewrites. Each round the frontier is partitioned by the string point attribute `labelAttr` (default `"piece"`, splitBox's): input X receives every cell labelled X, output X's cells are that rule's products whatever labels they carry, so a `panel` rule whose products are labelled `panel` again is a recursion. A label with no rule is TERMINAL and leaves on `out` in the order cells settle; an exposed input with NO same-named output is a BROADCAST, fed whole to every round. The node's own pins are `in` (the axiom cells) plus the broadcasts, and `out`, `trail`, `rounds` (how many times the body cooked) and `converged` (1, or 0 when `maxDepth` cut the grammar off); the rule pairs are interior and never wired. Only FED rules cook, so a branch is never cooked on an empty input. The body is checked when built: output X may not depend on another rule's input, input X must reach output X, a broadcast must reach some rule, and an output with no same-named input is refused. Variants and stopping are RELABELS in the branch, never wrapper params, and every relabel costs one round of depth, so size `maxDepth` (default 32, ceiling 1024) for it. Every cell gets `depthAttr` (i32, default `"ruleDepth"`, its lineage depth) and every fed cell gets `rollAttr` (f32 in [0, 1), default `"ruleRoll"`), hashed from the node seed, the rule's label and a scope identity: the cell's own by default (plus the round, so a relabel-only recursion draws afresh each round), or with `scoped`/`scopeOf` (parallel stringLists) its nearest ancestor fed to the named rule (`"root"` for its axiom cell), so every window under one facade rolls the same number; a scoped cell with no such ancestor is refused, and a rule scoped to itself is refused as a no-op. Products must derive from the rule's input (a hidden u32 `__ruleSrc` column, handed back on `out` as the axiom cell carried it, so applyRules nests inside another's rule branch); one that lost it or names a cell fed to another rule is refused. TERMINATION IS REPORTED, NOT THROWN: cells still feeding a rule at `maxDepth` go to `out` unexpanded, `converged` is 0, and the detail attribute `rulesCutOff` on `out` (i32, one component per rule) counts them, beside `rulesCutOffRules` (string, same order) naming each rule; a grammar grown past 4194304 cells is refused, naming the round. THE DERIVATION TRAIL: `trail` holds every FED cell (one row per rule application, with its box, label = its rule, depth and roll), round by round and, within a round, rule by rule in exposed-output order; `parentAttr` (i32, default `"ruleParent"`) on `trail` and `out` is the `trail` ROW of the application that produced the cell, -1 for a cell from `in`, so a row's parent is always an earlier row. Read an ancestor's box with transferByIndex (source = trail, index `attribute("ruleParent")`, outOfRange miss), or draw the tree with connectByIndex. The trail is built only when wired or declared as an output; unread, it is empty and costs nothing, and `out` is identical either way. Wiring it never fails a cook: a column its rows carry in two shapes is left off and named in the detail attribute `trailDroppedColumns`. The body cooks under one seed for every round, so a randomField in a relabel-only recursion repeats the parent's draw (use `ruleRoll` for a per-round chance), and a cell's subtree is independent of its siblings only when every node in its branches is elementwise. CPU loop; inline payload only (no `ref`). Create with `applyRulesNode(inner, exposedInputs, exposedOutputs, exposedParams)`. Its siblings are subgraph (once), forEach (once per item) and repeatUntil (until settled)
 - arcTile — tile a repeated placement along stated ARC RANGES of one polyline: `ranges` is a point cloud, ONE POINT PER RANGE, carrying `startAttr`/`lengthAttr` as world-unit arc coordinates, and each range takes `ceil(len / spacing)` tiles at the centres of that many equal sub-intervals, so the realized pitch is `len/count` and never exceeds `spacing`. The output is a plain point CLOUD (P, `rot` turning `axis` onto the tangent, `scale` tapered on the two off-axis components, tangent, curveU) carrying the path's PRIMITIVE attributes and any `rangeNames` columns; `spacing`/`flare`/`taper` are fields resolving on the RANGES cloud, one value per range. `curveU` is the fraction of the WHOLE path and not of the range — that is what `tileIndexAttr` is for. A zero-length range is REFUSED rather than placed as one tile, and an open path refuses a range running outside it rather than clamping (a closed one takes the start mod L and wraps, but still refuses `len > L`); `pathAttr` is required as soon as the input holds more than one polyline. Each tile's seed is rooted in its own range, so retuning one range disturbs no other's tiles, and the cap is 1048576 tiles summed across ranges. Its defaults are runFit's output names, so detect-then-retile needs no renaming — but only HALF of that pairing is automatic: `lengthAttr` matches runFit's `spanAttr`, which runFit always writes, while `startAttr` matches only runFit's SUGGESTION for its own `startAttr`, an opt-in slot defaulting to `""` that writes nothing until you name it
@@ -1662,6 +1665,8 @@ value, spawn, io, composite.
 - removeAttribute — delete named attributes from a domain (`strict` errors on a missing name); refuses to delete point `P`
 - repeatPoints — emit every point `count` times and number its copies 0 to count - 1 in `indexAttr` (i32, default `"copy"`). `count` is field-capable and resolves on the input's POINT domain, one count per point: Math.round (half up), clamped at 0, so 0 drops the point; a non-finite count is refused, and the cap of 4194304 is on the summed total. This is the per-point fan-out a stack of storeys or a row of bays needs, and it replaces copying a fixed N-point rule cloud onto every point with copyToPoints and filtering away the slots past each point's count. Output is POINT-MAJOR (every copy of point 0, then point 1); every point attribute, strings included, rides onto every copy and detail attributes come through unchanged. The copies are COINCIDENT: place them downstream with a field reading `attribute("copy")`. Copy k of a point with seed s gets seed hashCombine(s, k), copy 0 included, so chained repeats stay distinct (give the second one a different `indexAttr`) and count 1 is not a byte-identical pass-through. Opt-in `countAttr` writes the point's own rounded count on every copy. TOPOLOGY IS DROPPED; to repeat a path or mesh as a shape use copyToPoints with `topology "keep"`. CPU only
 - repeatUntil — composite wrapper cooking its body until it SETTLES: exactly one exposed input and one exposed output must be named `carry`, each round fed its own last output, and two value pins `rounds` and `converged` (1/0, deliberately not booleans) are synthesized alongside, which the body may not shadow. `maxRounds` (default 12, ceiling 1024) and `settleAttr` (default `"moves"`) are the only wrapper params in the library that are NOT exposed from the body. After EVERY round, `settleAttr` is read from the DETAIL domain of every geometry on `carry` and settled means every component is 0; an absent attribute is a validation error naming the round and listing the detail columns rather than being read as zero, a string-typed one is refused, and NaN NEVER settles — it burns the budget and reports `converged: 0`. Reaching `maxRounds` is not an error. THE BODY'S SEED DOES NOT ROTATE between rounds: it is set once, outside the loop, because a fixed point exists only if the body is one function. That is the exact mirror of forEach's cost — branches whose inputs did not change get memo reuse across rounds — and every non-report output carries the LAST round's items only
+- rigAttach — (needs `import "pcg-ts/rig"`) join ONE generation of pieces from a kit to the open sockets of a rig: lamps under a truss, brackets on a wall, caps on loose ends. Rules, conditions, limits and pins are rigGrow's, less `retreat`, the wave and retreat bounds and the `waves` output. On a rail socket `at` says where to try (`{ "every": m }`, `{ "count": n }`, `{ "random": n }` or a list of metres; the middle by default). `group` numbers each row it makes, across sections in one straight line, and `groupIndex` counts along it. Unbounded: cook it whole, never cell by cell
+- rigGrow — (needs `import "pcg-ts/rig"`) grow a structure out of the pieces on `rig`: pipes, trusses, scaffolds. `kit` is a registered kit's name, `{ name, hash }`, or a whole kit inline; `rules` offer pieces to open sockets by tag, wave after wave, until nothing fits. Pieces never overlap (oriented boxes, checked always); `must` adds conditions (upright, inside, outside, clearOfPath, minDistance, maxRun) and `limits` budgets by count or cost. Seed it with points that carry a string `pieceType` naming a kit piece and no `pieceId`. Output `rig` is one point per piece, drawn by spawnInstances with `assetAttr: "pieceType"`; `rejects` (built when read) says why each refused candidate was refused, and `converged` is 0 when a bound stopped the growth. Unbounded: cook it whole, never cell by cell. See "Rigs"
 - runFit — cut each polyline into runs at along-arc GAPS of `gap` or more, then least-squares fit `valueAttr` against arc position within each run: `slopeAttr`, `residualAttr` and `spanAttr` are required, `idAttr`/`indexAttr`/`countAttr`/`startAttr`/`interceptAttr` opt in, and every one lands on the POINT domain (f32, or i32 for id/index/count, defaulting to -1 for id and index and 0 elsewhere). All but `indexAttr` repeat one value identically across a run's members; `indexAttr` is each member's OWN 0-based position within its run, which is what makes `index == 0` select exactly one point per run — the single-point-per-run cloud arcTile eats. The input is cloned, so topology survives. It is pathRuns' sibling and cuts differently: pathRuns cuts where something already FLAGGED a point, this cuts at EMPTY ARC, which nothing upstream can flag. `residualAttr` is the WORST-CASE absolute residual and not RMS, and a two-point run always fits exactly and reports ~0 — filter on `countAttr` before trusting one. A NaN `valueAttr` is excluded from the fit but stays a MEMBER of its run, while a non-finite or DECREASING arc coordinate is refused rather than read as a huge gap; a closed wrapping path under a custom `arcAttr` with `period` 0 is refused, since 0 means the path's measured world-unit length and a `curveU` coordinate is not in those units. `spanAttr` (always written, default `"runSpan"`) is arcTile's `lengthAttr` default, so detect-then-retile needs no renaming — but `startAttr` is one of the OPT-INS, defaulting to `""`, so arcTile's matching `"runStart"` default is a suggestion this node honours only once you name the slot
 - sampleNearestPoint — look up the nearest point of a second `source` cloud per point: distance, source index, and optionally copy one of its attributes; misses report distance Infinity / index -1 and leave a copied attribute at its prior value
 - segmentCrossings — one POINT PER CROSSING among the input's 2-vertex primitives (any primtype: connectPoints' edges, connectByIndex's bars, two-point pieces), as a plain cloud with no topology: the middle of a braced panel's X, the knot where two webs meet, the rivet or gusset that belongs there. Two segments cross when their CLOSEST APPROACH is within `tolerance` (default 0.001 world units) at a place INTERIOR to both, so one rule covers coplanar bars that intersect and 3D bars that pass a stated offset apart; the point sits at the midpoint of the two closest points. A meeting within `tolerance` of either segment's end is a TOUCH (an L, a T, a shared joint) — excluded by default, reported with `endpoints` `include`. Parallel pairs, self-pairs and zero-length segments are never reported; other primitives are ignored rather than refused, and no segments at all is an empty cloud, not an error. Each pair appears at most once, ordered by the lower primitive id then the higher. Writes i32 `primAAttr` < `primBAttr` (the two primitive ORDINALS, with transferByIndex's renumbering caveat), the unit `bisectorAttr` of the ACUTE angle pointing along A's own direction, and opt-in `normalAttr` (completing an orthonormal frame with the bisector) and `distanceAttr`; a standard column name, or one name for two reports, is refused. `seed` is hashed from the node seed and the two primitive ids, so a crossing keeps its identity when others come and go. Spatially hashed, so cost follows the pairs actually near each other; more than 1,048,576 crossings is refused naming `tolerance`
@@ -1930,6 +1935,38 @@ Three rules an agent needs before choosing one:
    A targetless param takes a Field as its value too — it is spliced into
    the expression that reads the name — so "uniform over the cook" is not
    the dividing line.
+
+## Rigs (`pcg-ts/rig`)
+
+Structures joined from a kit of pieces. The full account, with a graph that
+loads as it stands, is `docs/authoring.md`, "Rigs: structures that grow".
+
+- KIT: `{ name, pieces }`; piece: `{ id, tags, solid, clearance?, sockets,
+  cost? }`, `id` being the asset id too. `solid` and `clearance` are lists of
+  `{ center, size }` in the piece's own frame.
+- SOCKET: `{ id, kind: "point" | "rail", tag, frame: { at, out, up } }`, a rail
+  adding `length` and optionally `spacing`. `out` (+Z) points AWAY from the
+  piece, `up` (+Y) is square to it, and a rail runs along +X = up x out from
+  `at`. Joined sockets have opposite `out` and equal `up`, turned by the
+  rule's `turns` (degrees). `contact` is how deep joined pieces may enter
+  each other; the two sockets' depths add.
+- CITING: write the kit in the graph and it loads anywhere. A kit cited by
+  name must be registered with `registerKit` on every thread that cooks it,
+  workers included. For two passes on one kit, declare it once as a graph
+  param with two `targets`.
+- RULES: `{ from, place, else?, at?, chance?, priority?, maxDepth?, retreat?,
+  pick?, must?, shareClearance?, name? }`. The FIRST rule matching a socket has
+  it. `weight` and `chance` take a field of P, rot, seed, depth, along and
+  socketAt, and cannot read a graph param.
+- PASSES: one node each. Wire `rig`, `bodies` and `volumes` on to the next.
+  A later pass never moves earlier pieces, and re-cooks alone.
+- NOTHING GREW: declare `rejects` as an output and read `reason` (`overlap`,
+  `spacing`, a condition's name, `limit <tag>`) and `hitId`.
+- IDS: `pieceId` (u32 x2) hashes the parent, the socket and the place on it,
+  never an index or the order of placing.
+- SPEED: about 26 ms for 5,000 pieces in three passes on the development
+  desktop, about 2 ms for a 200-piece block. A field in a rule costs per WAVE,
+  so one long line, with one socket in each wave, pays it once per piece.
 
 ## Key invariants and contracts
 
@@ -3038,8 +3075,8 @@ stale and a stale skill is worse than none.
 
 ## Example corpus (index: docs/graphs.md, machine-readable: docs/graphs.json)
 
-110 graphs under `graphs/`, each named by what it teaches and
-carrying its own `meta` block: 90 single-concept `basics-*.json`, 12
+111 graphs under `graphs/`, each named by what it teaches and
+carrying its own `meta` block: 90 single-concept `basics-*.json`, 13
 composed `examples-*.json`, plus the 8-file staged pipeline
 `pipeline-*.json` below. Every one cooks from
 JSON alone — no `dataInput`, whose items never survive serialization —

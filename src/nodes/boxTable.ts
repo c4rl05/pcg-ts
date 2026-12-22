@@ -57,6 +57,15 @@ const SPHERE_SLACK = 1e-9;
  */
 const BOUNDARY_REL = 1e-12;
 
+/**
+ * The length of a vector. `Math.hypot` is not used here: its precision is
+ * the engine's choice, so a decision resting on it could differ between two
+ * browsers, where IEEE `*`, `+` and `sqrt` cannot.
+ */
+function length3(x: number, y: number, z: number): number {
+  return Math.sqrt(x * x + y * y + z * z);
+}
+
 /** Cell coordinates past this are folded by widening the cell (cost only). */
 const CELL_COORD_LIMIT = 2 ** 29;
 
@@ -311,13 +320,29 @@ export function buildLevels(T: BoxTable, tRad: Float64Array, qRad: Float64Array,
 }
 
 /**
+ * The columns {@link boxesMeet} reads. A {@link BoxTable} has them, and so
+ * does `src/rig`'s live box store, which grows as it solves: one test for
+ * both, so a solved rig and `boxContact` cannot disagree.
+ */
+export interface OrientedBoxes {
+  /** World centre, 3 per box. */
+  readonly centre: Float64Array;
+  /** The box's own unit axes in the world, 9 per box (rows). */
+  readonly axes: Float64Array;
+  /** World half-extents along those axes, 3 per box. */
+  readonly half: Float64Array;
+  /** 1 where the axes are exactly the world axes. */
+  readonly aligned: Uint8Array;
+}
+
+/**
  * A box cloud in the forms the pair tests want: SoA world centres, the
  * box's own axes as orthonormal rows and world half-extents along them
  * (regimes 2 and 3), the stored LOCAL centre and half-extents (regime 1),
  * and what decides a pair's regime: a frame id shared across both inputs
  * and two flags.
  */
-export interface BoxTable {
+export interface BoxTable extends OrientedBoxes {
   readonly count: number;
   /** World centre, 3 per box. */
   readonly centre: Float64Array;
@@ -461,7 +486,7 @@ export function buildBoxes(nodeType: string, geo: Geometry, pin: string, ids: Fr
       rotW[i * 4 + 1] = qy;
       rotW[i * 4 + 2] = qz;
       rotW[i * 4 + 3] = qw;
-      const len = Math.hypot(qx, qy, qz, qw);
+      const len = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
       if (!Number.isFinite(len)) {
         throw new Error(
           `${nodeType}: point ${i} on pin "${pin}" has a non-finite "rot" (${qx}, ${qy}, ${qz}, ${qw}). Fix whatever wrote it, or filter the point out first.`,
@@ -600,12 +625,12 @@ function alignedMeet(
  *   axis, |d . A_a| + sum_b hb_b |A_a . B_b|, is <= the query's.
  * - INSIDE: the query lies in the target, the same test the other way.
  */
-function boxesMeet(
+export function boxesMeet(
   mode: ModeCode,
-  q: BoxTable,
+  q: OrientedBoxes,
   qh: Float64Array,
   i: number,
-  t: BoxTable,
+  t: OrientedBoxes,
   j: number,
 ): boolean {
   const qc = q.centre;
@@ -836,7 +861,7 @@ export function testedBoxes(Q: BoxTable, margin: Column, marginMin?: Column, mar
       }
     }
     empty[i] = gone ? 1 : 0;
-    radius[i] = gone ? 0 : Math.hypot(qh[i * 3], qh[i * 3 + 1], qh[i * 3 + 2]);
+    radius[i] = gone ? 0 : length3(qh[i * 3], qh[i * 3 + 1], qh[i * 3 + 2]);
   }
   return { Q, qc, qh, lqc, lqh, empty, radius, world: { ...Q, centre: qc, half: qh } };
 }
@@ -844,7 +869,7 @@ export function testedBoxes(Q: BoxTable, margin: Column, marginMin?: Column, mar
 /** The bounding-sphere radius of every box as stored. */
 export function storedRadii(T: BoxTable): Float64Array {
   const out = new Float64Array(T.count);
-  for (let j = 0; j < T.count; j++) out[j] = Math.hypot(T.half[j * 3], T.half[j * 3 + 1], T.half[j * 3 + 2]);
+  for (let j = 0; j < T.count; j++) out[j] = length3(T.half[j * 3], T.half[j * 3 + 1], T.half[j * 3 + 2]);
   return out;
 }
 
@@ -888,7 +913,7 @@ export function pairMeets(mode: ModeCode, tq: TestedBoxes, i: number, T: BoxTabl
  * in radians (2^-23), doubled: where two boxes share a plane each is judged
  * from the other's slightly turned axes as well as its own.
  */
-const ROT_ROUNDING = 2 ** -22;
+export const ROT_ROUNDING = 2 ** -22;
 
 /**
  * The same boxes, each LESS WHAT f32 STORAGE CAN HIDE: every half-extent,
@@ -920,7 +945,7 @@ export function lessRounding(boxes: BoxTable, tested: TestedBoxes): { boxes: Box
     const turn =
       boxes.aligned[i] === 1
         ? 0
-        : ROT_ROUNDING * Math.hypot(far[0] * scaleAbs[o], far[1] * scaleAbs[o + 1], far[2] * scaleAbs[o + 2]);
+        : ROT_ROUNDING * length3(far[0] * scaleAbs[o], far[1] * scaleAbs[o + 1], far[2] * scaleAbs[o + 2]);
     const px = f32Ulp(P[o]);
     const py = f32Ulp(P[o + 1]);
     const pz = f32Ulp(P[o + 2]);

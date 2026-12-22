@@ -88,6 +88,13 @@ Subpath exports (each its own entry in `tsup.config.ts` and
 - `src/primitives` — `pcg-ts/primitives`: the shipped vocabulary.
   Importing it REGISTERS every primitive, which is why it is not in the
   root import
+- `src/rig` — `pcg-ts/rig`: `rigGrow` and `rigAttach`, which join pieces
+  from a kit into one structure and refuse any that would overlap, plus the
+  kit registry. Importing it REGISTERS both nodes, so it is not in the root
+  import either; the CLI, the worker host, the editor and every generator and
+  registry test import it by name, because a gate that does not import it
+  passes without seeing the nodes. `src/nodes/subpathTypes.ts` lists the two
+  types for the "add this import" error
 - `src/worker` — `pcg-ts/worker`: off-thread cooking. The pool plus the
   Node and browser worker entries, which must stay real files in
   `dist/worker/` for the default factory's relative resolve to hold
@@ -126,7 +133,7 @@ a parent — these are three different kinds of thing and the old single
   made it read as the first demo
 - `demos/` — `infinite-world`, `galaxy`, `gpu-world`, `racetrack`,
   `road`, `lanterns`, `cave`, `eiffel`, `brick-build`, `city`, `terrain`,
-  `planet`. Unnumbered on purpose: they encode no order. Each exists because what it shows needs a host — a
+  `planet`, `rig`. Unnumbered on purpose: they encode no order. Each exists because what it shows needs a host — a
   streamed world, a device-resident renderer, a spline the page was handed
   rather than made, a material to read a per-instance channel with, a sun
   to judge a structure by, a clock to play a build on. `brick-build` is
@@ -138,6 +145,9 @@ a parent — these are three different kinds of thing and the old single
   three levels that read their parent, `terrain` contours one density field on
   the worker pool at three resolutions and dresses the result, and `planet`
   falls from orbit to the rooftops (29 m) through five nested levels.
+  `rig` is the path: the page hands the graph a camera path, four passes grow
+  trusses and lamps round it, and "Fly" takes the camera down it. Its lamps
+  read `group` and `groupIndex`, the rows the solver numbers.
   `lanterns` is the material: a `u32` `seed`
   channel drives hue, pulse phase and rate through a `ShaderMaterial`, so
   the graph settles structure while the host owns the clock — which no
@@ -232,6 +242,8 @@ a parent — these are three different kinds of thing and the old single
   fixed camera poses (hero / ground / top) into `preview/`, with a JSON
   sidecar. Opens a real browser; see `scripts/preview.mjs` for why it is a
   repo script rather than a `pcg` subcommand
+- `npm run bench:rig` — time the rig solver from `dist/` against its targets
+  (5,000 pieces in 30 ms, a 200-piece block in 2 ms); exits 1 past 1.5 times one
 - `npm run capture` — regenerate the committed demo screenshots
 - `npm run capture:guides` — regenerate the renders the long-form guides
   embed (`docs/guides/<guide>/<shot>.jpg`). Each shot's depth and camera

@@ -5,6 +5,7 @@
  * FieldSpecs (see fieldJson.ts). Every validation error names the node,
  * param, or pin at fault and states what would be valid.
  */
+import { copyParamValue, sameParamValue, withoutNegativeZero } from "../graph/paramValue.js";
 import {
   type Diagnostic,
   type DiagnosticCode,
@@ -56,6 +57,7 @@ import { type ExposedParamDecl, resolveExposedParam } from "./subgraphParams.js"
 // The ref record lives in its own module so `diagnoseGraph` can tell an
 // inline body from a referenced one; see `./subgraphRefs.ts`.
 import { recordSubgraphRef, subgraphRefOf } from "./subgraphRefs.js";
+import { unknownNodeTypeImportFix } from "./subpathTypes.js";
 // Import cycle, deliberate and safe: the registry stores serialized
 // recipes (so it needs this module's writer and reader) and this module
 // must resolve names (so it needs the registry's lookups). Neither module
@@ -919,16 +921,6 @@ function readGraphParams(v: unknown, nested: boolean, sink: Sink): ReadGraphPara
   return out;
 }
 
-/** Value equality for a param: numbers, strings, bools, and flat lists. */
-function sameParamValue(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i])
-    );
-  }
-  return a === b;
-}
-
 /**
  * Resolve every targeted graph param against the nodes it drives, WRITE its
  * value into them, and hand back the params carrying their merged schemas.
@@ -1281,8 +1273,9 @@ function serializeParamValue(
     plain = new Array<number>(schema.type === "vec3" ? 3 : 4).fill(plain);
   }
   checkParamValue(schema, plain, where);
+  if (schema.type === "json") return withoutNegativeZero(plain);
   refuseNegativeZero(plain, where);
-  return Array.isArray(plain) ? [...(plain as unknown[])] : plain;
+  return copyParamValue(plain as ParamValue);
 }
 
 /**
@@ -2081,11 +2074,12 @@ function readParams(paramsJson: Record<string, unknown>, r: ParamReading, sink: 
         // one `JSON.parse` just allocated. Same value, same validation,
         // same refusal above for anything unrecognised — see
         // `canonicalEnumValue` for the miscompile that makes the identity
-        // worth having. Arrays are copied for the reason they always were:
+        // worth having. Lists and objects are copied, all the way down:
         // the caller's JSON must not alias a live graph's param.
-        params[key] = Array.isArray(value)
-          ? [...(value as unknown[])]
-          : canonicalEnumValue(schema, value);
+        params[key] =
+          typeof value === "object" && value !== null
+            ? copyParamValue(value as ParamValue)
+            : canonicalEnumValue(schema, value);
       }
       r.accepted.add(key);
     });
@@ -2748,14 +2742,17 @@ function readGraphDocument(json: unknown, ctx: ReadContext, sink: Sink): Graph {
           .map((t) => t.type)
           .sort();
         const near = suggestNames(type, valid);
+        // A type that ships behind its own subpath: the import is the fix,
+        // and no near name is what the author meant.
+        const importFix = unknownNodeTypeImportFix(type);
         fault({
           code: "unknown-node-type",
-          message: `node "${id}": unknown node type "${type}"; ${near.clause}registered types: ${valid.join(", ")}`,
+          message: `node "${id}": unknown node type "${type}"; ${importFix === undefined ? near.clause : `${importFix}; `}registered types: ${valid.join(", ")}`,
           path: at("/type"),
           nodeId: id,
           got: type,
           valid,
-          ...suggestionFields(near, (to) => `replace "${type}" with "${to}"`),
+          ...(importFix === undefined ? suggestionFields(near, (to) => `replace "${type}" with "${to}"`) : { fix: importFix }),
         });
       }
       const rawParams = nodeJson.params ?? {};

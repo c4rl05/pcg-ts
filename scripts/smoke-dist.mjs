@@ -33,6 +33,7 @@ function distUrl(relative) {
 
 const INDEX = distUrl("dist/index.js");
 const PRIMITIVES = distUrl("dist/primitives/index.js");
+const RIG = distUrl("dist/rig/index.js");
 const THREE = distUrl("dist/three/index.js");
 const GPU = distUrl("dist/gpu/index.js");
 const PANELS = distUrl("dist/panels/index.js");
@@ -41,6 +42,22 @@ const WORKER = distUrl("dist/worker/index.js");
 const ENTRY_NODE = distUrl("dist/worker/entryNode.js");
 const ENTRY_BROWSER = distUrl("dist/worker/entryBrowser.js");
 const DOCS = distUrl("dist/docs/index.js");
+
+/** A kit of one bar that joins end to end, as a literal for embedding in case code. */
+const RIG_KIT = JSON.stringify({
+  name: "smoke/kit",
+  pieces: [
+    {
+      id: "bar",
+      tags: ["bar"],
+      solid: [{ center: [0, 0, 0.5], size: [0.2, 0.2, 1] }],
+      sockets: [
+        { id: "a", kind: "point", tag: "end", frame: { at: [0, 0, 0], out: [0, 0, -1], up: [0, 1, 0] } },
+        { id: "b", kind: "point", tag: "end", frame: { at: [0, 0, 1], out: [0, 0, 1], up: [0, 1, 0] } },
+      ],
+    },
+  ],
+});
 
 /**
  * Each case runs in its own node subprocess so no case can pre-warm the
@@ -58,6 +75,16 @@ const importCases = [
       const n = pcg.listNodeTypes().length;
       if (n <= 30) throw new Error("expected > 30 registered node types, got " + n);
       if (!pcg.hasNodeType("setAttribute")) throw new Error("setAttribute is not registered");
+      // The rig nodes are behind their own subpath: the root import must not
+      // carry them, and a graph that uses one must be told which import is missing.
+      if (pcg.hasNodeType("rigGrow")) throw new Error('import "pcg-ts" alone registered rigGrow, which belongs to pcg-ts/rig');
+      let message = "";
+      try {
+        pcg.deserializeGraph({ formatVersion: 1, seed: 1, nodes: [{ id: "a", type: "rigGrow", params: {} }], connections: [], outputs: [] });
+      } catch (err) {
+        message = String(err && err.message);
+      }
+      if (!message.includes('import "pcg-ts/rig"')) throw new Error("loading a rigGrow graph did not name the missing import: " + message);
     `,
   },
   {
@@ -75,6 +102,32 @@ const importCases = [
       if (!pcg.hasRegisteredSubgraph("write/height-slope")) {
         throw new Error("primitive write/height-slope (the first one registered) is missing");
       }
+    `,
+  },
+  {
+    name: "pcg-ts/rig imported ALONE, then pcg-ts: one registry, and one kit registry",
+    code: `
+      const rig = await import(${RIG});
+      const pcg = await import(${INDEX});
+      for (const type of ["rigGrow", "rigAttach", "setAttribute"]) {
+        if (!pcg.hasNodeType(type)) throw new Error(type + " is not registered");
+      }
+      if (pcg.listNodeTypes().length <= 30) throw new Error("the standard nodes are missing");
+      rig.registerKit(${RIG_KIT});
+      if (rig.listKits().join() !== "smoke/kit") throw new Error("registerKit did not register the kit");
+      const graph = new pcg.Graph(1);
+      const root = graph.add(pcg.pointList, { positions: [0, 0, 0] });
+      const type = graph.add(pcg.setAttribute, { name: "pieceType", type: "string", stringValue: "bar" });
+      const grow = graph.add(rig.rigGrow, {
+        kit: "smoke/kit",
+        rules: [{ from: { tag: "end" }, place: [{ piece: "bar", socket: "a" }], maxDepth: 3 }],
+      });
+      graph.connect(root, "out", type, "in");
+      graph.connect(type, "out", grow, "rig");
+      graph.output(grow, "rig", "rig");
+      const cooked = await pcg.cook(graph);
+      const n = pcg.firstGeometry(cooked.outputs.rig).pointCount;
+      if (n !== 7) throw new Error("a bar grown 3 each way should be 7 pieces, got " + n);
     `,
   },
   {
@@ -117,6 +170,7 @@ const importCases = [
       await import(${CLI});
       const pcg = await import(${INDEX});
       if (pcg.listSubgraphs().length <= 20) throw new Error("CLI import did not register the primitives");
+      if (!pcg.hasNodeType("rigGrow")) throw new Error("CLI import did not register the rig nodes");
     `,
   },
   {
@@ -184,6 +238,7 @@ const importCases = [
         ["pcg-ts/gpu", ${GPU}],
         ["pcg-ts/cli", ${CLI}],
         ["pcg-ts/primitives", ${PRIMITIVES}],
+        ["pcg-ts/rig", ${RIG}],
         ["pcg-ts/worker", ${WORKER}],
         ["pcg-ts/panels", ${PANELS}],
       ];
@@ -216,7 +271,8 @@ const importCases = [
     name: "pooled cook through dist/worker/entryNode.js in a real Worker",
     code: `
       const { CookWorkerPool } = await import(${WORKER});
-      const { Graph, pointScatterInBounds, serializeGraph } = await import(${INDEX});
+      const { Graph, pointList, pointScatterInBounds, serializeGraph, setAttribute } = await import(${INDEX});
+      const { rigGrow } = await import(${RIG});
       const graph = new Graph(1);
       const scatter = graph.add(pointScatterInBounds, {
         count: 64,
@@ -232,6 +288,21 @@ const importCases = [
         if (!result || !result.outputs || !result.outputs.points) {
           throw new Error("pooled cook returned no 'points' output");
         }
+        // The worker has the rig nodes without the page doing anything, and a
+        // kit written in the graph needs no registering there.
+        const rigGraph = new Graph(1);
+        const root = rigGraph.add(pointList, { positions: [0, 0, 0] });
+        const type = rigGraph.add(setAttribute, { name: "pieceType", type: "string", stringValue: "bar" });
+        const grow = rigGraph.add(rigGrow, {
+          kit: ${RIG_KIT},
+          rules: [{ from: { tag: "end" }, place: [{ piece: "bar", socket: "a" }], maxDepth: 3 }],
+        });
+        rigGraph.connect(root, "out", type, "in");
+        rigGraph.connect(type, "out", grow, "rig");
+        rigGraph.output(grow, "rig", "rig");
+        const grown = await pool.cook({ graph: serializeGraph(rigGraph) });
+        const pieces = grown.outputs.rig[0].geo.pointCount;
+        if (pieces !== 7) throw new Error("the pooled rig should be 7 pieces, got " + pieces);
       } finally {
         await pool.close();
       }
@@ -248,6 +319,11 @@ const cliCases = [
       if (!/\d+ node types/.test(out)) return "output does not report a node-type count";
       return undefined;
     },
+  },
+  {
+    name: "CLI: pcg nodes rigGrow: the CLI shares the registry pcg-ts/rig fills",
+    args: [join(root, "bin/pcg.mjs"), "nodes", "rigGrow"],
+    check: (out) => (/^rigGrow {2}\[rig\]/m.test(out) ? undefined : "no rigGrow entry"),
   },
   {
     name: "CLI: pcg validate graphs/basics-primitive-ref.json",
@@ -316,6 +392,7 @@ function fail(name, detail, proc) {
 const requiredEntries = [
   "dist/index.js",
   "dist/primitives/index.js",
+  "dist/rig/index.js",
   "dist/three/index.js",
   "dist/gpu/index.js",
   "dist/panels/index.js",

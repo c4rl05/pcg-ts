@@ -3935,6 +3935,264 @@ is the whole thing in three nodes: scatter, `connectPoints` writing an
 `edgeLength`, then this node keeping the short edges — fewer than half
 the trails come out, and what comes out is still a network.
 
+## Rigs: structures that grow
+
+`rigGrow` and `rigAttach` join pieces from a kit into one structure: pipes,
+trusses, scaffolds, and the lamps that hang from them. Each new piece knows
+what it is joined to and is refused where it would overlap another. The two
+nodes are in `pcg-ts/rig`, and importing it registers them:
+
+```ts
+import "pcg-ts/rig";
+```
+
+Without the import, a graph that uses them is refused as having an unknown
+node type, and the error names this import. The `pcg` CLI, the editor and the
+library's cook workers import it already.
+
+- `rigGrow` offers pieces to every open socket, then to the sockets those
+  pieces open, until nothing more fits.
+- `rigAttach` does one round of the same. What it places opens nothing in
+  that node.
+
+This graph starts from one truss section placed by hand, grows a truss that
+stays within 6 m of the origin, and hangs a lamp under each section that lies
+level with its lower side down:
+
+```json
+{
+  "formatVersion": 1,
+  "seed": 7,
+  "params": [
+    { "name": "kit",
+      "targets": [{ "node": "truss", "param": "kit" }, { "node": "lamps", "param": "kit" }],
+      "value": { "name": "truss", "pieces": [
+        { "id": "section", "tags": ["truss"],
+          "solid": [{ "center": [0, 0, 0.5], "size": [0.3, 0.3, 1] }],
+          "sockets": [
+            { "id": "a", "kind": "point", "tag": "end",
+              "frame": { "at": [0, 0, 0], "out": [0, 0, -1], "up": [0, 1, 0] } },
+            { "id": "b", "kind": "point", "tag": "end",
+              "frame": { "at": [0, 0, 1], "out": [0, 0, 1], "up": [0, 1, 0] } },
+            { "id": "under", "kind": "rail", "tag": "chord", "length": 0.8, "spacing": 0.5,
+              "frame": { "at": [0, -0.15, 0.1], "out": [0, -1, 0], "up": [-1, 0, 0] } } ] },
+        { "id": "corner", "tags": ["truss"],
+          "solid": [{ "center": [0, 0, 0.15], "size": [0.3, 0.3, 0.3] }],
+          "sockets": [
+            { "id": "a", "kind": "point", "tag": "end",
+              "frame": { "at": [0, 0, 0], "out": [0, 0, -1], "up": [0, 1, 0] } },
+            { "id": "side", "kind": "point", "tag": "end",
+              "frame": { "at": [0.15, 0, 0.15], "out": [1, 0, 0], "up": [0, 1, 0] } } ] },
+        { "id": "lamp", "tags": ["lamp"],
+          "solid": [{ "center": [0, -0.2, 0], "size": [0.2, 0.4, 0.2] }],
+          "clearance": [{ "center": [0, -0.45, 0], "size": [0.45, 0.6, 0.45] }],
+          "sockets": [
+            { "id": "clamp", "kind": "point", "tag": "clamp",
+              "frame": { "at": [0, 0, 0], "out": [0, 1, 0], "up": [1, 0, 0] } } ] } ] } }
+  ],
+  "nodes": [
+    { "id": "start", "type": "pointList", "params": { "positions": [0, 4, 0] } },
+    { "id": "piece", "type": "setAttribute",
+      "params": { "name": "pieceType", "type": "string", "stringValue": "section" } },
+    { "id": "truss", "type": "rigGrow",
+      "params": {
+        "rules": [
+          { "from": { "tag": "end" }, "maxDepth": 12, "retreat": 3,
+            "place": [
+              { "piece": "section", "socket": "a", "weight": 6 },
+              { "piece": "corner", "socket": "a", "turns": [0, 90, 180, 270] } ] } ],
+        "must": [
+          { "rule": "inside", "region":
+            { "fn": "sub", "args": [6, { "fn": "length", "args": [{ "fn": "position" }] }] } } ],
+        "limits": [{ "tag": "truss", "max": 60 }],
+        "pass": "truss" } },
+    { "id": "lamps", "type": "rigAttach",
+      "params": {
+        "rules": [
+          { "from": { "tag": "chord" },
+            "place": [{ "piece": "lamp", "socket": "clamp" }],
+            "must": [{ "rule": "upright" }] } ],
+        "pass": "lamps" } },
+    { "id": "draw", "type": "spawnInstances", "params": { "assetAttr": "pieceType" } }
+  ],
+  "connections": [
+    { "from": ["start", "out"], "to": ["piece", "in"] },
+    { "from": ["piece", "out"], "to": ["truss", "rig"] },
+    { "from": ["truss", "rig"], "to": ["lamps", "rig"] },
+    { "from": ["truss", "bodies"], "to": ["lamps", "bodies"] },
+    { "from": ["truss", "volumes"], "to": ["lamps", "volumes"] },
+    { "from": ["lamps", "rig"], "to": ["draw", "in"] }
+  ],
+  "outputs": [
+    { "id": "lamps", "pin": "rig", "name": "rig" },
+    { "id": "lamps", "pin": "rejects", "name": "rejects" },
+    { "id": "draw", "pin": "instances", "name": "instances" }
+  ]
+}
+```
+
+### Kits, pieces and sockets
+
+A kit is `{ name, pieces }`. A piece is `{ id, tags, solid, clearance?,
+sockets, cost? }`. Its `id` is also the asset id it is drawn with. Everything
+in a piece is in the piece's own frame, in metres.
+
+- `solid` is a list of boxes the piece fills, `{ center, size }`. A tilted box
+  adds `out` and `up`, always both.
+- `clearance` is a list of boxes that must stay empty, such as a lamp's beam
+  or the room a door needs.
+- `cost` is what a limit counted by cost adds up.
+
+A socket is where pieces join: `{ id, kind, tag, frame }`. Rules match on the
+tag. The frame is `{ at, out, up }`:
+
+- `at` is the point of the join.
+- `out` points away from the piece. It is the frame's +Z.
+- `up` is square to `out`. It is the frame's +Y, so +X is `up` x `out`.
+
+When two pieces join, the new piece's socket sits on the open one, their `out`
+directions are opposite and their `up` directions agree. A turn in the rule
+rotates the new piece about the join by that many degrees.
+
+`kind: "point"` is one place, and holds one piece unless `capacity` says more.
+`kind: "rail"` is a line `length` metres long that starts at `at` and runs
+along the frame's +X. It takes any number of pieces unless `capacity` says
+otherwise, and `spacing` keeps them that far apart. In the kit above, `under`
+has `out` down and `up` along -X, so its +X is the section's length.
+
+Two pieces that join may touch but not enter each other. If they should, as a
+spigot enters a tube, give the sockets a `contact` depth in metres. The depths
+of the two sockets add up.
+
+`stretch`, `joint`, `size` and `kind: "face"` are refused as not supported yet.
+
+### Where the kit lives
+
+The `kit` param takes one of three forms:
+
+| Form | Use it when |
+| --- | --- |
+| `{ "name", "pieces" }`, the whole kit | the graph should load anywhere on its own, as above |
+| `"truss"`, a registered name | several graphs share the kit, or it is too long to repeat |
+| `{ "name", "hash" }` | the graph must refuse any other version of that kit |
+
+```ts
+import { registerKit } from "pcg-ts/rig";
+
+const { hash } = registerKit(trussKit);
+```
+
+Registering the same content twice is fine. Other content under a name already
+taken is refused. A worker has its own registry, so a kit cited by name has to
+be registered there too, from a worker module of yours (see
+[Custom nodes in workers](#custom-nodes-in-workers)). A kit written in the
+graph needs none of that.
+
+### Placing the first pieces, and drawing the result
+
+The rig is a point cloud with one point per piece. A point on the `rig` pin
+with a string `pieceType` and no `pieceId` is a piece placed by hand: `P` and
+`rot` are its pose, and its scale must be 1. The nodes never move it.
+
+The output has a point per piece with its pose, `pieceType`, `parentId`,
+`parentSocket`, `depth` (joins from the root), `along` (metres from the root),
+`pass`, and `group` with `groupIndex`, which number the pieces of a row.
+`spawnInstances` with `assetAttr: "pieceType"` draws it.
+
+### Rules
+
+Each rule says which open sockets it answers for and what it offers them. The
+first rule that matches a socket has it; later ones are not tried.
+
+| Key | Meaning |
+| --- | --- |
+| `from` | which sockets: `tag`, `socket`, `piece`, `pieceTag`, `pass`, each a name or a list. All that are given must match. |
+| `place` | the options: `{ piece, socket, turns?, weight? }`. `socket` is the new piece's own point socket. One that fits is drawn by weight. |
+| `else` | one option to use when nothing in `place` fits, such as an end cap. |
+| `at` | on a rail, where to try: `{ "every": metres }`, `{ "count": n }`, `{ "random": n }`, or a list of metres. The default is the middle. |
+| `chance` | 0 to 1, how likely a place is used at all. |
+| `priority` | higher goes first within a wave. |
+| `maxDepth` | the most joins from the root. |
+| `retreat` | `rigGrow` only: when nothing fits, undo this many pieces of the branch and grow it another way. |
+| `pick` | `"weighted"` (default), or `"best"` for the heaviest that fits. |
+| `must` | conditions, below. |
+| `shareClearance` | `true` lets these pieces' clearances overlap other clearances. |
+| `name` | what `rejects` calls the rule. |
+
+`weight` and `chance` also take a field in its JSON form, read at the open
+socket. It can read `P`, `rot`, `seed`, `depth`, `along` and `socketAt`, but
+not a graph param.
+
+### Conditions and limits
+
+Overlap is always checked, so it is never written as a condition. A new
+piece's solids may not meet any placed solid or clearance, or any box on the
+`volumes` pin. Its clearances may not meet a placed solid or, without
+`shareClearance`, another clearance. The boxes are tested as oriented boxes, by
+the test `boxContact` uses. Pieces already on the input are not tested against
+each other.
+
+`must`, on a rule or on the node for all its rules, adds conditions:
+
+| Condition | The piece is kept when |
+| --- | --- |
+| `{ "rule": "upright", "within": 5, "axis": [0, 1, 0] }` | its own `axis` points up, within that many degrees. The values shown are the defaults. |
+| `{ "rule": "inside", "region": field }` | the field of `P` is above 0 at the 8 corners and the centre of its box. `"outside"` is the reverse. Something thinner than the piece can slip between those nine samples. |
+| `{ "rule": "clearOfPath", "radius": 2 }` | it keeps that far from the polylines on the `avoid` pin. `width` and `height` in place of `radius` keep a rectangular section clear. |
+| `{ "rule": "minDistance", "tag": "lamp", "distance": 1 }` | its origin is at least that far from the origin of every piece with the tag. |
+| `{ "rule": "maxRun", "tag": "support", "metres": 8 }` | there is no more than that much structure since the last piece with the tag, or the root. |
+
+`limits` are budgets for the node: `{ "tag": "truss", "max": 60 }`, or with
+`"by": "cost"` for the sum of the pieces' costs. They count what is already in
+the rig as well.
+
+Boxes to keep clear go on the `volumes` pin, as points with `boundsMin` and
+`boundsMax`. One with a string `tag` can be opened to a pass by naming the tag
+in `claims`.
+
+### Why nothing grew there
+
+Read the `rejects` output. It has one point per refused candidate, at the pose
+it would have had, with its `pieceType`, `parentId`, `parentSocket`, `rule`,
+`wave` and `reason`: `overlap`, `spacing`, the name of the condition, or
+`limit <tag>`. For an overlap, `hitId` and `hitKind` say what it hit. The
+output is only built when something reads it.
+
+`open` counts the places a rule answered for that were left empty. `converged`
+is 0 when `rigGrow` was stopped by a bound (`maxPieces`, `maxWaves`,
+`maxRetreats`, `maxRetreatsTotal`) instead of finishing.
+
+### Passes
+
+One node is one pass. A later pass cannot move what an earlier one placed, and
+changing one of its params cooks it again without the passes before it. Wire
+`rig`, `bodies` and `volumes` from each pass to the next, and use `from.pass`
+where a rule should answer only for pieces of a certain pass.
+
+### Ids
+
+`pieceId` is two u32 values hashed from the node seed, the parent's id, the
+socket, and the place on it. A root's comes from its position and seed. None of
+it depends on the order pieces were placed or on the order of the input
+points, so an id can carry a host's own state from one cook to the next. It
+changes when the piece's place in the structure does. The `seed` column is
+derived from it.
+
+### Speed
+
+On the development desktop, 5,000 pieces in three passes cook in about 26 ms,
+and a block of 200 pieces in about 2 ms.
+
+A field in a rule is evaluated once per wave, over every open socket of that
+wave together, so it costs per wave and not per candidate. A structure that
+branches has few waves with many sockets each. One long line has a single
+socket in each wave, and pays for the field once per piece.
+
+A piece depends on every piece placed before it, so neither node can be cooked
+cell by cell in a streamed level (see
+[Content that must NOT vary per cell](#content-that-must-not-vary-per-cell)). Cook a rig whole, on an
+unbounded level or one structure at a time.
+
 ## Staged pipelines
 
 Two independent mechanisms, often wanted together: cooking *part* of one
@@ -4609,7 +4867,7 @@ element of the whole cooks.
 ## Custom nodes in workers
 
 A worker has its own registry. The library's worker fills it with the
-standard nodes and the shipped primitives, and nothing else: a node type
+standard nodes, the shipped primitives and the rig nodes, and nothing else: a node type
 your app registers with `standardNode`, or a subgraph it registers with
 `registerSubgraph`, exists only on the thread that registered it. To cook a
 graph that uses one on a `CookWorkerPool`, register it in the workers too.

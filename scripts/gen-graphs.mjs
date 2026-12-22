@@ -54,6 +54,8 @@ async function importDist(relative) {
 }
 
 const lib = await importDist("../dist/index.js");
+// Side effect only: a corpus graph may use the rig nodes.
+await importDist("../dist/rig/index.js");
 const docs = await importDist("../dist/docs/index.js");
 
 for (const [module, name, exported] of [

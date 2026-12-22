@@ -52,9 +52,10 @@
  *     all — see TRANSFER_MAPPING for why a node filed under "attributes",
  *     importing nothing from `src/spatial`, is the widest reach here.
  *
- * And three things no halo fixes, reported separately from any number:
- * `selfPrune` and `pruneBoxes` in their default `"greedy"` mode, and
- * `occlusionCull` with a `pushClearance` above 0. Both chain — this point survives because that
+ * And four things no halo fixes, reported separately from any number:
+ * `selfPrune` and `pruneBoxes` in their default `"greedy"` mode,
+ * `occlusionCull` with a `pushClearance` above 0, and the rig nodes
+ * (`rigGrow`, `rigAttach`) however they are set. All of them chain — this point survives because that
  * neighbour did not, which happened because ITS neighbour did; this point
  * settled here because that one settled there — with no bound, so a cell
  * cannot reproduce the whole-region answer from ANY halo width. Those are
@@ -186,7 +187,7 @@ export interface NeighborReach {
   /**
    * Nodes that no halo width can make exact, whatever the halo is
    * (`selfPrune` and `pruneBoxes` in `"greedy"` mode; `occlusionCull` above a
-   * `pushClearance` of 0). Widening is not the fix for these, so they are
+   * `pushClearance` of 0; `rigGrow` and `rigAttach` always). Widening is not the fix for these, so they are
    * not folded into {@link width}. Sampled the same way.
    */
   readonly unpartitionable: readonly NeighborQueryGap[];
@@ -248,6 +249,21 @@ const DERIVED_REACH: Readonly<Record<string, string>> = {
     "derives its query radius from hypot(spread, max(|near|, |far|)) plus the largest bounding-sphere radius among the boxes it is given, so the reach depends on upstream geometry and not on params alone; state the halo from the same expression using the largest box the level can produce",
   pruneBoxes:
     "compares each box with every box it could overlap, so its reach depends on the boxes the points carry and not on any param; state a halo of TWICE the farthest any box corner lies from its own point, in world units, with a positive margin added, for the largest box the level can produce",
+};
+
+/**
+ * Node types whose every answer depends on the answers before it, whatever
+ * their params say. No mode makes one local, so no param is named, and each
+ * value is the `why` the caller is told.
+ *
+ * Named by string because they register behind `pcg-ts/rig`, which the
+ * runtime must not import: importing it is what registers them.
+ */
+const ALWAYS_CHAINED: Readonly<Record<string, string>> = {
+  rigGrow:
+    "grows a structure one piece at a time, each placed clear of every piece before it, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces to the streamed level",
+  rigAttach:
+    "places pieces one at a time, each clear of every piece before it and counted against limits that span the whole rig, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces to the streamed level",
 };
 
 /**
@@ -659,6 +675,11 @@ function walkGraph(
         });
         continue;
       }
+    }
+    const chained = ALWAYS_CHAINED[type];
+    if (chained !== undefined) {
+      addGap(acc, "unpartitionable", { node: id, type, param: undefined, why: chained });
+      continue;
     }
     const derived = DERIVED_REACH[type];
     if (derived !== undefined) {
