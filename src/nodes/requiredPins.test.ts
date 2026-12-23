@@ -119,6 +119,7 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   quotaRebalance: { min: [0.1, 0.3, 0.6], max: [0.2, 0.4, 0.7] },
   rigGrow: RIG_PARAMS,
   rigAttach: RIG_PARAMS,
+  rigPorts: { kit: RIG_PARAMS.kit, rules: [{ place: RIG_PARAMS.rules[0].place }] },
   rigLink: { kit: RIG_PARAMS.kit, rules: [{ from: { tag: "end" }, distance: [1, 2] }] },
 };
 
@@ -167,6 +168,8 @@ describe("PinDef.optional, measured against the cook", () => {
       "rigLink.avoid",
       "rigLink.bodies",
       "rigLink.volumes",
+      "rigPorts.avoid",
+      "rigPorts.rig",
       "rigReserve.bodies",
       "rigReserve.in",
       "rigReserve.rig",

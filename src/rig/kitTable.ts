@@ -16,6 +16,8 @@ export const RESERVED = 2;
 export const SWEEP = 3;
 /** What a box in the index stands for. */
 export type BoxKind = 0 | 1 | 2 | 3;
+/** On the `volumes` pin only: the box the whole rig keeps inside. Never in the index. */
+export const BLOCK = 4;
 
 export const FIXED = 0;
 export const HINGE = 1;
@@ -88,8 +90,17 @@ function writeRows(out: Float64Array, o: number, outDir: Vec3, up: Vec3): void {
 const Z: Vec3 = [0, 0, 1];
 const Y: Vec3 = [0, 1, 0];
 
-/** Flatten the piece types of `kits`, in order. */
+const known = new WeakMap<RegisteredKit, KitTable>();
+
+/** The piece types of `kits`, flattened, in order. The table of a single kit is made once: a block cooks it several times over. */
 export function buildKitTable(kits: readonly RegisteredKit[]): KitTable {
+  if (kits.length !== 1) return flatten(kits);
+  let table = known.get(kits[0]);
+  if (table === undefined) known.set(kits[0], (table = flatten(kits)));
+  return table;
+}
+
+function flatten(kits: readonly RegisteredKit[]): KitTable {
   const types: PieceType[] = [];
   const typeKit: string[] = [];
   for (const entry of kits) {

@@ -82,6 +82,7 @@ describe("the wordmark", () => {
       "rig",
       "road",
       "terrain",
+      "trusses",
     ]) {
       expect(readFileSync(`${ROOT}demos/${demo}/main.ts`, "utf8")).toContain("attachWordmark()");
     }

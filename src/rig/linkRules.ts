@@ -150,7 +150,7 @@ export function compileLinkRules(node: string, rules: unknown, shared: unknown, 
     if (pick < 0) throw read.fail(`${where}.pick`, `must be "nearest", "farthest" or "random", got ${JSON.stringify(o.pick)}`);
     const from = read.selector(o.from, `${where}.from`);
     const to = o.to === undefined ? undefined : read.selector(o.to, `${where}.to`);
-    const at = read.places(o.at, `${where}.at`, from.match);
+    const at = read.places(o.at, `${where}.at`, ...read.wide(from.match));
     return {
       name: (o.name as string | undefined) ?? `rule ${r}`,
       where,
@@ -159,7 +159,7 @@ export function compileLinkRules(node: string, rules: unknown, shared: unknown, 
       from,
       to,
       at,
-      toAt: o.toAt === undefined && to === undefined ? at : read.places(o.toAt ?? o.at, `${where}.${o.toAt === undefined ? "at" : "toAt"}`, (to ?? from).match),
+      toAt: o.toAt === undefined && to === undefined ? at : read.places(o.toAt ?? o.at, `${where}.${o.toAt === undefined ? "at" : "toAt"}`, ...read.wide((to ?? from).match)),
       least,
       most,
       facing: o.facing === undefined ? -2 : sinCosDeg(read.number(o.facing, `${where}.facing`, 0, 180)).cos,

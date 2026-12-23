@@ -529,6 +529,7 @@ describe("category metadata", () => {
       rigAttach: "rig",
       rigLink: "rig",
       rigReserve: "rig",
+      rigPorts: "rig",
       spawnInstances: "spawn",
       dataInput: "io",
       subgraph: "composite",

@@ -55,12 +55,29 @@
  * And four things no halo fixes, reported separately from any number:
  * `selfPrune` and `pruneBoxes` in their default `"greedy"` mode,
  * `occlusionCull` with a `pushClearance` above 0, and three rig
- * nodes (`rigGrow`, `rigAttach`, `rigLink`) however they are set. All of them chain — this point survives because that
+ * nodes (`rigGrow`, `rigAttach`, `rigLink`) that were not given their
+ * cell's box, whatever their params say. All of them chain — this point survives because that
  * neighbour did not, which happened because ITS neighbour did; this point
  * settled here because that one settled there — with no bound, so a cell
  * cannot reproduce the whole-region answer from ANY halo width. Those are
  * not numbers to compare against; they are a different fact about the
  * graph, and they are the cases where widening the halo is the wrong fix.
+ *
+ * THE FOURTH ANSWER is "owned by the cell". Those three rig nodes still
+ * chain, but the chain can be kept inside one cell. `rigPorts` takes the
+ * cell's box and writes it on its `volumes` output, and a rig node that
+ * reads that box places nothing outside it. Its answer then depends on its
+ * own cell alone, so it is reported as {@link NeighborReach.owned} and owes
+ * no halo. The box has to arrive as rigPorts wrote it. This is read off the
+ * edges, going back from the node's `volumes` input: only `volumes` to
+ * `volumes`, only through the rig nodes in BOX_CARRIERS, and in and out of
+ * subgraphs by their exposed pins. Any other node on the way may have
+ * dropped the box, so the trace stops there and the node stays
+ * unpartitionable.
+ *
+ * What the trace cannot see is WHICH box rigPorts was given. A bind that
+ * hands it the halo box, or one box for every cell, gets cells that build
+ * through each other, and nothing here can tell.
  *
  * AND THE LARGEST GAP OF ALL IS SILENCE. A node type in neither table
  * produces no entry — not a gap, nothing — and a caller reading an empty
@@ -93,7 +110,7 @@ import { isField } from "../fields/index.js";
 // and `src/nodes/filtering.ts` reaches for exactly this path to do
 // exactly this job.
 import { peekFieldSpec } from "../fields/spec.js";
-import { getSubgraphSpec, type Graph } from "../graph/index.js";
+import { getSubgraphSpec, type Graph, type SubgraphSpec } from "../graph/index.js";
 
 /** One neighbour query whose reach is a number this could read. */
 export interface NeighborQuerySource {
@@ -112,7 +129,9 @@ export interface NeighborQuerySource {
 }
 
 /**
- * One neighbour query whose reach this could NOT read, and why. A caller
+ * One node that is not a number, and why. Mostly a neighbour query whose
+ * reach this could NOT read; {@link NeighborReach.unpartitionable} and
+ * {@link NeighborReach.owned} use the same shape. A caller
  * that needs a guarantee has to answer these itself — they are the reason
  * an empty {@link NeighborReach.unbounded} is worth more than a large
  * {@link NeighborReach.width}.
@@ -127,7 +146,10 @@ export interface NeighborQueryGap {
    * node type that declares no reach param at all.
    */
   readonly param: string | undefined;
-  /** A sentence naming what stopped the read and what the caller must do. */
+  /**
+   * A sentence naming what stopped the read and what the caller must do. In
+   * {@link NeighborReach.owned}, why the caller need do nothing.
+   */
   readonly why: string;
 }
 
@@ -187,16 +209,28 @@ export interface NeighborReach {
   /**
    * Nodes that no halo width can make exact, whatever the halo is
    * (`selfPrune` and `pruneBoxes` in `"greedy"` mode; `occlusionCull` above a
-   * `pushClearance` of 0; `rigGrow`, `rigAttach` and `rigLink` always). Widening is not the fix for these, so they are
+   * `pushClearance` of 0; `rigGrow`, `rigAttach` and `rigLink` unless they
+   * are {@link owned}). Widening is not the fix for these, so they are
    * not folded into {@link width}. Sampled the same way.
    */
   readonly unpartitionable: readonly NeighborQueryGap[];
   /** How many such nodes there are, counting past the sample. */
   readonly unpartitionableCount: number;
+  /**
+   * Nodes that chain, but only inside their own cell: `rigGrow`,
+   * `rigAttach` and `rigLink` whose `volumes` input traces back to a
+   * `rigPorts`. They keep all they place inside the box it wrote, so they
+   * are exact at any halo, 0 included, and a level may hold them. A node is
+   * in this list or in {@link unpartitionable}, never in both. Here `why`
+   * says why the node is accepted. Sampled the same way.
+   */
+  readonly owned: readonly NeighborQueryGap[];
+  /** How many such nodes there are, counting past the sample. */
+  readonly ownedCount: number;
 }
 
 /**
- * How many nodes each of {@link NeighborReach}'s three lists names before
+ * How many nodes each of {@link NeighborReach}'s four lists names before
  * it stops collecting and only counts. See {@link NeighborReach.sources}.
  */
 export const EXEMPLAR_LIMIT = 8;
@@ -251,26 +285,60 @@ const DERIVED_REACH: Readonly<Record<string, string>> = {
     "compares each box with every box it could overlap, so its reach depends on the boxes the points carry and not on any param; state a halo of TWICE the farthest any box corner lies from its own point, in world units, with a positive margin added, for the largest box the level can produce",
 };
 
+/** The fix that every {@link ALWAYS_CHAINED} message ends with. */
+const GIVE_IT_THE_BOX =
+  "put rigPorts before it and connect `volumes` from node to node, from rigPorts to this node with only rig nodes between, which keeps everything it places inside the cell's own box, or cook the whole rig in one unpartitioned level or graph and hand";
+
 /**
  * Node types whose every answer depends on the answers before it, whatever
  * their params say. No mode makes one local, so no param is named, and each
- * value is the `why` the caller is told.
+ * value is the `why` the caller is told. The one thing that does make them
+ * local is an input, the cell's box on `volumes`: see BOX_SOURCE.
  *
  * Named by string because they register behind `pcg-ts/rig`, which the
  * runtime must not import: importing it is what registers them.
  *
- * `rigReserve`, the fourth rig node, is left out on purpose: each box it adds
+ * Two rig nodes are left out on purpose. `rigReserve`: each box it adds
  * comes from one point or one piece and from nothing beside it, so a cell
  * reserves exactly what the whole region would for the points it holds.
+ * `rigPorts`: all it decides comes from its box, a hash of the border and
+ * fields read at the border, so the two cells that share a border agree on
+ * it without looking at each other. It matters here only as BOX_SOURCE.
  */
 const ALWAYS_CHAINED: Readonly<Record<string, string>> = {
   rigGrow:
-    "grows a structure one piece at a time, each placed clear of every piece before it, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces to the streamed level",
+    `grows a structure one piece at a time, each placed clear of every piece before it, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; ${GIVE_IT_THE_BOX} its pieces to the streamed level`,
   rigAttach:
-    "places pieces one at a time, each clear of every piece before it and counted against limits that span the whole rig, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces to the streamed level",
+    `places pieces one at a time, each clear of every piece before it and counted against limits that span the whole rig, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; ${GIVE_IT_THE_BOX} its pieces to the streamed level`,
   rigLink:
-    "hangs links one at a time, each clear of every piece and every link before it and counted against caps that span the whole rig, so a link in one cell depends on pieces and links any distance away and no halo width reproduces the answer an unstreamed cook gives; cook the whole rig in one unpartitioned level or graph and hand its pieces and curves to the streamed level",
+    `hangs links one at a time, each clear of every piece and every link before it and counted against caps that span the whole rig, so a link in one cell depends on pieces and links any distance away and no halo width reproduces the answer an unstreamed cook gives; ${GIVE_IT_THE_BOX} its pieces and curves to the streamed level`,
 };
+
+/** What {@link NeighborReach.owned} says of every node it lists. */
+const OWNED_WHY =
+  "reads the box rigPorts wrote, on its `volumes` input, and keeps everything it places inside it, so its answer depends on its own cell alone and it needs no halo";
+
+/** The pin the cell's box travels on, in and out of every rig node. */
+const BOX_PIN = "volumes";
+
+/** The node type that takes the cell's box and writes it on {@link BOX_PIN}. */
+const BOX_SOURCE = "rigPorts";
+
+/**
+ * Node types that hand on, on their {@link BOX_PIN} output, every box they
+ * were given on their {@link BOX_PIN} input. Only these, because only these
+ * are known to: a filter or a merge between them may drop the cell's box or
+ * what marks it as one.
+ */
+const BOX_CARRIERS: ReadonlySet<string> = new Set(["rigGrow", "rigAttach", "rigLink", "rigReserve"]);
+
+/**
+ * Exposed inputs that do not hand their body what they were given, though
+ * the outer pin is fed. `eachPoint` of a forEach feeds one point at a time,
+ * and the box is one point among others. `carry` of a repeatUntil is fed by
+ * the caller in the first round only, and by the body after that.
+ */
+const SPLIT_INPUTS: ReadonlySet<string> = new Set(["eachPoint", "carry"]);
 
 /**
  * Why each `transferAttribute` mapping reaches as far as it does.
@@ -428,6 +496,8 @@ interface SubReach {
   readonly unboundedCount: number;
   readonly unpartitionable: readonly NeighborQueryGap[];
   readonly unpartitionableCount: number;
+  readonly owned: readonly NeighborQueryGap[];
+  readonly ownedCount: number;
 }
 
 interface Accumulator {
@@ -439,6 +509,8 @@ interface Accumulator {
   unboundedCount: number;
   readonly unpartitionable: NeighborQueryGap[];
   unpartitionableCount: number;
+  readonly owned: NeighborQueryGap[];
+  ownedCount: number;
 }
 
 function newAccumulator(): Accumulator {
@@ -451,6 +523,8 @@ function newAccumulator(): Accumulator {
     unboundedCount: 0,
     unpartitionable: [],
     unpartitionableCount: 0,
+    owned: [],
+    ownedCount: 0,
   };
 }
 
@@ -471,15 +545,18 @@ function addSource(acc: Accumulator, source: NeighborQuerySource): void {
 
 function addGap(
   acc: Accumulator,
-  kind: "unbounded" | "unpartitionable",
+  kind: "unbounded" | "unpartitionable" | "owned",
   gap: NeighborQueryGap,
 ): void {
   if (kind === "unbounded") {
     acc.unboundedCount++;
     if (acc.unbounded.length < EXEMPLAR_LIMIT) acc.unbounded.push(gap);
-  } else {
+  } else if (kind === "unpartitionable") {
     acc.unpartitionableCount++;
     if (acc.unpartitionable.length < EXEMPLAR_LIMIT) acc.unpartitionable.push(gap);
+  } else {
+    acc.ownedCount++;
+    if (acc.owned.length < EXEMPLAR_LIMIT) acc.owned.push(gap);
   }
 }
 
@@ -495,6 +572,7 @@ function mergeSub(acc: Accumulator, prefix: string, sub: SubReach): void {
   acc.sourceCount += sub.sourceCount;
   acc.unboundedCount += sub.unboundedCount;
   acc.unpartitionableCount += sub.unpartitionableCount;
+  acc.ownedCount += sub.ownedCount;
   for (const s of sub.sources) {
     if (acc.sources.length >= EXEMPLAR_LIMIT) break;
     acc.sources.push({ ...s, node: `${prefix}${s.node}` });
@@ -507,14 +585,110 @@ function mergeSub(acc: Accumulator, prefix: string, sub: SubReach): void {
     if (acc.unpartitionable.length >= EXEMPLAR_LIMIT) break;
     acc.unpartitionable.push({ ...g, node: `${prefix}${g.node}` });
   }
+  for (const g of sub.owned) {
+    if (acc.owned.length >= EXEMPLAR_LIMIT) break;
+    acc.owned.push({ ...g, node: `${prefix}${g.node}` });
+  }
 }
 
 /**
- * Per-call state: the `(graph, overrides)` memo, and the object ids the
- * override key is built from.
+ * One graph as one of its instances sees it, for asking where the cell's
+ * box reaches. `boxed` holds the ids of the portal nodes this instance's
+ * caller feeds the box to, and `known` the answers so far, by output pin.
+ */
+interface BoxView {
+  readonly graph: Graph;
+  readonly boxed: ReadonlySet<string>;
+  /** `boxed` as a string, for memo keys. Empty when nothing is. */
+  readonly key: string;
+  readonly known: Map<string, boolean>;
+}
+
+/**
+ * The one view of `graph` with the box on the portals in `boxed`. Shared
+ * between instances fed alike, which is what keeps the trace, like the
+ * walk, from costing one visit per path.
+ */
+function boxView(graph: Graph, boxed: ReadonlySet<string>, memo: Memo): BoxView {
+  const key = boxed.size === 0 ? "" : JSON.stringify([...boxed].sort());
+  let byKey = memo.boxViews.get(graph);
+  if (byKey === undefined) {
+    byKey = new Map<string, BoxView>();
+    memo.boxViews.set(graph, byKey);
+  }
+  let view = byKey.get(key);
+  if (view === undefined) {
+    view = { graph, boxed, key, known: new Map() };
+    byKey.set(key, view);
+  }
+  return view;
+}
+
+/** The view inside the wrapper node `nodeId`, fed as `view` feeds it. */
+function innerView(view: BoxView, nodeId: string, spec: SubgraphSpec, memo: Memo): BoxView {
+  const boxed = new Set<string>();
+  for (const exposed of spec.inputs) {
+    // An interior input is fed by the wrapper's own loop, from no edge.
+    if (SPLIT_INPUTS.has(exposed.name) || spec.interior?.inputs.has(exposed.name) === true) continue;
+    // `__in_<name>` is the id wrapping gives the portal of an exposed input
+    // (`prepareWrapper`, src/graph/subgraph.ts).
+    if (inputHasBox(view, nodeId, exposed.name, memo)) boxed.add(`__in_${exposed.name}`);
+  }
+  return boxView(spec.graph, boxed, memo);
+}
+
+/**
+ * Whether an input pin is fed the cell's box. A pin with several edges has
+ * to get it from all of them, because a merge is not the box as written.
+ */
+function inputHasBox(view: BoxView, nodeId: string, pin: string, memo: Memo): boolean {
+  let fed = false;
+  for (const edge of view.graph._inTo.get(nodeId) ?? []) {
+    if (edge.toPin !== pin) continue;
+    if (!outputHasBox(view, edge.from, edge.fromPin, memo)) return false;
+    fed = true;
+  }
+  return fed;
+}
+
+/** Whether an output pin gives out the cell's box, as rigPorts wrote it. */
+function outputHasBox(view: BoxView, nodeId: string, pin: string, memo: Memo): boolean {
+  const key = JSON.stringify([nodeId, pin]);
+  const known = view.known.get(key);
+  if (known !== undefined) return known;
+  // Set before the answer is known, so that a cycle, which Graph refuses to
+  // build, would end here and not run for ever.
+  view.known.set(key, false);
+  const has = traceOutput(view, nodeId, pin, memo);
+  view.known.set(key, has);
+  return has;
+}
+
+function traceOutput(view: BoxView, nodeId: string, pin: string, memo: Memo): boolean {
+  if (view.boxed.has(nodeId)) return true;
+  const def = view.graph._nodes.get(nodeId)?.def;
+  if (def === undefined) return false;
+  const spec = getSubgraphSpec(def);
+  if (spec !== undefined) {
+    // A forEach gives out one collection per element, and none at all for
+    // an empty input. The next node would then get no box, and say nothing.
+    if (spec.wrapper === "forEach" || spec.interior?.outputs.has(pin) === true) return false;
+    const exposed = spec.outputs.find((e) => e.name === pin);
+    if (exposed === undefined) return false;
+    return outputHasBox(innerView(view, nodeId, spec, memo), exposed.node.id, exposed.pin, memo);
+  }
+  if (pin !== BOX_PIN) return false;
+  if (def.type === BOX_SOURCE) return true;
+  return BOX_CARRIERS.has(def.type) && inputHasBox(view, nodeId, BOX_PIN, memo);
+}
+
+/**
+ * Per-call state: the memo of finished walks, the views the box is traced
+ * in, and the object ids the override key is built from.
  */
 interface Memo {
   readonly byGraph: Map<Graph, Map<string, SubReach>>;
+  readonly boxViews: Map<Graph, Map<string, BoxView>>;
   readonly objectIds: WeakMap<object, number>;
   nextObjectId: number;
 }
@@ -557,7 +731,7 @@ function overrideKey(
 
 /**
  * Walk one graph and return its reach with RELATIVE ids, memoized on
- * `(graph, the overrides imposed on it)`.
+ * `(graph, the overrides imposed on it, the inputs it is fed the box on)`.
  *
  * WHY THE MEMO IS NOT AN OPTIMISATION. Without it this walk is O(distinct
  * PATHS through the wrapper forest), and a def that instantiates the def
@@ -568,7 +742,9 @@ function overrideKey(
  * about twenty. Keying on the overrides as well as the graph is what
  * keeps it correct while collapsing it: two instances handed DIFFERENT
  * exposed values key differently and are both walked, which is the very
- * thing the path-scoped visited set was restored to protect.
+ * thing the path-scoped visited set was restored to protect. The box is in
+ * the key for the same reason: one body can be owned in one instance and
+ * not in the next. A graph has few exposed inputs, so few keys.
  *
  * The counts still add up to the true 2^depth — they are numbers, and a
  * number does not blow up. It is the id LISTS that are sampled, at
@@ -578,11 +754,14 @@ function walkGraph(
   graph: Graph,
   /** Inner node id -> param name -> the wrapper instance's value. */
   overrides: ReadonlyMap<string, ReadonlyMap<string, unknown>>,
+  /** `graph` with the box on the inputs this instance is fed it on. */
+  view: BoxView,
   memo: Memo,
   /** The graphs on the current path, for the cycle that cannot happen. */
   stack: Set<Graph>,
 ): SubReach {
-  const key = overrideKey(overrides, memo);
+  // Both halves are JSON arrays or empty, so joining them is not ambiguous.
+  const key = `${view.key}|${overrideKey(overrides, memo)}`;
   const cached = memo.byGraph.get(graph)?.get(key);
   if (cached !== undefined) return cached;
   // NOT the cycle guard, and not what makes this terminate: containment
@@ -634,7 +813,7 @@ function walkGraph(
           byParam.set(target.param, value);
         }
       }
-      mergeSub(acc, `${id}/`, walkGraph(spec.graph, inner, memo, stack));
+      mergeSub(acc, `${id}/`, walkGraph(spec.graph, inner, innerView(view, id, spec, memo), memo, stack));
       continue;
     }
     const type = state.def.type;
@@ -684,7 +863,13 @@ function walkGraph(
     }
     const chained = ALWAYS_CHAINED[type];
     if (chained !== undefined) {
-      addGap(acc, "unpartitionable", { node: id, type, param: undefined, why: chained });
+      const owned = inputHasBox(view, id, BOX_PIN, memo);
+      addGap(acc, owned ? "owned" : "unpartitionable", {
+        node: id,
+        type,
+        param: undefined,
+        why: owned ? OWNED_WHY : chained,
+      });
       continue;
     }
     const derived = DERIVED_REACH[type];
@@ -766,6 +951,8 @@ function walkGraph(
     unboundedCount: acc.unboundedCount,
     unpartitionable: acc.unpartitionable,
     unpartitionableCount: acc.unpartitionableCount,
+    owned: acc.owned,
+    ownedCount: acc.ownedCount,
   };
   let byKey = memo.byGraph.get(graph);
   if (byKey === undefined) {
@@ -780,14 +967,15 @@ function walkGraph(
  * Read the neighbour-query reach of every node in `graph`, including the
  * nodes inside any subgraph node it holds, without cooking anything.
  *
- * The result separates three answers that a single number would run
+ * The result separates four answers that a single number would run
  * together: what the graph provably asks for ({@link NeighborReach.width}
  * and `sources`), what it asks for that cannot be read from here
- * (`unbounded`), and what no halo can satisfy at all
- * (`unpartitionable`). A caller sizing a halo needs all three — `width`
- * alone says "at least this", never "this is enough".
+ * (`unbounded`), what no halo can satisfy at all
+ * (`unpartitionable`), and what chains but stays inside its own cell and so
+ * needs none (`owned`). A caller sizing a halo needs the first three —
+ * `width` alone says "at least this", never "this is enough".
  *
- * The three lists are SAMPLES of at most {@link EXEMPLAR_LIMIT} nodes
+ * The four lists are SAMPLES of at most {@link EXEMPLAR_LIMIT} nodes
  * each, with the true totals alongside them; `width` and the counts are
  * exact. See {@link NeighborReach.sources}.
  *
@@ -796,6 +984,11 @@ function walkGraph(
  * mutated. The memo it builds lives for one call and is discarded.
  */
 export function neighborReach(graph: Graph): NeighborReach {
-  const memo: Memo = { byGraph: new Map(), objectIds: new WeakMap(), nextObjectId: 0 };
-  return walkGraph(graph, new Map(), memo, new Set());
+  const memo: Memo = {
+    byGraph: new Map(),
+    boxViews: new Map(),
+    objectIds: new WeakMap(),
+    nextObjectId: 0,
+  };
+  return walkGraph(graph, new Map(), boxView(graph, new Set(), memo), memo, new Set());
 }

@@ -533,6 +533,12 @@ const DEMOS = [
     path: "demos/cladding/?still&t=3",
     ready: () => document.body.dataset.ready === "1",
   },
+  {
+    id: "trusses",
+    // `?still` holds the camera at `at` metres along its way, and the lamps' chase.
+    path: "demos/trusses/?still&at=100",
+    ready: () => document.body.dataset.ready === "1",
+  },
 ];
 
 // Stats that change every frame or every 500 ms and therefore can never be

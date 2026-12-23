@@ -10,6 +10,7 @@ const SUBPATH_NODE_TYPES: ReadonlyMap<string, string> = new Map([
   ["rigAttach", "pcg-ts/rig"],
   ["rigGrow", "pcg-ts/rig"],
   ["rigLink", "pcg-ts/rig"],
+  ["rigPorts", "pcg-ts/rig"],
   ["rigReserve", "pcg-ts/rig"],
 ]);
 

@@ -141,6 +141,7 @@ export default defineConfig({
         lanterns: here("demos/lanterns/index.html"),
         rig: here("demos/rig/index.html"),
         cladding: here("demos/cladding/index.html"),
+        trusses: here("demos/trusses/index.html"),
         cave: here("demos/cave/index.html"),
         eiffel: here("demos/eiffel/index.html"),
         "brick-build": here("demos/brick-build/index.html"),

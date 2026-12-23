@@ -10,7 +10,8 @@ import { makeGeometryItem } from "../graph/index.js";
 import type { DataCollection } from "../graph/index.js";
 import type { Kit, KitBox, PieceType, Socket, Vec3 } from "./kit.js";
 import type { RigLinkMust, RigLinkRule } from "./linkRules.js";
-import { rigAttach, rigGrow, rigLink, rigReserve } from "./nodes.js";
+import { rigAttach, rigGrow, rigLink, rigPorts, rigReserve } from "./nodes.js";
+import type { RigPortMust, RigPortRule } from "./ports.js";
 import type { RigReserveRule } from "./reserve.js";
 import type { RigLimit, RigMust, RigRule } from "./rules.js";
 
@@ -466,7 +467,11 @@ export function conflicts(
   pieces: readonly Piece[],
   o: { readonly shareClearance?: boolean; readonly volumes?: readonly VolumeBox[]; readonly claims?: readonly string[]; readonly tolerance?: number } = {},
 ): Conflict[] {
-  const all = pieces.map((p) => ({ p, boxes: boxesOf(p.id, p.type, p.pose) }));
+  const all = pieces.map((p) => {
+    const boxes = boxesOf(p.id, p.type, p.pose);
+    // A ball about the piece's origin that holds it: two whose balls are apart are not looked at any closer.
+    return { p, boxes, r: Math.max(0, ...boxes.map(({ box }) => norm(add(box.c, p.pose.p, -1)) + norm(box.half))) };
+  });
   const volumes = (o.volumes ?? []).map((v, i): Owned => ({ owner: `volume ${i}`, kind: v.kind ?? "reserved", box: volumeBox(v), tag: v.tag }));
   const out: Conflict[] = [];
   const tolerance = o.tolerance ?? TOLERANCE;
@@ -478,6 +483,7 @@ export function conflicts(
   for (let i = 0; i < all.length; i++) {
     for (let j = i + 1; j < all.length; j++) {
       const [p, q] = [all[i], all[j]];
+      if (norm(add(p.p.pose.p, q.p.pose.p, -1)) > p.r + q.r) continue;
       const child = q.p.parent === p.p.id ? q : p.p.parent === q.p.id ? p : undefined;
       if (child === undefined) {
         for (const a of p.boxes) for (const b of q.boxes) test(a, b, penetration(a.box, b.box));
@@ -633,6 +639,30 @@ async function execute(def: unknown, params: object, inputs: object, seed: numbe
   for (const [name, geo] of Object.entries(inputs)) if (geo !== undefined) pins[name] = [makeGeometryItem(geo as Geometry)];
   const defaults = node.defaultParams ?? Object.fromEntries(Object.entries(node.params ?? {}).map(([k, s]) => [k, s.default]));
   return (await node.execute({ inputs: pins, params: { ...defaults, ...params }, seed, checkCancelled() {}, readOutputs })) as Out;
+}
+
+export interface PortParams {
+  readonly kit: unknown;
+  readonly rules: readonly RigPortRule[];
+  readonly must?: readonly RigPortMust[];
+  readonly boundsMin: Vec3;
+  readonly boundsMax: Vec3;
+  readonly seed?: number;
+  readonly pass?: string;
+}
+
+export interface PortResult {
+  readonly rig: Geometry;
+  readonly bodies: Geometry;
+  readonly volumes: Geometry;
+  readonly ports: Geometry;
+  readonly dropped: number;
+}
+
+/** Run `rigPorts`. */
+export async function ports(params: PortParams, inputs: { readonly rig?: Geometry; readonly avoid?: Geometry } = {}): Promise<PortResult> {
+  const out = await execute(rigPorts, params, inputs, 1);
+  return { rig: out.rig[0].geo!, bodies: out.bodies[0].geo!, volumes: out.volumes[0].geo!, ports: out.ports[0].geo!, dropped: out.dropped[0].value as number };
 }
 
 /** Run `rigLink`. Its on-demand outputs are read too, unless `explain` is false. */

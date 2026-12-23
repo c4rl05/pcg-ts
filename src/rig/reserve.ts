@@ -3,10 +3,12 @@
  * with bounds, or fixed to pieces that stand, in each piece's own space.
  */
 import type { Geometry } from "../data/index.js";
+import type { Box3 } from "./block.js";
 import { type FrameIds, buildBoxes } from "../nodes/boxTable.js";
 import { type NewVolume, type ReadRig, checkBoxPlace, requireVec3Position } from "./columns.js";
 import { FARTHEST, type KitBox, checkBox } from "./kit.js";
 import { mulRows, storeRotation } from "./pose.js";
+import type { Intrusion } from "./ports.js";
 import { Reader, type RigSelector } from "./rules.js";
 
 /** Room to keep free beside every piece it picks. */
@@ -20,6 +22,15 @@ export type RigReserveRule = {
 };
 
 const ONE = [1, 1, 1];
+
+/** The volumes `rigPorts` adds: the block itself, and what the pieces across its borders put in it. Nothing may claim those. */
+export function portVolumes(block: Box3, intrusions: readonly Intrusion[], tag: string): NewVolume[] {
+  const mid = [0, 1, 2].map((a) => Math.fround((block.lo[a] + block.hi[a]) / 2));
+  return [
+    { P: mid, rot: [0, 0, 0, 1], scale: ONE, lo: mid.map((c, a) => block.lo[a] - c), hi: mid.map((c, a) => block.hi[a] - c), tag, body: [0, 0], kind: "block" },
+    ...intrusions.map(({ P, rot, half }): NewVolume => ({ P, rot, scale: ONE, lo: half.map((h) => -h), hi: half, tag, body: [0, 0], kind: "sweep" })),
+  ];
+}
 
 /** The boxes on the `in` pin, taken as every node reads a point's bounds. */
 export function reservePoints(node: string, geo: Geometry, tag: string): NewVolume[] {

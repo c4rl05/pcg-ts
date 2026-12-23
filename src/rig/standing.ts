@@ -9,28 +9,30 @@
  * everything that can move.
  */
 import { OVERLAP, boxesMeet } from "../nodes/boxTable.js";
+import type { Box3 } from "./block.js";
 import { Bodies } from "./bodies.js";
 import { BoxIndex } from "./boxIndex.js";
 import { Boxes, extent, placeBoxes } from "./boxes.js";
-import { CLEARANCE, type KitTable, SOLID, SWEEP } from "./kitTable.js";
+import { BLOCK, CLEARANCE, type KitTable, SOLID, SWEEP } from "./kitTable.js";
 import { BRACE, CABLE, CLOSURE, type Chain, LinkChains, type Links, cableSweep, nearerOf } from "./links.js";
 import { rodBox, segmentBoxDistance2 } from "./paths.js";
 import { NO_HIT, type Pieces, lowerHit } from "./pieces.js";
 import { Moving, type Run, type Sweeps, cutBall, runsMeet } from "./sweep.js";
 
-/** Reserved and swept boxes from the `volumes` pin. */
+/** What the `volumes` pin holds: reserved and swept boxes, and the block all of the rig keeps inside, when it has one. */
 export interface Volumes {
   readonly count: number;
   readonly centre: Float64Array;
   readonly axes: Float64Array;
   readonly half: Float64Array;
   readonly aligned: Uint8Array;
-  /** RESERVED or SWEEP. */
+  /** RESERVED, SWEEP or BLOCK. */
   readonly kind: Uint8Array;
   /** The body each belongs to; 0 for none, or for one that is not in the rig. */
   readonly body: Int32Array;
   /** 1 where this pass claimed the volume's tag, so it may build inside. */
   readonly claimed: Uint8Array;
+  readonly block: Box3 | undefined;
 }
 
 /** A thing that is asked about, not standing yet: one box of a piece, a brace, or a cable with all its positions. */
@@ -56,6 +58,8 @@ export class Standing {
   readonly boxes = new Boxes(1024);
   /** Filled together with `boxes`, so one id serves both. */
   readonly index = new BoxIndex();
+  /** What the pieces across the borders of the block put in it. Also in `boxes`; here to be asked of what moves, whatever its rule says of sweeping. */
+  private readonly beyond = new Boxes(8);
   readonly chains = new LinkChains();
   /** What moves, by the room it takes. */
   readonly moving = new Moving();
@@ -75,6 +79,15 @@ export class Standing {
     const { boxes } = this;
     const v = volumes;
     for (let i = 0; i < v.count; i++) {
+      if (v.block !== undefined && v.kind[i] === SWEEP && v.body[i] === 0) {
+        const at = this.beyond.push();
+        this.beyond.centre.set(v.centre.subarray(i * 3, i * 3 + 3), at * 3);
+        this.beyond.half.set(v.half.subarray(i * 3, i * 3 + 3), at * 3);
+        this.beyond.axes.set(v.axes.subarray(i * 9, i * 9 + 9), at * 9);
+        this.beyond.aligned[at] = v.aligned[i];
+      }
+      // Nothing is kept out of the block; it is what everything is kept in.
+      if (v.kind[i] === BLOCK) continue;
       const b = boxes.push();
       boxes.centre.set(v.centre.subarray(i * 3, i * 3 + 3), b * 3);
       boxes.half.set(v.half.subarray(i * 3, i * 3 + 3), b * 3);
@@ -224,6 +237,21 @@ export class Standing {
       hit = this.lower(s, links, hit, owner);
     }
     return hit;
+  }
+
+  /**
+   * Whether any of some room a moving thing passes through is a neighbour's.
+   * `e`, when not negative, is the entry of `sweeps` the room is of.
+   */
+  meetsBeyond(rows: Boxes, run: Run, sweeps?: Sweeps, e = -1): boolean {
+    const { beyond, one, bodies } = this;
+    for (let q = 0; q < beyond.count; q++) {
+      if (!meetsRow(rows, run, beyond, q)) continue;
+      one.from = q;
+      one.to = q + 1;
+      if (sweeps === undefined || bodies.parent[sweeps.body[e]] !== 0 || sweeps.closer(bodies, e, false, beyond, one)) return true;
+    }
+    return false;
   }
 
   /** The extent of all `x` takes up, into LO and HI. */

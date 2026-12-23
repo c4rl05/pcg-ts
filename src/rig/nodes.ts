@@ -1,7 +1,7 @@
 /**
  * The rig nodes: `rigGrow` and `rigAttach`, which are the solver, `rigLink`,
- * which runs cables between what they placed, and `rigReserve`, which keeps
- * room free.
+ * which runs cables between what they placed, `rigReserve`, which keeps room
+ * free, and `rigPorts`, which begins one block of an endless rig.
  *
  * One node per PASS rather than one node holding a list of them. A pass takes
  * a rig and returns a bigger one, so a later pass cannot move what an earlier
@@ -19,21 +19,32 @@ import type {
   RigLinkInputs,
   RigLinkOutputs,
   RigLinkParams as RigLinkJson,
+  RigPortsInputs,
+  RigPortsOutputs,
+  RigPortsParams as RigPortsJson,
   RigReserveInputs,
   RigReserveOutputs,
   RigReserveParams as RigReserveJson,
 } from "../nodes/params.generated.js";
 import { withoutNegativeZero } from "../graph/paramValue.js";
 import { standardNode } from "../nodes/registry.js";
-import { optionalGeometry, requireGeometry } from "../nodes/util.js";
-import { noVolumes, readRig, readVolumes, staticBodies, writeCurves, writeLinkRejects, writeLinks, writeRejects, writeRig, writeVolumes } from "./columns.js";
+import { createPointCloud } from "../data/index.js";
+import { gatherPoints, optionalGeometry, requireGeometry } from "../nodes/util.js";
+import { leaves, pieceReachesOut } from "./block.js";
+import { type ReadRig, noVolumes, readRig, readVolumes, staticBodies, writeCurves, writeLinkRejects, writeLinks, writePortPoints, writePorts, writeRejects, writeRig, writeVolumes } from "./columns.js";
 import { type Kit, type KitRef, kitKey, resolveKitParam } from "./kit.js";
 import { type RigLinkMust, type RigLinkRule, compileLinkRules } from "./linkRules.js";
 import { type LinkRejects, runLinks } from "./linker.js";
+import { Boxes, placeBoxes } from "./boxes.js";
+import { FARTHEST } from "./kit.js";
+import { SOLID } from "./kitTable.js";
+import { matrixFromQuat } from "./pose.js";
 import { AvoidPaths } from "./paths.js";
-import { type RigReserveRule, reserveByRule, reservePoints } from "./reserve.js";
+import { type RigPortMust, type RigPortRule, compilePortRules, placePorts, standsInBlock } from "./ports.js";
+import { type RigReserveRule, portVolumes, reserveByRule, reservePoints } from "./reserve.js";
 import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigRule, compileLimits, compileRules } from "./rules.js";
 import { type Rejects, Solver } from "./solver.js";
+import type { Volumes } from "./standing.js";
 
 const RULE_FORMAT =
   "Each rule is an object. `from` says which open sockets it answers for: `tag` (the socket's), `socket` (its id), `piece`, `pieceTag` and `pass`, each a name or a list meaning any of them, all of which must hold; the FIRST rule that matches a socket has it. " +
@@ -103,6 +114,7 @@ const PIN_TEXT =
   "`bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. " +
   "Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. " +
   "WHAT MOVES: a kit's socket may have a `joint` (hinge, slide or ball), and the piece that joins there begins a BODY, which everything grown on it is part of; `bodies` lists them, parents first, with their joints, and `bodyIndex` on a piece is its row there. The rig is placed at rest, joint value 0, and kept clear of itself through everything the joints allow: a piece refused for that has the reason \"sweep\", often because its joint has no `keepOut`, the metres round the pivot where it may meet what carries it. The host moves it afterwards, with RigMotion from pcg-ts/rig. " +
+  "AN ENDLESS RIG is solved a block at a time: rigPorts begins each, and puts the block itself on `volumes`. Every pass that reads it there keeps all it places inside, moving parts and cables included, and refuses the rest with the reason \"block\". " +
   "Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. ";
 
 interface Settings {
@@ -131,6 +143,12 @@ export type RigLinkParams = Omit<RigLinkJson, "kit" | "rules" | "must"> & {
   kit: string | KitRef | Kit;
   rules: readonly RigLinkRule[];
   must: readonly RigLinkMust[];
+};
+/** What `rigPorts` takes. */
+export type RigPortsParams = Omit<RigPortsJson, "kit" | "rules" | "must"> & {
+  kit: string | KitRef | Kit;
+  rules: readonly RigPortRule[];
+  must: readonly RigPortMust[];
 };
 /** What `rigReserve` takes. */
 export type RigReserveParams = Omit<RigReserveJson, "kit" | "rules"> & { kit: string | KitRef | Kit; rules: readonly RigReserveRule[] };
@@ -167,6 +185,39 @@ function readPaths(node: string, inputs: Record<string, DataCollection>, rules: 
 const through = (inputs: Record<string, DataCollection>, pin: "bodies" | "volumes", empty: () => ReturnType<typeof staticBodies>): DataCollection =>
   (inputs[pin] ?? []).length > 0 ? inputs[pin] : [makeGeometryItem(empty())];
 
+/**
+ * Refuse a rig that is not the block's: begun by `rigPorts` with no block to
+ * keep it in, or begun in another, or with pieces placed by hand that reach out,
+ * which `rigPorts` leaves out and nothing after it was asked.
+ */
+function holdToBlock(node: string, rig: ReadRig, volumes: Volumes): void {
+  const { block } = volumes;
+  const { pieces: s, table: t, adopted } = rig;
+  const boxes = new Boxes(Math.max(1, t.maxBoxes));
+  for (let p = 0; p < adopted.length; p++) {
+    if (s.parent[p] >= 0 || s.parentHi[p] !== 0 || s.parentLo[p] !== 0) continue;
+    const name = `point ${p} on pin "rig" ("${t.types[s.type[p]].id}")`;
+    // Only a port's piece is a root that was joined by a socket.
+    const port = adopted[p] === 0 && s.ownSocket[p] >= 0;
+    if (block === undefined) {
+      if (!port) continue;
+      throw new Error(`${node}: ${name} stands at a port of a block, but pin "volumes" carries no block, so what grows here could stand in what the next block grows; connect \`volumes\` from node to node all the way from rigPorts, and filter no "block" point out of it`);
+    }
+    if (port) {
+      const at = [0, 1, 2].map((a) => s.P[p * 3 + a] + [0, 3, 6].reduce((d, k, q) => d + t.socketAt[s.ownSocket[p] * 3 + q] * s.rows[p * 9 + k + a], 0));
+      if (![0, 1, 2].some((a) => leaves(block, a, at[a], at[a]))) continue;
+      throw new Error(`${node}: ${name} stands at a port of another block than the one pin "volumes" carries; connect \`rig\` and \`volumes\` from the same node`);
+    }
+    if (adopted[p] === 0) continue;
+    placeBoxes(t, boxes, 0, s.type[p], s.P, p * 3, s.rows, p * 9);
+    if (!pieceReachesOut(block, t, s.type[p], boxes, s.P, p * 3, s.rows, p * 9)) continue;
+    throw new Error(
+      `${node}: ${name}, placed by hand, reaches out of the block that pin "volumes" carries, so it could stand in what the next block grows; ` +
+        "connect the pieces placed by hand to the `rig` pin of rigPorts, which leaves such a piece out",
+    );
+  }
+}
+
 function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs & { waves: DataCollection } {
   const { inputs, params, seed, readOutputs, checkCancelled } = args;
   const { node } = set;
@@ -177,6 +228,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
   const rules = compileRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit), set.grows);
   const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims, rig.bodies);
 
+  holdToBlock(node, rig, volumes);
   const paths = readPaths(node, inputs, rules);
 
   const explain = readOutputs === undefined || readOutputs.has("rejects");
@@ -226,7 +278,7 @@ export const rigGrow = standardNode<RigGrowParams, RigGrowInputs, RigGrowOutputs
     "Growth runs in WAVES: every socket open when a wave starts is decided in it, by priority and then by id, each seeing all that was placed before it; what a wave opens waits for the next. " +
     PIN_TEXT +
     "WHEN NOTHING FITS a socket takes the rule's `else`, or stays open, or, with `retreat: n`, the last n pieces of that branch are undone and grown another way, which is how a pipe finds its way out of a corner. `converged` is 1 when growth ended by itself, and 0 when maxPieces, maxWaves or a retreat bound stopped it or a retreating branch ran out of ways; `open` counts the places a rule answered for that were left empty, `waves` the waves run. " +
-    "SPEED: a field in a rule is evaluated once a wave over the whole wave, so its cost is per wave and not per candidate, and one long line, whose waves hold a single socket, pays it once a piece. Growth depends on everything grown before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.",
+    "SPEED: a field in a rule is evaluated once a wave over the whole wave, so its cost is per wave and not per candidate, and one long line, whose waves hold a single socket, pays it once a piece. Growth depends on everything grown before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.",
   inputs: RIG_PINS,
   outputs: [
     { name: "rig", kind: "geometry" },
@@ -291,7 +343,7 @@ export const rigAttach = standardNode<RigAttachParams, RigAttachInputs, RigAttac
     "Joins ONE generation of pieces to the open sockets of a rig: lamps under a truss, panels over a wall, caps on loose ends. What it places opens nothing in this node; for pieces that go on growing, use rigGrow, whose rules these are. " +
     PIN_TEXT +
     "`group` numbers the rows it makes, on from the numbers already in the rig, a row being the pieces along one side of one straight stretch however many sections that is, and `groupIndex` counts along each, or line by line up a face. `open` counts the places a rule answered for that were left empty, those a neighbour covers included, and `converged` is 0 only when maxPieces stopped it. " +
-    "Each piece depends on those placed before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.",
+    "Each piece depends on those placed before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.",
   inputs: RIG_PINS,
   outputs: [
     { name: "rig", kind: "geometry" },
@@ -339,7 +391,7 @@ export const rigLink = standardNode<RigLinkParams, RigLinkInputs, RigLinkOutputs
     "A LINK is a two-ended polyline on the rig's own points, kept beside the pieces: `anchor` on each vertex is where it is tied, in that piece's space, and on the primitive are linkKind, linkType, linkId, restLength and radius. The sag is not stored, because the ends may move: linkCurve in pcg-ts/rig gives a host the same curve from two ends and restLength. `curves`, built only when read, holds this node's links as polylines at rest, ready for sweepProfile. " +
     "Filters on a rig drop its links unless their `topology` is \"keep\", and mergePoints always does. " +
     "`rejects`, built only when read, has a point per refused pair with its `rule`, `reason` and what it hit; `open` counts the places a link could start from that were left without one. " +
-    "Each link depends on those before it, so this node cannot be cooked cell by cell in a streamed level: cook it whole.",
+    "Each link depends on those before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.",
   inputs: RIG_PINS,
   outputs: [
     { name: "rig", kind: "geometry" },
@@ -373,6 +425,7 @@ export const rigLink = standardNode<RigLinkParams, RigLinkInputs, RigLinkOutputs
     const rig = readRig(node, src, optionalGeometry(inputs, "bodies", node), kit, "");
     const rules = compileLinkRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit));
     const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims, rig.bodies);
+    holdToBlock(node, rig, volumes);
     const reads = (pin: string): boolean => readOutputs === undefined || readOutputs.has(pin);
     const rejects: LinkRejects | undefined = reads("rejects")
       ? { P: [], from: [], to: [], fromSocket: [], toSocket: [], distance: [], rule: [], reason: [], hit: [], dropped: 0 }
@@ -440,6 +493,98 @@ export const rigReserve = standardNode<RigReserveParams, RigReserveInputs, RigRe
       rig: inputs.rig ?? [],
       bodies: through(inputs, "bodies", staticBodies),
       volumes: added.length === 0 ? through(inputs, "volumes", noVolumes) : [makeGeometryItem(writeVolumes(node, given, added))],
+    };
+  },
+});
+
+/** Begin one block of an endless rig: the pieces at its borders, and the block that keeps the rest inside. */
+export const rigPorts = standardNode<RigPortsParams, RigPortsInputs, RigPortsOutputs>({
+  type: "rigPorts",
+  category: "rig",
+  description:
+    "Begins ONE BLOCK of an endless rig. It decides where structures cross the six faces of the block, stands a piece at each crossing for growth to start from, and holds every pass after it inside the block. Blocks solved alone, in any order, on any worker, then fit together: a structure that reaches a border goes on across it. " +
+    "A PORT is a place on a face, decided from nothing but where the face is, `seed` and fields read at the border, so the blocks on its two sides agree on it without asking. Each side stands the same piece there, joined at the border by the same socket, facing the other's; its remaining sockets are open, for rigGrow. Ports stand far enough from the edges of a face that no piece on one face can meet a piece on the next: a face too small for that has none, and a rule with no place on any face is an error. The two pieces of a port may stand in each other by the `contact` of their socket and no deeper. " +
+    "In a streamed level bind `boundsMin` and `boundsMax` to the cell's `min` and `max`, not to its halo's: an \"xz\" level has no height, so set the y of both yourself and leave \"y\" out of `faces`. Give every block the same `seed`: the cell context's `levelSeed`, not its `seed`. " +
+    "CONNECT `volumes` on through every rig node after this one. It carries the block, and a pass that is given the ports' pieces without it is refused. With it, a level that declares a `halo` accepts rigGrow, rigAttach and rigLink. " +
+    "Pieces placed by hand come in on `rig`. One that would reach out of the block, or into a piece at a port, is left out and counted by `dropped`. " +
+    "WHAT IT CANNOT DO: a rule sees its own block only, so a limit counts per block and `minDistance` looks no farther than the border. `depth` and `along` start from 0 at each port, on both sides, so a pattern driven by them turns round at every border: drive it by world position instead, and give a noise in a rule a seed written out, as one taken from the node differs from block to block. What crosses stands still, so nothing that moves reaches from one block into the next. A cable crosses by a port of its own: a small piece with a socket to tie to, which each side ties its half to.",
+  inputs: [
+    { name: "rig", kind: "geometry", optional: true },
+    { name: "avoid", kind: "geometry", optional: true },
+  ],
+  outputs: [
+    { name: "rig", kind: "geometry" },
+    { name: "bodies", kind: "geometry" },
+    { name: "volumes", kind: "geometry" },
+    { name: "ports", kind: "geometry", onDemand: true },
+    { name: "dropped", kind: "value" },
+  ],
+  params: {
+    kit: KIT,
+    boundsMin: { type: "vec3", default: [0, 0, 0], description: "The block's lower corner in the world, in metres. Blocks that meet must agree on the whole face between them, its four edges and not only where it is." },
+    boundsMax: { type: "vec3", default: [24, 24, 24], description: "The block's upper corner. It must be at least twice as far from `boundsMin` each way as the pieces at its ports reach in." },
+    seed: { type: "u32", default: 0, description: "What the ports are drawn from, in place of the graph's seed. It has to be the same in every block, so bind it to the cell context's `levelSeed` or leave it, never to the cell's own `seed`." },
+    rules: {
+      type: "json",
+      default: [],
+      description:
+        "What crosses, as a list of rules taken in turn on each face. `place` lists the pieces as rigGrow's rules do, `{ piece, socket, turns?, weight? }`, where `socket` is the point socket that stands on the border, looking out, and `turns` go about the way across, from up being the world's +Y, or +Z on the faces across y. " +
+        "`faces` is \"x\", \"y\", \"z\" or a list, the axes it may cross along (default all). `at` says where on a face to try, as on any face socket: `{ random: n }` (default 1), `{ cells: metres }`, `{ every: metres }`, `{ count: n }` or a list; grids are laid from the corner of the block, so blocks a whole number of cells long share one grid, and pieces that are whole cells long stay on it. " +
+        "`max` is the most ports the rule makes on a face, or [least, most] to draw between, `spacing` the least metres from one of its ports to any other on the face, `chance` how likely a place is used, `name` what the `ports` output calls it. `chance` and `weight` take a field too, read at the border: P, rot, seed, socketAt and socketSize. `must` lists conditions, as the node's own does. " +
+        'Example, up to three trusses through every upright face: [{ "faces": ["x", "z"], "at": { "cells": 2 }, "max": [1, 3], "place": [{ "piece": "section", "socket": "a" }] }]. At least one rule is required.',
+    },
+    must: {
+      type: "json",
+      default: [],
+      description:
+        "Conditions the pieces on BOTH sides of a port must meet, for every rule: { rule: \"upright\", within, axis }, { rule: \"inside\" or \"outside\", region } and { rule: \"clearOfPath\", radius or width and height }, as rigGrow takes them. Conditions about other pieces are refused, because the block across the border could not check them.",
+    },
+    pass: pass("ports"),
+  },
+  execute: ({ inputs, params, readOutputs }) => {
+    const node = "rigPorts";
+    const src = optionalGeometry(inputs, "rig", node) ?? createPointCloud(0);
+    const kit = resolveKitParam(params.kit, node);
+    const rig = readRig(node, src, undefined, kit, params.pass);
+    const { pieces: s, table: t } = rig;
+    const block = { lo: params.boundsMin, hi: params.boundsMax };
+    for (let a = 0; a < 3; a++) {
+      const [lo, hi] = [block.lo[a], block.hi[a]];
+      if (!(Math.abs(lo) <= FARTHEST && Math.abs(hi) <= FARTHEST && hi > lo)) {
+        throw new Error(`${node}: the block goes from ${lo} to ${hi} along ${"xyz"[a]}; boundsMax must be above boundsMin on every axis, and both within ${FARTHEST} of 0`);
+      }
+    }
+    const grown = rig.adopted.indexOf(0);
+    if (grown >= 0) {
+      throw new Error(`${node}: point ${grown} on pin "rig" ("${t.types[s.type[grown]].id}") was placed by another rig node; the ports come first, so that nothing stands in their way. Put rigPorts before every other rig node, and connect only pieces placed by hand to it`);
+    }
+    if (rig.links.count > 0) {
+      throw new Error(`${node}: the geometry on pin "rig" has links; the ports come first, so that nothing hangs in their way. Put rigPorts before every other rig node, and connect only pieces placed by hand to it`);
+    }
+    const rules = compilePortRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), t, kitKey(kit));
+    const own = new Boxes(16);
+    const { ports, intrusions } = placePorts({ node, seed: params.seed, table: t, rules, block, paths: readPaths(node, inputs, rules) }, own);
+    const beyond = new Boxes(Math.max(1, intrusions.length));
+    for (const { P, rot, half } of intrusions) {
+      const i = beyond.push();
+      beyond.centre.set(P, i * 3);
+      beyond.half.set(half, i * 3);
+      matrixFromQuat(beyond.axes, i * 9, rot[0], rot[1], rot[2], rot[3]);
+      beyond.aligned[i] = 0;
+      beyond.kind[i] = SOLID;
+    }
+    const scratch = new Boxes(Math.max(1, t.maxBoxes));
+    const kept: number[] = [];
+    for (let p = 0; p < s.count; p++) if (standsInBlock(t, block, s.type[p], s.P, p, s.rows, own, beyond, scratch)) kept.push(p);
+    const dropped = s.count - kept.length;
+    const stays = dropped === 0 ? src : gatherPoints(src, kept);
+    const out = writePorts(node, stays, dropped === 0 ? rig : readRig(node, stays, undefined, kit, params.pass), ports, params.pass);
+    return {
+      rig: [makeGeometryItem(out)],
+      bodies: [makeGeometryItem(staticBodies())],
+      volumes: [makeGeometryItem(writeVolumes(node, undefined, portVolumes(block, intrusions, "port")))],
+      ports: readOutputs === undefined || readOutputs.has("ports") ? [makeGeometryItem(writePortPoints(ports, t, rules.map((r) => r.name)))] : [],
+      dropped: [makeValueItem(dropped)],
     };
   },
 });

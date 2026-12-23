@@ -109,7 +109,7 @@ const importCases = [
     code: `
       const rig = await import(${RIG});
       const pcg = await import(${INDEX});
-      for (const type of ["rigGrow", "rigAttach", "rigLink", "rigReserve", "setAttribute"]) {
+      for (const type of ["rigGrow", "rigAttach", "rigLink", "rigReserve", "rigPorts", "setAttribute"]) {
         if (!pcg.hasNodeType(type)) throw new Error(type + " is not registered");
       }
       if (pcg.listNodeTypes().length <= 30) throw new Error("the standard nodes are missing");

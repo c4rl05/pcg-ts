@@ -204,6 +204,10 @@ export interface CompiledSelector {
   readonly passes: readonly string[] | undefined;
 }
 
+/** Fields already parsed, by their text: a block cooks the same rules as the one before it, and parsing them took longer than solving it. */
+const parsed = new Map<string, Field>();
+const MOST_PARSED = 512;
+
 /** The checks of one node's rule params, each error opened by the node and the place in the param. */
 export class Reader {
   constructor(
@@ -243,6 +247,9 @@ export class Reader {
   numeric(v: unknown, where: string, least: number, most = Infinity): number | Field {
     if (!isObject(v)) return this.number(v, where, least, most);
     const spec = v as unknown as FieldSpec;
+    const text = JSON.stringify(v);
+    const known = parsed.get(text);
+    if (known !== undefined) return known;
     let field: Field;
     try {
       field = fieldFromJson(spec);
@@ -253,6 +260,8 @@ export class Reader {
     if (unbound.length > 0) {
       throw this.fail(where, `reads the graph param "${unbound[0]}", and a field inside a rule is not bound to graph params; write the number in the rule`);
     }
+    if (parsed.size >= MOST_PARSED) parsed.clear();
+    parsed.set(text, field);
     return field;
   }
 
@@ -372,15 +381,18 @@ export class Reader {
     return v.map((m, i) => this.must(m, `${where}[${i}]`));
   }
 
-  /** `at`, for the sockets in `match`. */
-  places(v: unknown, where: string, match: Uint8Array): CompiledPlaces {
-    const { table } = this;
+  /** Whether any socket in `match` is a face, and whether any is a rail. */
+  wide(match: Uint8Array): [faces: boolean, rails: boolean] {
+    const { socketSize: size, socketWide: wide } = this.table;
+    return [match.some((m, j) => m === 1 && size[j * 2 + 1] > 0), match.some((m, j) => m === 1 && wide[j] === 1 && size[j * 2 + 1] === 0)];
+  }
+
+  /** `at`, for sockets some of which are faces, or rails. */
+  places(v: unknown, where: string, faces: boolean, rails: boolean): CompiledPlaces {
     const base = { list: [], where: `${this.node}: ${where}` };
     if (v === undefined) return { ...base, mode: COUNT, x: 1, y: 1 };
     if (Array.isArray(v)) {
       if (v.length === 0) throw this.fail(where, "is an empty list, which places nothing");
-      const faces = match.some((m, j) => m === 1 && table.socketSize[j * 2 + 1] > 0);
-      const rails = match.some((m, j) => m === 1 && table.socketWide[j] === 1 && table.socketSize[j * 2 + 1] === 0);
       const list = v.flatMap((p, i) => {
         if (Array.isArray(p) && p.length === 2) {
           if (rails) throw this.fail(`${where}[${i}]`, `is [x, y], a place on a face, and the rule also answers for rails, whose places are plain metres; give each its own rule`);
@@ -498,7 +510,7 @@ export function compileRules(
       weights: options.map((op) => op.weight),
       shares: Float64Array.from(options, (op) => op.turns.length),
       weightWhere: options.map((_, i) => `${where}.place[${i}].weight`),
-      at: read.places(o.at, `${where}.at`, match),
+      at: read.places(o.at, `${where}.at`, ...read.wide(match)),
       must,
       hasRegion: must.some((m) => m.code === INSIDE || m.code === OUTSIDE),
     };

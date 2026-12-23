@@ -532,6 +532,17 @@ export interface LevelDef {
    * of the input computes a different answer and no halo is the fix.
    * Passing this check says nothing about them.
    *
+   * Some nodes chain from one answer to the next, so no halo is wide
+   * enough, and a level that declares one may not hold them: a greedy
+   * `selfPrune` or `pruneBoxes`, an `occlusionCull` with a `pushClearance`,
+   * and `rigGrow`, `rigAttach` and `rigLink`. The three rig nodes are
+   * accepted, at any halo and at 0, when each cell owns its own rig: put
+   * `rigPorts` first, bind the cell's box to it (`min`/`max`, not
+   * `haloMin`/`haloMax`), and connect `volumes` from node to node, with
+   * nothing but rig nodes between. They then place nothing outside the
+   * cell. The check reads those edges, and cannot see which box the bind
+   * gives.
+   *
    * It is also a check on the graph AS BUILT, which leaves two things a
    * bind can do to it invisible: a bind that ignores `haloMin`/`haloMax`
    * and widens by its own constant, and a bind that RAISES a reach per

@@ -26,14 +26,14 @@ function tube(a: P3, b: P3, radius: number, sides: number): BufferGeometry {
 
 const box = (size: P3, at: P3): BufferGeometry => new BoxGeometry(...size).translate(...at);
 
-function merge(parts: BufferGeometry[]): BufferGeometry {
+export function merge(parts: BufferGeometry[]): BufferGeometry {
   const g = mergeGeometries(parts);
   for (const p of parts) p.dispose();
   return g;
 }
 
 /** Four chords along X and a zigzag web on each face, with a plate at each end. */
-function truss(x0: number, x1: number, bays: number, plates: readonly number[]): BufferGeometry[] {
+export function truss(x0: number, x1: number, bays: number, plates: readonly number[]): BufferGeometry[] {
   const parts: BufferGeometry[] = [];
   const corners: readonly (readonly [number, number])[] = [[OFF, OFF], [OFF, -OFF], [-OFF, -OFF], [-OFF, OFF]];
   for (const [y, z] of corners) parts.push(tube([x0, y, z], [x1, y, z], CHORD, 8));

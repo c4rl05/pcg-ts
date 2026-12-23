@@ -3937,7 +3937,7 @@ the trails come out, and what comes out is still a network.
 
 ## Rigs: structures that grow
 
-Four nodes join pieces from a kit into one structure: pipes, trusses,
+Five nodes join pieces from a kit into one structure: pipes, trusses,
 scaffolds, the lamps that hang from them and the cables between them. Each new
 piece knows what it is joined to and is refused where it would overlap another.
 The nodes are in `pcg-ts/rig`, and importing it registers them:
@@ -3956,6 +3956,7 @@ library's cook workers import it already.
   that node.
 - `rigLink` runs cables and braces between pieces that already stand.
 - `rigReserve` keeps room free: boxes that the passes after it stay out of.
+- `rigPorts` begins one block of an endless rig (see [Endless rigs](#endless-rigs)).
 
 A joint in the kit lets what hangs from it swing, slide or turn after the cook
 (see [Moving parts](#moving-parts)).
@@ -4622,7 +4623,8 @@ have one entry per link.
 
 Read the `rejects` output. It has one point per refused candidate, at the pose
 it would have had, with its `pieceType`, `parentId`, `parentSocket`, `rule`,
-`wave` and `reason`: `overlap`, `sweep` (clear at rest, but one of the two would
+`wave` and `reason`: `block` (it would leave the block, or
+move into what the next one puts at a port, see [Endless rigs](#endless-rigs)), `overlap`, `sweep` (clear at rest, but one of the two would
 move into the other), `spacing`, the name of the condition, or `limit <tag>`.
 For an overlap or a sweep, `hitKind` says what it hit (`piece`, `link` or
 `reserved`), and `hitId` which piece or link. The output is only built when
@@ -4630,7 +4632,7 @@ something reads it.
 
 `rigLink` has a `rejects` output too, with a point halfway between the two ends
 of each pair it refused. It carries `fromId`, `fromSocket`, `toId`, `toSocket`,
-`distance`, `rule` and `reason`: `overlap`, `sweep`, `stretch` (too short for how
+`distance`, `rule` and `reason`: `block`, `overlap`, `sweep`, `stretch` (too short for how
 far apart the joints can take its ends), the name of the condition, `no pair`
 (nothing in reach suited the rule), `tries` (the place ran out of them) or `max`.
 
@@ -4648,7 +4650,8 @@ where a rule should answer only for pieces of a certain pass.
 ### Ids
 
 `pieceId` is two u32 values hashed from the node seed, the parent's id, the
-socket, and the place on it. A root's comes from its position and seed. None of
+socket, and the place on it. A root's comes from its position and seed, and that
+of a piece at a port from the port and the side of the border it is on. None of
 it depends on the order pieces were placed or on the order of the input
 points, so an id can carry a host's own state from one cook to the next. It
 changes when the piece's place in the structure does. The `seed` column is
@@ -4657,7 +4660,7 @@ derived from it.
 ### Speed
 
 On the development desktop, 5,000 pieces in three passes cook in about 26 ms,
-and a block of 200 pieces in about 2 ms. What moves costs more to place, because
+and a block of 200 pieces in about 1.5 ms. What moves costs more to place, because
 the room for its whole way is tested: hanging 500 moving bodies, 2,400 pieces in
 all, under that rig takes about 75 ms. A frame of `RigMotion` with 500 bodies and
 500 cables takes about 0.12 ms.
@@ -4667,11 +4670,101 @@ wave together, so it costs per wave and not per candidate. A structure that
 branches has few waves with many sockets each. One long line has a single
 socket in each wave, and pays for the field once per piece.
 
-A piece or a link depends on everything placed before it, so `rigGrow`,
-`rigAttach` and `rigLink` cannot be cooked
-cell by cell in a streamed level (see
-[Content that must NOT vary per cell](#content-that-must-not-vary-per-cell)). Cook a rig whole, on an
-unbounded level or one structure at a time.
+### Endless rigs
+
+A piece or a link depends on everything placed before it, so no halo makes
+`rigGrow`, `rigAttach` or `rigLink` give two cells of a streamed level the same
+answer. What can be streamed is a rig cut into BLOCKS, each solved alone.
+`rigPorts` begins each block. It does two things:
+
+- **It decides what crosses the borders.** A port is a place on a face of the
+  block, drawn from where the face is, `seed`, and fields read at the border.
+  The blocks on its two sides work out the same ports without asking each other,
+  and each stands the same piece there, back to back. Growth starts from those.
+- **It keeps the rest inside.** The block travels on `volumes`. Every pass that
+  reads it there refuses whatever would leave: solids, clearances, cables, and
+  anything a joint could swing out. The pieces at the ports are the only ones
+  that may reach over a border, and the block they reach into keeps clear of them.
+
+So blocks can be cooked in any order and on any worker, and nothing in one ever
+meets anything in the next.
+
+```ts
+import { Graph, hashCombine, type LevelDef } from "pcg-ts";
+import { rigAttach, rigGrow, rigPorts } from "pcg-ts/rig";
+
+const g = new Graph(1);
+const ports = g.add(rigPorts, {
+  kit: "stage",
+  rules: [{ at: { cells: 2 }, max: [1, 3], place: [{ piece: "section", socket: "a" }] }],
+}, "ports");
+const trusses = g.add(rigGrow, { kit: "stage", rules: growRules }, "trusses");
+const lamps = g.add(rigAttach, { kit: "stage", rules: lampRules }, "lamps");
+for (const [from, to] of [[ports, trusses], [trusses, lamps]] as const) {
+  for (const pin of ["rig", "bodies", "volumes"] as const) g.connect(from, pin, to, pin);
+}
+g.output(lamps, "rig", "rig");
+
+const level: LevelDef = {
+  name: "blocks", cellSize: 24, cellMode: "xyz", generationRadius: 60, graph: g,
+  bindPatches: (ctx) => ({
+    patches: [
+      { node: "ports", param: "boundsMin", value: [...ctx.min] },
+      { node: "ports", param: "boundsMax", value: [...ctx.max] },
+      { node: "ports", param: "seed", value: ctx.levelSeed }, // the same in every block
+    ],
+    seed: hashCombine(ctx.seed, 1), // everything else differs from block to block
+  }),
+};
+```
+
+- Wire `volumes` from `rigPorts` through every rig node, with only rig nodes
+  between. A pass that is given the ports' pieces without their block is refused,
+  and a level that declares a `halo` is refused before it cooks at all.
+- Bind `min` and `max`, not `haloMin` and `haloMax`: a block takes no halo.
+- `at: { cells }` lays one grid over every face, so with blocks a whole number of
+  cells long, and pieces that are too, runs from two ports line up.
+- Ports keep off the edges of a face by as much as the pieces at the next face
+  reach in. A block must be at least twice as long as that.
+- Every face two blocks share must be the same face to both, edges included, so
+  cut the world into blocks of one size.
+- The two pieces of a port are one piece twice, back to back. They may stand in
+  each other by the `contact` of the socket at the border and no deeper.
+- Pieces placed by hand go into the `rig` pin of `rigPorts`. One that would leave
+  the block, or stand in a port, is left out and counted by `dropped`.
+- Name the kit, and call `registerKit` on the worker too, in a worker entry of
+  your own. A kit written into the graph works, but every pass of every block then
+  checks it again.
+- In a rule's field, write noise seeds out as numbers. `{ "from": "node" }` gives
+  every pass its own noise, and every block too when its graph is seeded apart, so
+  a pattern that ought to run on would change at each border.
+
+**Making runs go on.** Growth does not steer for a port, so with ports scattered at
+random about half the runs end inside a block. Let `chance` be a field that changes
+slowly along the way a port crosses and quickly across it, and mostly 0 or 1: a line
+with a port at one border then has one at the next, and growth that prefers straight
+on joins the two. In the `trusses` demo that takes the ports joined through their
+block from 48% to 97%.
+
+The last piece between two runs has to fill a gap of exactly its own length, and
+f32 rounding can make that an overlap. Make the solid of a straight piece about a
+millimetre shorter at each end than the distance between its sockets, and record the
+meeting with a `closure`.
+
+What this cannot do, because a block never sees the next one:
+
+- **Rules stop at the border.** `limits`, `max` and `maxPieces` count per block,
+  and `minDistance` looks no farther than the block. "Exactly 40 in the world" is
+  not available.
+- **`along` and `depth` start again at every port**, from 0 on both sides. A wave
+  of light driven by `along` turns round at each border. Drive it by world
+  position, or by the distance from the port.
+- **What crosses stands still.** A body belongs to one block, so the socket at a
+  border may not have a joint.
+- **A cable cannot cross**, except by a port of its own: a small piece with a
+  socket to tie to, which each side ties its half to.
+- **Structures thin out near the borders**, as nothing but the ports' own pieces
+  may go over. More ports, and longer blocks, show it less.
 
 ## Staged pipelines
 

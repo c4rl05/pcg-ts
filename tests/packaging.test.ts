@@ -145,7 +145,7 @@ const MODULE_SCOPE_EFFECT: readonly RegExp[] = [
 const REGISTERS_ON_IMPORT: ReadonlyArray<readonly [subpath: string, why: string]> = [
   [".", "bare-imports a chunk, and pulls the field-grammar registrations transitively"],
   ["./primitives", "the whole point of the subpath: importing it registers every primitive"],
-  ["./rig", "importing it registers rigGrow, rigAttach, rigLink and rigReserve"],
+  ["./rig", "importing it registers rigGrow, rigAttach, rigLink, rigReserve and rigPorts"],
   ["./gpu", "module-scope HANDLERS.set(...) in src/gpu/compile.ts lower the field grammar"],
   ["./cli", 'imports "../primitives/index.js" for effect, to fill the registry `pcg run` reads'],
   ["./worker", "bare-imports the chunks the pool's host shares"],

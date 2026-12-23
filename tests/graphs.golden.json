@@ -3956,6 +3956,338 @@
         ]
       }
     },
+    "basics-rig-blocks.json": {
+      "outputs": {
+        "bend": [
+          {
+            "kind": "geometry",
+            "tags": [],
+            "counts": {
+              "point": 48,
+              "vertex": 72,
+              "primitive": 24,
+              "detail": 1
+            },
+            "attrs": {
+              "point": [
+                "P:f32x3",
+                "density:f32",
+                "boundsMin:f32x3",
+                "boundsMax:f32x3",
+                "color:f32x4",
+                "seed:u32",
+                "uv:f32x2",
+                "boxSide:i32"
+              ],
+              "primitive": [
+                "primtype:string"
+              ]
+            },
+            "bounds": {
+              "min": [
+                0,
+                -0.2,
+                -0.2
+              ],
+              "max": [
+                1.2,
+                0.2,
+                1
+              ]
+            }
+          }
+        ],
+        "cap": [
+          {
+            "kind": "geometry",
+            "tags": [],
+            "counts": {
+              "point": 24,
+              "vertex": 36,
+              "primitive": 12,
+              "detail": 1
+            },
+            "attrs": {
+              "point": [
+                "P:f32x3",
+                "density:f32",
+                "boundsMin:f32x3",
+                "boundsMax:f32x3",
+                "color:f32x4",
+                "seed:u32",
+                "uv:f32x2",
+                "boxSide:i32"
+              ],
+              "primitive": [
+                "primtype:string"
+              ]
+            },
+            "bounds": {
+              "min": [
+                0,
+                -0.2,
+                -0.2
+              ],
+              "max": [
+                0.1,
+                0.2,
+                0.2
+              ]
+            }
+          }
+        ],
+        "rig": [
+          {
+            "kind": "instances",
+            "tags": [],
+            "residency": "cpu",
+            "instances": 160,
+            "batches": [
+              {
+                "assetId": "straight",
+                "count": 83,
+                "channels": [
+                  {
+                    "name": "color",
+                    "type": "f32",
+                    "itemSize": 3,
+                    "values": {
+                      "min": [
+                        0.1,
+                        0.3,
+                        0.08
+                      ],
+                      "max": [
+                        0.9,
+                        0.4,
+                        0.85
+                      ],
+                      "mean": [
+                        0.4855,
+                        0.3518,
+                        0.4789
+                      ]
+                    }
+                  }
+                ],
+                "translation": {
+                  "min": [
+                    -12,
+                    -6,
+                    -6
+                  ],
+                  "max": [
+                    12,
+                    6,
+                    6
+                  ],
+                  "mean": [
+                    -0.0241,
+                    -0.0964,
+                    0.1205
+                  ]
+                },
+                "scale": {
+                  "min": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "max": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "mean": [
+                    1,
+                    1,
+                    1
+                  ]
+                },
+                "rotation": {
+                  "min": 0,
+                  "max": 3.1416,
+                  "mean": 2.0818
+                }
+              },
+              {
+                "assetId": "bend",
+                "count": 49,
+                "channels": [
+                  {
+                    "name": "color",
+                    "type": "f32",
+                    "itemSize": 3,
+                    "values": {
+                      "min": [
+                        0.1,
+                        0.3,
+                        0.08
+                      ],
+                      "max": [
+                        0.9,
+                        0.4,
+                        0.85
+                      ],
+                      "mean": [
+                        0.4918,
+                        0.351,
+                        0.4729
+                      ]
+                    }
+                  }
+                ],
+                "translation": {
+                  "min": [
+                    -11,
+                    -4,
+                    -4
+                  ],
+                  "max": [
+                    10,
+                    5,
+                    5
+                  ],
+                  "mean": [
+                    -0.9184,
+                    -0.0816,
+                    0.1837
+                  ]
+                },
+                "scale": {
+                  "min": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "max": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "mean": [
+                    1,
+                    1,
+                    1
+                  ]
+                },
+                "rotation": {
+                  "min": 0,
+                  "max": 3.1416,
+                  "mean": 2.4363
+                }
+              },
+              {
+                "assetId": "cap",
+                "count": 28,
+                "channels": [
+                  {
+                    "name": "color",
+                    "type": "f32",
+                    "itemSize": 3,
+                    "values": {
+                      "min": [
+                        0.1,
+                        0.3,
+                        0.08
+                      ],
+                      "max": [
+                        0.9,
+                        0.4,
+                        0.85
+                      ],
+                      "mean": [
+                        0.5,
+                        0.35,
+                        0.465
+                      ]
+                    }
+                  }
+                ],
+                "translation": {
+                  "min": [
+                    -11,
+                    -5,
+                    -3
+                  ],
+                  "max": [
+                    11,
+                    3,
+                    5
+                  ],
+                  "mean": [
+                    -0.7143,
+                    -0.8214,
+                    0.25
+                  ]
+                },
+                "scale": {
+                  "min": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "max": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "mean": [
+                    1,
+                    1,
+                    1
+                  ]
+                },
+                "rotation": {
+                  "min": 0,
+                  "max": 3.1416,
+                  "mean": 2.3187
+                }
+              }
+            ]
+          }
+        ],
+        "straight": [
+          {
+            "kind": "geometry",
+            "tags": [],
+            "counts": {
+              "point": 24,
+              "vertex": 36,
+              "primitive": 12,
+              "detail": 1
+            },
+            "attrs": {
+              "point": [
+                "P:f32x3",
+                "density:f32",
+                "boundsMin:f32x3",
+                "boundsMax:f32x3",
+                "color:f32x4",
+                "seed:u32",
+                "uv:f32x2",
+                "boxSide:i32"
+              ],
+              "primitive": [
+                "primtype:string"
+              ]
+            },
+            "bounds": {
+              "min": [
+                0,
+                -0.2,
+                -0.2
+              ],
+              "max": [
+                2,
+                0.2,
+                0.2
+              ]
+            }
+          }
+        ]
+      }
+    },
     "basics-runs-along-a-path.json": {
       "outputs": {
         "gates": [

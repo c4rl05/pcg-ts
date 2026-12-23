@@ -90,15 +90,16 @@ Subpath exports (each its own entry in `tsup.config.ts` and
   root import
 - `src/rig` — `pcg-ts/rig`: `rigGrow` and `rigAttach`, which join pieces
   from a kit into one structure and refuse any that would overlap, `rigLink`,
-  which runs cables and braces between them, and `rigReserve`, which keeps room
-  free, plus the kit registry, `linkCurve`, and `RigMotion`, which moves a
+  which runs cables and braces between them, `rigReserve`, which keeps room
+  free, and `rigPorts`, which begins one block of an endless rig and keeps the
+  passes after it inside, plus the kit registry, `linkCurve`, and `RigMotion`, which moves a
   finished rig's joints in the host. A socket is a point, a rail or a face, and
   cladding is only pieces on faces. A kit's sockets may have joints, and the
   solver keeps clear of the whole way each allows. Timed by `npm run bench:rig`.
-  Importing it REGISTERS all four nodes, so it is not in the root
+  Importing it REGISTERS all five nodes, so it is not in the root
   import either; the CLI, the worker host, the editor and every generator and
   registry test import it by name, because a gate that does not import it
-  passes without seeing the nodes. `src/nodes/subpathTypes.ts` lists the four
+  passes without seeing the nodes. `src/nodes/subpathTypes.ts` lists the five
   types for the "add this import" error
 - `src/worker` — `pcg-ts/worker`: off-thread cooking. The pool plus the
   Node and browser worker entries, which must stay real files in
@@ -138,7 +139,7 @@ a parent — these are three different kinds of thing and the old single
   made it read as the first demo
 - `demos/` — `infinite-world`, `galaxy`, `gpu-world`, `racetrack`,
   `road`, `lanterns`, `cave`, `eiffel`, `brick-build`, `city`, `terrain`,
-  `planet`, `rig`, `cladding`. Unnumbered on purpose: they encode no order. Each exists because what it shows needs a host — a
+  `planet`, `rig`, `cladding`, `trusses`. Unnumbered on purpose: they encode no order. Each exists because what it shows needs a host — a
   streamed world, a device-resident renderer, a spline the page was handed
   rather than made, a material to read a per-instance channel with, a sun
   to judge a structure by, a clock to play a build on. `brick-build` is
@@ -158,7 +159,9 @@ a parent — these are three different kinds of thing and the old single
   `cladding` is the same nodes on walls: five passes grow blocks on the faces of
   blocks, then cover them with hatches and panels, and the page's clock opens the
   hatches. Both pages move their instances with the shader patch in
-  `shared/rigBodies.ts`.
+  `shared/rigBodies.ts`. `trusses` is the endless one: a level of cubes, each a
+  block begun by `rigPorts` and solved alone on a worker, with the camera flying a
+  lane through them; "Show blocks" marks which ports a block joins through.
   `lanterns` is the material: a `u32` `seed`
   channel drives hue, pulse phase and rate through a `ShaderMaterial`, so
   the graph settles structure while the host owns the clock — which no

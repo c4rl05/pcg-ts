@@ -11,6 +11,7 @@ import { Geometry } from "../data/index.js";
 import { type Field, isField } from "../fields/index.js";
 import { resolveOn } from "../nodes/util.js";
 import { hashFloat, hashString } from "../random/hash.js";
+import { type Box3, leaves, reachesOut } from "./block.js";
 import { BoxIndex } from "./boxIndex.js";
 import { Boxes, boxSamples } from "./boxes.js";
 import { type ReadRig, straightStretches } from "./columns.js";
@@ -380,6 +381,8 @@ class Linker {
       this.hit = standing.linkHit(link);
       return false;
     }
+    this.reason = "block";
+    if (standing.volumes.block !== undefined && this.leavesBlock(standing.volumes.block, l)) return false;
     // A cable is never pulled taut: were it shorter than its ends can get apart, the joints could not
     // reach their limits. After the tests at rest, which cost less and refuse most.
     this.reason = "stretch";
@@ -401,6 +404,30 @@ class Linker {
       }
     }
     return this.inRegions(rule, l);
+  }
+
+  /** Whether the link goes past the border of the block, at rest or anywhere the joints take its ends, or as they move meets a neighbour's piece at a port. That is asked whatever the rule says of `sweep`. */
+  private leavesBlock(block: Box3, l: number): boolean {
+    const { chain, swept, rod, standing, room: run } = this;
+    const { links, pieces: s, bodies } = this.o.rig;
+    const r = chain.radius + chain.stray;
+    chain.reach(chain.n);
+    for (let i = 0; i <= chain.n; i++) for (let a = 0; a < 3; a++) if (leaves(block, a, chain.points[i * 3 + a] - r, chain.points[i * 3 + a] + r)) return true;
+    const [a, b] = [s.body[links.a[l]], s.body[links.b[l]]];
+    if (a === 0 && b === 0) return false;
+    if (links.kind[l] === CABLE) {
+      const room = cableSweep(bodies, s, links, l);
+      for (let i = 0; i < room.count; i++) if (reachesOut(block, room, i)) return true;
+      run.from = 0;
+      run.to = room.count;
+      return standing.meetsBeyond(room, run);
+    }
+    swept.clear();
+    rodBox(chain.points, 0, chain.radius, rod, 0);
+    const e = swept.add(bodies, a, rod, 0, SOLID, 0);
+    if ([0, 1, 2].some((k) => leaves(block, k, swept.span[e * 6 + k], swept.span[e * 6 + 3 + k]))) return true;
+    swept.seen(bodies, e, 0, false, run);
+    return standing.meetsBeyond(swept.rows, run, swept, e);
   }
 
   /**

@@ -297,6 +297,7 @@ describe("the demos are wired to it", () => {
     "rig",
     "road",
     "terrain",
+    "trusses",
   ];
 
   it.each(DEMOS)("%s attaches the graph panel", (demo) => {

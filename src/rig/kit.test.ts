@@ -61,6 +61,15 @@ describe("a kit", () => {
     expect(() => getKit({ name: "kit-cited", hash: "0123456789abcdef" })).toThrow(/kit-cited.*0123456789abcdef.*changed/s);
     expect(() => getKit("kit-citd")).toThrow(/"kit-citd" is not registered.*kit-cited.*registerKit/s);
     expect(() => resolveKitParam("", "rigGrow")).toThrow(/^rigGrow: param "kit" must be/);
+    // A whole kit is prepared once if nothing in it can change, and only then.
+    const size = [2, 1, 1];
+    const loose = Object.freeze({ name: "loose", pieces: [{ id: "a", tags: [], solid: [{ center: [0, 0, 0], size }], sockets: [] }] });
+    const before = resolveKitParam(loose, "rigGrow");
+    size[0] = 3;
+    expect(resolveKitParam(loose, "rigGrow").hash).not.toBe(before.hash);
+    const freeze = (v: unknown): void => void (typeof v === "object" && v !== null && (Object.values(v).forEach(freeze), Object.freeze(v)));
+    freeze(loose);
+    expect(resolveKitParam(loose, "rigGrow")).toBe(resolveKitParam(loose, "rigGrow"));
     expect(() => resolveKitParam({ nam: "x" }, "rigGrow")).toThrow(/^rigGrow: param "kit"/);
   });
 
@@ -181,6 +190,6 @@ describe("a node refuses, naming itself, the place and the way out", () => {
   it("a volume of no known kind", async () => {
     const volumes = volumeCloud([{ at: [0, 0, 0], size: [1, 1, 1] }]);
     volumes.attrs.point.require("kind").setString(0, "solid");
-    await expect(grow({ kit: PIPES, rules: [ok] }, { rig: start, volumes })).rejects.toThrow(/point 0 on pin "volumes" has kind "solid".*"reserved" or "sweep"/);
+    await expect(grow({ kit: PIPES, rules: [ok] }, { rig: start, volumes })).rejects.toThrow(/point 0 on pin "volumes" has kind "solid".*"reserved", "sweep" or "block"/);
   });
 });

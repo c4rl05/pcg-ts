@@ -99,6 +99,7 @@ export const SITE_INDEX: readonly ChromeGroup[] = [
       { label: "Planet", href: "demos/planet/" },
       { label: "Rig", href: "demos/rig/" },
       { label: "Cladding", href: "demos/cladding/" },
+      { label: "Endless trusses", href: "demos/trusses/" },
     ],
   },
   {

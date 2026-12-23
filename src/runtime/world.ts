@@ -647,6 +647,8 @@ export class World {
         // Reported before the width comparison, because it is not a
         // comparison: for these nodes NO halo is wide enough, so passing
         // the width check would be the more misleading outcome.
+        // `reach.owned` is not looked at: those nodes chain inside their
+        // own cell only, so they are right at any halo, 0 included.
         const blocked = reach.unpartitionable[0];
         if (blocked !== undefined) {
           throw new WorldValidationError(

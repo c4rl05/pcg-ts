@@ -407,7 +407,7 @@ class Scan {
     // A rig pass adds pieces to the rig it is given, so its own types join
     // whatever is above it rather than replacing it. rigLink and rigReserve
     // add no piece and rename none, so the walk goes on through them.
-    if ((type === "rigGrow" || type === "rigAttach") && this.attr === "pieceType") {
+    if ((type === "rigGrow" || type === "rigAttach" || type === "rigPorts") && this.attr === "pieceType") {
       this.readRigRules(params, path);
       return true;
     }

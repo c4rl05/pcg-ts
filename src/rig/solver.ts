@@ -31,6 +31,7 @@ import { OVERLAP, boxesMeet } from "../nodes/boxTable.js";
 import { resolveOn } from "../nodes/util.js";
 import { hashFinalize, hashFloat, hashMix, hashSeed, hashString } from "../random/hash.js";
 import type { Bodies } from "./bodies.js";
+import { leaves, pieceReachesOut } from "./block.js";
 import { BoxIndex, grow } from "./boxIndex.js";
 import { Boxes, boxSamples, extent, placeBoxes } from "./boxes.js";
 import { CLEARANCE, FIXED, type KitTable, RESERVED, SOLID, SWEEP } from "./kitTable.js";
@@ -63,7 +64,7 @@ import { type Run, Sweeps, cutBall, runsMeet } from "./sweep.js";
 export const AT_STEP = 1 / 1024;
 
 /** How far off `upright` may be and still count: f32 rotations are this far off at most. */
-const UPRIGHT_EPS = 1e-6;
+export const UPRIGHT_EPS = 1e-6;
 /** How far past an edge still counts as on it: what adding up a kit's own decimals leaves. */
 const OVERHANG_EPS = 1e-6;
 
@@ -183,6 +184,7 @@ const R_LIMIT = 1;
 const R_MUST = 2;
 const R_OVERLAP = 3;
 const R_SWEEP = 4;
+const R_BLOCK = 5;
 
 export class Solver {
   private readonly places = new Places();
@@ -834,8 +836,17 @@ export class Solver {
       }
     }
     if (!placed) placeBoxes(t, this.cand, 0, type, this.cP, 0, this.cR, 0);
+    if (o.volumes.block !== undefined && this.leavesBlock(type, false)) {
+      this.refused = R_BLOCK;
+      return false;
+    }
     if (this.overlaps(k, w, rule, c)) {
       this.refused = R_OVERLAP;
+      return false;
+    }
+    // Its whole sweep, whatever the rule says of that: only what is clear at rest is worth the working out.
+    if (o.volumes.block !== undefined && this.stirs && this.body !== 0 && this.leavesBlock(type, true)) {
+      this.refused = R_BLOCK;
       return false;
     }
     if (this.stirs && this.meetsMoving(k, w, rule, c)) {
@@ -845,9 +856,30 @@ export class Solver {
     return true;
   }
 
+  /**
+   * Whether the candidate, whose boxes are in the scratch, goes past the
+   * border of the block: as it stands, or `swept`, anywhere its joints take
+   * it, where it may not meet a neighbour's piece at a port either. No rule
+   * can waive that: the block across the border could not know.
+   */
+  private leavesBlock(type: number, swept: boolean): boolean {
+    const block = this.o.volumes.block!;
+    const t = this.o.table;
+    if (!swept) return pieceReachesOut(block, t, type, this.cand, this.cP, 0, this.cR, 0);
+    const sweeps = this.sweep(type);
+    const [run] = this.runs;
+    for (let b = 0; b < sweeps.count; b++) {
+      for (let a = 0; a < 3; a++) if (leaves(block, a, sweeps.span[b * 6 + a], sweeps.span[b * 6 + 3 + a])) return true;
+      sweeps.seen(this.o.bodies, b, 0, false, run);
+      if (this.standing.meetsBeyond(sweeps.rows, run, sweeps, b)) return true;
+    }
+    return false;
+  }
+
   private reason(rule: CompiledRule): string {
     if (this.refused === R_LIMIT) return this.o.limits[this.refusedLimit].label;
     if (this.refused === R_MUST) return rule.must[this.refusedMust].label;
+    if (this.refused === R_BLOCK) return "block";
     return this.refused === R_SWEEP ? "sweep" : "overlap";
   }
 
@@ -1238,7 +1270,7 @@ function placesAlong(mode: CompiledPlaces["mode"], by: number, size: number): { 
  * Pull in the face of box `i` that looks most nearly along (x, y, z) by
  * `depth`. False when nothing of the box is left.
  */
-function drawBack(boxes: Boxes, i: number, x: number, y: number, z: number, depth: number): boolean {
+export function drawBack(boxes: Boxes, i: number, x: number, y: number, z: number, depth: number): boolean {
   if (depth <= 0) return true;
   const A = boxes.axes;
   let face = 0;
@@ -1332,7 +1364,7 @@ const SITE_R = new Float64Array(9);
 const FRAME = new Float64Array(9);
 
 /** The points a region is sampled at: nine per candidate, the corners and the centre of its box, and nine a box for one that moves. */
-class SampleGeometry {
+export class SampleGeometry {
   private readonly geo = new Geometry();
   private P = new Float32Array(9 * 3 * 64);
   private n = 0;

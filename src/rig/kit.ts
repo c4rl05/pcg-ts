@@ -391,11 +391,23 @@ function parseKitKey(key: string): KitRef {
   return at < 0 ? { name: key } : { name: key.slice(0, at), hash: key.slice(at + 1) };
 }
 
+const inline = new WeakMap<object, RegisteredKit>();
+
+/** Whether nothing in a value can ever change. */
+const isDeepFrozen = (v: unknown): boolean => typeof v !== "object" || v === null || (Object.isFrozen(v) && !ArrayBuffer.isView(v) && Object.values(v).every(isDeepFrozen));
+
 /** The kit a node's `kit` param means: a name, `{ name, hash? }`, or a whole kit. */
 export function resolveKitParam(value: unknown, node: string): RegisteredKit {
   if (typeof value === "string" && value !== "") return getKit(value);
   if (isObject(value)) {
-    if (value.pieces !== undefined) return prepareKit(value);
+    if (value.pieces !== undefined) {
+      // Frozen all through, as a graph's own params are, one object is one kit however many blocks it cooks.
+      const known = inline.get(value);
+      if (known !== undefined) return known;
+      const entry = prepareKit(value);
+      if (isDeepFrozen(value)) inline.set(value, entry);
+      return entry;
+    }
     if (typeof value.name === "string" && value.name !== "" && (value.hash === undefined || typeof value.hash === "string")) {
       return getKit(value as unknown as KitRef);
     }

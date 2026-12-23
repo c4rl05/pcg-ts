@@ -4,7 +4,7 @@ Generated from the graphs in [`graphs`](../graphs) by `node scripts/gen-graphs.m
 
 Each file teaches ONE thing and cooks from JSON alone — no runtime-injected data, so `pcg cook <file>` on a clean install reproduces exactly what the corpus test asserts.
 
-111 examples, alphabetical by file:
+112 examples, alphabetical by file:
 
 - [basics-a-draw-that-survives-a-move.json](#basics-a-draw-that-survives-a-movejson) — Keep a random draw when the point moves
 - [basics-a-table-of-points.json](#basics-a-table-of-pointsjson) — Write a table of points into the graph
@@ -65,6 +65,7 @@ Each file teaches ONE thing and cooks from JSON alone — no runtime-injected da
 - [basics-repeat-until-settled.json](#basics-repeat-until-settledjson) — Run a body until it settles
 - [basics-report-to-the-host.json](#basics-report-to-the-hostjson) — What a graph hands back that is not geometry
 - [basics-reseed-a-noise.json](#basics-reseed-a-noisejson) — Make a saved noise re-roll with the graph seed
+- [basics-rig-blocks.json](#basics-rig-blocksjson) — Two blocks of an endless rig that fit
 - [basics-runs-along-a-path.json](#basics-runs-along-a-pathjson) — Measure distance since the last gate, and to the next one, around a closed lap
 - [basics-scatter-along-a-path.json](#basics-scatter-along-a-pathjson) — Scatter a lap with as many markers as its own length asks for
 - [basics-scatter-in-bounds.json](#basics-scatter-in-boundsjson) — Scatter points in a box
@@ -1241,6 +1242,24 @@ A serialized field expression bakes its numbers, so a noise that carries `opts.s
 **Outputs:** `points` (from `lift`.`out`)
 
 Cook it: `pcg cook graphs/basics-reseed-a-noise.json --stats`
+
+## basics-rig-blocks.json
+
+**Two blocks of an endless rig that fit**
+
+TWO BLOCKS OF AN ENDLESS RIG, SOLVED WITHOUT EACH OTHER, THAT FIT. Everything orange comes from `portsLeft` and `growLeft`, everything blue from `portsRight` and `growRight`, and no wire runs between the two chains. Yet wherever an orange pipe reaches the border between them, the plane x = 0, a blue one goes on from it, and nowhere does orange enter blue. rigPorts DOES BOTH. It is given its own block (`boundsMin`, `boundsMax`) and decides where pipes cross each of the six faces from what the blocks on both sides can read: where the face is, and `seed`, which is 4 in both. So the two work out the same crossings, and each stands a straight there on its own side, back to back with the other's. Then it sends the block itself on, on `volumes`, and every rig node that reads it keeps all it places inside. THAT WIRE IS THE ONE THAT MATTERS: cut `volumes` between `portsLeft` and `growLeft` and the cook is refused, because orange would grow into blue. THE GRID: `at: { cells: 2 }` lays one grid over every face, the block is 12 m, six whole cells, and a straight is 2 m, so pipes from any two ports are on one lattice. `max: [2, 3]` draws how many cross each face. rigGrow then runs from every open end, straight 3 to 2 against a bend in one of four turns, and an end with nowhere left to go gets a cap. A run stops inside its block, or against another; only what stands at a port crosses. IN A WORLD this is one graph and one chain, not two: a level of cells 12 m wide binds each cell's `min` and `max` to the block, `levelSeed` to `seed`, and cooks them in any order, on any worker. The pipes over the other ten faces here stop dead at the border because the blocks they lead into are not drawn. TRY: another `seed` in ONE of the two, and the crossings no longer match; the same in both, and they do again.
+
+**Tags:** `basics`, `rig`, `growth`, `streaming`, `json`, `instancing`
+
+**Seed:** 11
+
+**Node types:** `boxesToMesh`, `mergePoints`, `pointList`, `rigGrow`, `rigPorts`, `setAttribute`, `spawnInstances`
+
+**Primitives:** *(none)*
+
+**Outputs:** `rig` (from `draw`.`instances`), `straight` (from `straightMesh`.`out`), `bend` (from `bendMesh`.`out`), `cap` (from `capMesh`.`out`)
+
+Cook it: `pcg cook graphs/basics-rig-blocks.json --stats`
 
 ## basics-runs-along-a-path.json
 

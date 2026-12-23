@@ -10,7 +10,7 @@
  * by more than half, which a busy machine alone does not explain.
  */
 import { createPointCloud, makeGeometryItem } from "../dist/index.js";
-import { RigMotion, registerKit, rigAttach, rigGrow, rigLink } from "../dist/rig/index.js";
+import { RigMotion, registerKit, rigAttach, rigGrow, rigLink, rigPorts } from "../dist/rig/index.js";
 
 const UP = [0, 1, 0];
 const HALF = 0.1816;
@@ -166,6 +166,10 @@ const LAMPS = [{ from: { tag: "rail" }, at: { every: 0.6 }, place: [{ piece: "he
 /** 500 bodies, of which 100 hang from another. A limit each, as the drops come first and would take all of one. */
 const MOVERS = [{ tag: "drop", max: 400 }, { tag: "swivel", max: 100 }];
 
+// As a graph hands them over: frozen, one object however often it cooks.
+const frozen = (v) => (v !== null && typeof v === "object" ? Object.freeze(Object.values(v).forEach(frozen) ?? v) : v);
+for (const kit of [KIT, SWING_KIT, CLAD_KIT]) frozen(kit);
+
 // The passes that swing cite a kit of their own, and read this one off the pieces.
 registerKit(KIT);
 
@@ -204,6 +208,14 @@ function trusses(starts, truss, depth) {
   return run(rigGrow, { rules: BRANCHES, pass: "branch", limits: [{ tag: "truss", max: truss }] }, trunk);
 }
 const whole = (starts, truss, depth) => run(rigAttach, { rules: HEADS }, trusses(starts, truss, depth));
+/** The same three passes in one block of an endless rig, begun at its ports and kept inside it. */
+const PORTS = [{ faces: ["x", "z"], at: { cells: 2 }, max: [1, 2], place: [{ piece: "section", socket: "a" }] }];
+let blockAt = 0;
+function ported() {
+  // Never the same block twice, as a world would not ask for one.
+  const x = (blockAt = (blockAt + 1) % 50) * 24;
+  return whole(run(rigPorts, { rules: PORTS, boundsMin: [x, 0, 0], boundsMax: [x + 24, 24, 24] }, {}), 60, 12);
+}
 const links = (rig) => run(rigLink, { rules: CABLES }, rig).rig[0].geo.primitiveCount;
 
 /** Moving assemblies hung under a rig that stands: every drop and every swivel begins a body. */
@@ -240,7 +252,8 @@ const motion = new RigMotion(tied.bodies[0].geo, tied.rig[0].geo);
 if (motion.count !== 501 || motion.links.count !== 500) throw new Error(`bench:rig: the frame must be of 500 bodies and 500 cables, and has ${motion.count - 1} and ${motion.links.count}`);
 const CASES = [
   { name: "finite rig, three passes", target: 30, run: () => rig(starts5k, 2260, 40) },
-  { name: "one block, three passes", target: 2, run: () => rig(startsBlock, 90, 12) },
+  { name: "one block, three passes", target: 2, times: 10, run: () => rig(startsBlock, 90, 12) },
+  { name: "a block of an endless rig", target: 2, times: 10, run: () => pieces(ported()) },
   { name: "one long line, plain weights", run: () => line(1) },
   { name: "one long line, a noise weight", run: () => line(NOISE) },
   { name: "cables over the finite rig", run: () => links(linked5k) },
@@ -262,9 +275,12 @@ for (const group of [CASES, MOVING]) {
   for (const c of group) c.ms = [];
   for (let i = 0; i < WARM + ROUNDS; i++) {
     for (const c of group) {
-      const start = performance.now();
-      c.pieces = c.run();
-      if (i >= WARM) c.ms.push(performance.now() - start);
+      // The shortest are run several times a round, or ten rounds would not warm them up.
+      for (let n = c.times ?? 1; n > 0; n--) {
+        const start = performance.now();
+        c.pieces = c.run();
+        if (i >= WARM) c.ms.push(performance.now() - start);
+      }
     }
   }
 }

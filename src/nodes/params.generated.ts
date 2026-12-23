@@ -5821,6 +5821,89 @@ export type RigLinkInputs = "rig" | "bodies" | "volumes" | "avoid";
 export type RigLinkOutputs = "rig" | "bodies" | "volumes" | "curves" | "rejects" | "open";
 
 /**
+ * Params of the `rigPorts` node type.
+ */
+export interface RigPortsParams {
+  /**
+   * The kit the rules place pieces from: the name of one registered with registerKit, {
+   * "name", "hash" } to refuse any other version of it, or a whole kit written here, {
+   * "name", "pieces" }, which makes the graph self-contained. A name must be registered in
+   * every worker that cooks the graph too. Required.
+   *
+   * @defaultValue `""`
+   */
+  kit: JsonValue;
+  /**
+   * The block's lower corner in the world, in metres. Blocks that meet must agree on the
+   * whole face between them, its four edges and not only where it is.
+   *
+   * @defaultValue `[0,0,0]`
+   */
+  boundsMin: readonly number[];
+  /**
+   * The block's upper corner. It must be at least twice as far from `boundsMin` each way as
+   * the pieces at its ports reach in.
+   *
+   * @defaultValue `[24,24,24]`
+   */
+  boundsMax: readonly number[];
+  /**
+   * What the ports are drawn from, in place of the graph's seed. It has to be the same in
+   * every block, so bind it to the cell context's `levelSeed` or leave it, never to the
+   * cell's own `seed`.
+   *
+   * @defaultValue `0`
+   */
+  seed: number;
+  /**
+   * What crosses, as a list of rules taken in turn on each face. `place` lists the pieces as
+   * rigGrow's rules do, `{ piece, socket, turns?, weight? }`, where `socket` is the point
+   * socket that stands on the border, looking out, and `turns` go about the way across, from
+   * up being the world's +Y, or +Z on the faces across y. `faces` is "x", "y", "z" or a
+   * list, the axes it may cross along (default all). `at` says where on a face to try, as on
+   * any face socket: `{ random: n }` (default 1), `{ cells: metres }`, `{ every: metres }`,
+   * `{ count: n }` or a list; grids are laid from the corner of the block, so blocks a whole
+   * number of cells long share one grid, and pieces that are whole cells long stay on it.
+   * `max` is the most ports the rule makes on a face, or [least, most] to draw between,
+   * `spacing` the least metres from one of its ports to any other on the face, `chance` how
+   * likely a place is used, `name` what the `ports` output calls it. `chance` and `weight`
+   * take a field too, read at the border: P, rot, seed, socketAt and socketSize. `must`
+   * lists conditions, as the node's own does. Example, up to three trusses through every
+   * upright face: [{ "faces": ["x", "z"], "at": { "cells": 2 }, "max": [1, 3], "place": [{
+   * "piece": "section", "socket": "a" }] }]. At least one rule is required.
+   *
+   * @defaultValue `[]`
+   */
+  rules: JsonValue;
+  /**
+   * Conditions the pieces on BOTH sides of a port must meet, for every rule: { rule:
+   * "upright", within, axis }, { rule: "inside" or "outside", region } and { rule:
+   * "clearOfPath", radius or width and height }, as rigGrow takes them. Conditions about
+   * other pieces are refused, because the block across the border could not check them.
+   *
+   * @defaultValue `[]`
+   */
+  must: JsonValue;
+  /**
+   * What the pieces placed here carry in their `pass` column, so later rules (`from.pass`),
+   * filters and the host can tell one pass from another.
+   *
+   * @defaultValue `"ports"`
+   */
+  pass: string;
+}
+
+/**
+ * The input pin names of the `rigPorts` node type.
+ */
+export type RigPortsInputs = "rig" | "avoid";
+
+/**
+ * The output pin names of the `rigPorts` node type.
+ */
+export type RigPortsOutputs = "rig" | "bodies" | "volumes" | "ports" | "dropped";
+
+/**
  * Params of the `rigReserve` node type.
  */
 export interface RigReserveParams {

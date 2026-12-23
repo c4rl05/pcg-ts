@@ -21,13 +21,15 @@ import { f32Bits } from "../data/identity.js";
 import { type FrameIds, buildBoxes } from "../nodes/boxTable.js";
 import { f32Ulp } from "../nodes/latticeSnap.js";
 import { hashCombine } from "../random/index.js";
+import type { Box3 } from "./block.js";
 import { Bodies } from "./bodies.js";
 import { FARTHEST, type RegisteredKit, getKit, kitKey } from "./kit.js";
-import { JOINT_TYPES, type KitTable, RESERVED, SLIDE, SWEEP, buildKitTable, typeOf } from "./kitTable.js";
-import { matrixFromQuat } from "./pose.js";
+import { BLOCK, JOINT_TYPES, type KitTable, RESERVED, SLIDE, SWEEP, buildKitTable, typeOf } from "./kitTable.js";
+import { matrixFromQuat, storeRotation } from "./pose.js";
+import type { Port } from "./ports.js";
 import { CLOSURE, Chain, LINK_KINDS, type LinkCode, Links } from "./links.js";
 import { NO_HIT, Pieces } from "./pieces.js";
-import { type Rejects, rootId } from "./solver.js";
+import { ID_HI, ID_LO, type Rejects, placeHash, rootId } from "./solver.js";
 import type { Volumes } from "./standing.js";
 import type { CompiledRule } from "./rules.js";
 import type { LinkRejects } from "./linker.js";
@@ -491,17 +493,27 @@ export function readVolumes(node: string, geo: Geometry | undefined, claims: rea
   const body = new Int32Array(n);
   if (geo === undefined || n === 0) {
     const none = new Float64Array(0);
-    return { count: 0, centre: none, axes: none, half: none, aligned: kind, kind, body, claimed };
+    return { count: 0, centre: none, axes: none, half: none, aligned: kind, kind, body, claimed, block: undefined };
   }
   const boxes = buildBoxes(node, geo, "volumes", new Map() as FrameIds);
   const kinds = column(node, "volumes", geo, "kind", "string", 1);
   const tags = column(node, "volumes", geo, "tag", "string", 1);
   const ids = column(node, "volumes", geo, "body", "u32", 2)?.data;
   const half = boxes.half.slice();
+  let block: Box3 | undefined;
   for (let i = 0; i < n; i++) {
     const k = kinds?.getString(i) ?? "reserved";
+    if (k === "block") {
+      if (block !== undefined) throw new Error(`${node}: pin "volumes" holds two blocks, points of kind "block"; a rig is kept inside one. Connect the \`volumes\` of one rigPorts, not of two merged`);
+      if (boxes.aligned[i] !== 1) throw new Error(`${node}: point ${i} on pin "volumes", the block, is turned; a block lies along the world's axes. Pass the pin on as rigPorts wrote it`);
+      checkBoxPlace(node, "volumes", i, boxes.centre, half);
+      const side = (s: number): number[] => [0, 1, 2].map((a) => boxes.centre[i * 3 + a] + s * half[i * 3 + a]);
+      block = { lo: side(-1), hi: side(1) };
+      kind[i] = BLOCK;
+      continue;
+    }
     if (k !== "reserved" && k !== "sweep") {
-      throw new Error(`${node}: point ${i} on pin "volumes" has kind "${k}"; it must be "reserved" or "sweep"`);
+      throw new Error(`${node}: point ${i} on pin "volumes" has kind "${k}"; it must be "reserved", "sweep" or "block"`);
     }
     kind[i] = k === "sweep" ? SWEEP : RESERVED;
     claimed[i] = claims.includes(tags?.getString(i) ?? "") ? 1 : 0;
@@ -516,11 +528,78 @@ export function readVolumes(node: string, geo: Geometry | undefined, claims: rea
     }
     for (let a = 0; a < 3; a++) half[i * 3 + a] -= 2 * f32Ulp(far);
   }
-  return { count: n, centre: boxes.centre, axes: boxes.axes, half, aligned: boxes.aligned, kind, body, claimed };
+  return { count: n, centre: boxes.centre, axes: boxes.axes, half, aligned: boxes.aligned, kind, body, claimed, block };
 }
 
 function ensure(node: string, geo: Geometry, c: ColumnSpec, domain: "point" | "vertex" | "primitive" = "point", pin = "rig"): Attribute {
   return column(node, pin, geo, c.name, c.type, c.size, domain) ?? geo.attrs[domain].add(c.name, c.type, c.size, c.value);
+}
+
+/** The input rig with the pieces of its block's own ports after it, each a root that nothing removes. Its links are the caller's to have refused. */
+export function writePorts(node: string, src: Geometry, rig: ReadRig, ports: readonly Port[], pass: string): Geometry {
+  const { table: t } = rig;
+  const inputs = src.pointCount;
+  const out = deriveGeometry(src);
+  ensureColumns(node, out);
+  adopt(rig, out, inputs);
+  const pts = out.attrs.point;
+  pts.resize(inputs + ports.length);
+  const w = (name: string): Float32Array => pts.require(name).writable() as Float32Array;
+  const [P, rot, lo, hi, seed, pieceId, pinned, order] = ["P", "rot", "boundsMin", "boundsMax", "seed", "pieceId", "pinned", "order"].map(w);
+  const text = (name: string, i: number, value: string): void => pts.require(name).setString(i, value);
+  ports.forEach((port, k) => {
+    const i = inputs + k;
+    const id = portPiece(port);
+    P.set(port.at, i * 3);
+    rot.set(port.quat, i * 4);
+    lo.set(t.bounds.subarray(port.type * 6, port.type * 6 + 3), i * 3);
+    hi.set(t.bounds.subarray(port.type * 6 + 3, port.type * 6 + 6), i * 3);
+    seed[i] = hashCombine(id.hi, id.lo);
+    pieceId.set([id.hi, id.lo], i * 2);
+    pinned[i] = 1;
+    order[i] = k;
+    text("pieceType", i, t.types[port.type].id);
+    text("kit", i, t.typeKit[port.type]);
+    text("ownSocket", i, t.socketId[port.socket]);
+    text("pass", i, pass);
+  });
+  return out;
+}
+
+/** The `ports` output: a point each, on the border. */
+export function writePortPoints(ports: readonly Port[], t: KitTable, names: readonly string[]): Geometry {
+  const geo = cloud(ports.length, [
+    col("portId", "u32", 2, [0, 0]),
+    col("pieceId", "u32", 2, [0, 0]),
+    col("pieceType", "string", 1, ""),
+    col("rule", "string", 1, ""),
+    col("axis", "i32", 1, 0),
+    col("side", "i32", 1, 1),
+  ]);
+  const pts = geo.attrs.point;
+  const rows = new Float64Array(9);
+  const quat = new Float32Array(4);
+  ports.forEach((port, i) => {
+    const id = portPiece(port);
+    rows.set(port.frame);
+    storeRotation(rows, 0, quat, 0);
+    pts.require("P").setTuple(i, [...port.P]);
+    pts.require("rot").setTuple(i, [...quat]);
+    pts.require("seed").set(i, port.lo);
+    pts.require("portId").setTuple(i, [port.hi, port.lo]);
+    pts.require("pieceId").setTuple(i, [id.hi, id.lo]);
+    pts.require("pieceType").setString(i, t.types[port.type].id);
+    pts.require("rule").setString(i, names[port.rule]);
+    pts.require("axis").set(i, port.axis);
+    pts.require("side").set(i, port.side);
+  });
+  return geo;
+}
+
+/** The id of the piece a block puts at a port: the port's, and which side of the border it is on. */
+function portPiece({ hi, lo, side }: Port): { hi: number; lo: number } {
+  const [one, two] = [ID_HI, ID_LO].map((salt) => placeHash(salt, 0, hi, lo, side === 1 ? 1 : 2, 0, 0));
+  return { hi: one, lo: one === 0 && two === 0 ? 1 : two };
 }
 
 /** Every column of a rig, on every domain, whether or not this pass has anything to put in them. */
@@ -907,6 +986,8 @@ export interface NewVolume {
   readonly hi: ArrayLike<number>;
   readonly tag: string;
   readonly body: readonly [number, number];
+  /** Default "reserved". */
+  readonly kind?: "reserved" | "sweep" | "block";
 }
 
 /** The incoming volumes with more after them, every other column kept. */
@@ -926,7 +1007,7 @@ export function writeVolumes(node: string, src: Geometry | undefined, added: rea
     scale.set(v.scale, i * 3);
     lo.set(v.lo, i * 3);
     hi.set(v.hi, i * 3);
-    pts.require("kind").setString(i, "reserved");
+    pts.require("kind").setString(i, v.kind ?? "reserved");
     pts.require("tag").setString(i, v.tag);
     pts.require("body").setTuple(i, [...v.body]);
   });
