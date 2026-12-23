@@ -12,16 +12,19 @@ import { type Field, isField } from "../fields/index.js";
 import { resolveOn } from "../nodes/util.js";
 import { hashFloat, hashString } from "../random/hash.js";
 import { BoxIndex } from "./boxIndex.js";
+import { Boxes, boxSamples } from "./boxes.js";
 import { type ReadRig, straightStretches } from "./columns.js";
-import { CLEARANCE, RESERVED, SWEEP } from "./kitTable.js";
+import { CLEARANCE, RESERVED, SOLID, SWEEP } from "./kitTable.js";
 import { type CompiledLinkRule, FARTHEST, RANDOM } from "./linkRules.js";
 import { FARTHEST as WORLD } from "./kit.js";
-import { CABLE, CLOSURE, Chain } from "./links.js";
-import { type AvoidPaths, segmentBoxDistance2 } from "./paths.js";
+import { BRACE, CABLE, CLOSURE, Chain, Spans, cableSweep } from "./links.js";
+import { type AvoidPaths, rodBox, segmentBoxDistance2 } from "./paths.js";
+import { NO_HIT } from "./pieces.js";
 import { mulRows } from "./pose.js";
 import { type CompiledSelector, INSIDE, OUTSIDE, PATH_RADIUS, type RailPlaces } from "./rules.js";
-import { AT_STEP, ID_HI, ID_LO, NO_HIT, PURPOSE_CHANCE, Places, SiteGeometry, across, hash4, lowerHit, placeHash, railStops, slotTaken } from "./solver.js";
-import { Standing, type Volumes } from "./standing.js";
+import { AT_STEP, ID_HI, ID_LO, PURPOSE_CHANCE, Places, SiteGeometry, across, hash4, placeHash, railStops, slotTaken } from "./solver.js";
+import { type Mover, Standing, type Volumes } from "./standing.js";
+import { type Run, Sweeps } from "./sweep.js";
 
 const PURPOSE_SLACK = hashString("rig/slack");
 const PURPOSE_PAIR = hashString("rig/pair");
@@ -90,17 +93,24 @@ class Linker {
   private readonly sites = new SiteGeometry();
   private readonly along = new Geometry();
   private readonly together: (a: number, b: number) => boolean;
+  /** The link being tried as it moves, and where in `swept` the room it takes in the world is; none for one that is held to its rest. */
+  private readonly swept = new Sweeps();
+  private readonly spans = new Spans();
+  private readonly rod = new Boxes(1);
+  private readonly room: Run = { from: 0, to: 0 };
+  private readonly mover: Mover;
   private reason = "";
   private hit = NO_HIT;
 
   constructor(private readonly o: LinkOptions) {
     const { rig, volumes } = o;
     const s = rig.pieces;
-    this.standing = new Standing(rig.table, volumes);
+    this.standing = new Standing(rig.table, volumes, rig.bodies);
     for (let p = 0; p < s.count; p++) this.standing.add(s, p);
     this.standing.addLinks(s, rig.links);
     this.together = straightStretches(s, rig.table);
     this.along.attrs.point.add("P", "f32", 3);
+    this.mover = { body: 0, kind: SOLID, rest: this.rod, row: 0, entry: -1, sweeps: this.swept, share: false, except: NO_HIT, exceptB: NO_HIT };
   }
 
   run(): number {
@@ -154,7 +164,7 @@ class Linker {
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < least2 || d2 > most2) continue;
         if (!rule.sameRun && this.together(p, other)) continue;
-        const oneBody = s.bodyHi[p] === s.bodyHi[other] && s.bodyLo[p] === s.bodyLo[other];
+        const oneBody = s.body[p] === s.body[other];
         // Only a cable may tie two bodies together.
         if (oneBody ? !rule.sameBody : rule.kind !== CABLE) continue;
         if (!this.aligned(rule, k, q, dx, dy, dz, Math.sqrt(d2))) continue;
@@ -339,6 +349,7 @@ class Linker {
     links.idHi[l] = hi;
     links.idLo[l] = lo;
     links.kind[l] = rule.kind;
+    links.sweep[l] = rule.sweep ? 1 : 0;
     if (rule.kind !== CLOSURE) {
       // From the f32 columns just written, so every later pass meets this curve.
       chain.begin(s, links, l);
@@ -346,7 +357,7 @@ class Linker {
         links.pop();
         return false;
       }
-      standing.chains.add(s, links, l);
+      standing.addLink(s, links, l);
     } else {
       links.close(links.a[l], places.socket[k]);
       links.close(links.b[l], places.socket[q]);
@@ -357,16 +368,23 @@ class Linker {
 
   private clear(rule: CompiledLinkRule, l: number): boolean {
     const { chain, standing } = this;
-    const { volumes, paths } = this.o;
+    const { paths } = this.o;
+    const { links, pieces: s, bodies } = this.o.rig;
     this.hit = NO_HIT;
     this.reason = "overlap";
     if (this.meetsBoxes(l)) return false;
     const link = standing.chains.hitChain(this.o.rig.links, chain);
     if (link >= 0) {
-      this.hit = -1 - volumes.count - link;
+      this.hit = standing.linkHit(link);
       return false;
     }
+    // A cable is never pulled taut: were it shorter than its ends can get apart, the joints could not
+    // reach their limits. After the tests at rest, which cost less and refuse most.
+    this.reason = "stretch";
+    if (!(links.rest[l] >= this.spans.greatest(bodies, s, links, l))) return false;
+    if (this.moves(l)) return false;
     const thick = chain.radius + chain.stray;
+    const { room } = this;
     for (const m of rule.must) {
       if (m.code === INSIDE || m.code === OUTSIDE) continue;
       for (let i = 0; i < chain.n; i++) {
@@ -374,8 +392,45 @@ class Linker {
         this.reason = m.label;
         return false;
       }
+      for (let i = room.from; i < room.to; i++) {
+        if (!(m.code === PATH_RADIUS ? paths!.nearer(this.swept.rows, i, m.a) : paths!.insideSection(this.swept.rows, i, m.halfW, m.halfH))) continue;
+        this.reason = m.label;
+        return false;
+      }
     }
     return this.inRegions(rule, l);
+  }
+
+  /**
+   * Whether link `l` meets something because one of the two moves. A brace on
+   * a moving body moves with it; a cable is held to where it hangs at rest,
+   * unless its rule asks for all the room its ends can take it through. That room is left in `room`.
+   */
+  private moves(l: number): boolean {
+    const { chain, standing, swept, mover, room } = this;
+    const { rejects, rig } = this.o;
+    const { links, pieces: s, bodies } = rig;
+    room.from = room.to = 0;
+    if (bodies.count === 1) return false;
+    const all = rejects !== undefined;
+    const [a, b] = [s.body[links.a[l]], s.body[links.b[l]]];
+    this.reason = "sweep";
+    const rides = links.kind[l] === BRACE && a !== 0;
+    this.hit = rides ? NO_HIT : standing.movesIntoChain(s, links, chain, l, all);
+    if (this.hit !== NO_HIT && !all) return true;
+    if (!rides && !(links.sweep[l] === 1 && (a !== 0 || b !== 0))) return this.hit !== NO_HIT;
+    swept.clear();
+    if (rides) {
+      chain.reach(chain.n);
+      rodBox(chain.points, 0, chain.radius, this.rod, 0);
+      mover.entry = swept.add(bodies, a, this.rod, 0, SOLID, 0);
+    } else mover.entry = swept.addLoose(a, b, cableSweep(bodies, s, links, l), SOLID, 0);
+    mover.body = a;
+    mover.except = links.a[l];
+    mover.exceptB = links.b[l];
+    swept.seen(bodies, mover.entry, 0, false, room);
+    this.hit = standing.lower(s, links, this.hit, standing.movesInto(s, links, mover, all));
+    return this.hit !== NO_HIT;
   }
 
   private inRegions(rule: CompiledLinkRule, l: number): boolean {
@@ -390,9 +445,12 @@ class Linker {
         if (geo === undefined) {
           geo = this.along;
           const n = Math.max(8, chain.n, Math.min(1024, Math.ceil(this.o.rig.links.rest[l] / REGION_STEP)));
-          geo.attrs.point.resize(n + 1);
+          const { room } = this;
+          geo.attrs.point.resize(n + 1 + (room.to - room.from) * 9);
           const P = geo.attrs.point.require("P").writable();
           for (let i = 0; i <= n; i++) chain.curve.at(i / n, P, i * 3);
+          // And all the room it moves through, when that is kept.
+          for (let i = room.from; i < room.to; i++) boxSamples(this.swept.rows, i, P, n + 1 + (i - room.from) * 9);
         }
         const col = resolveOn(geo, "point", m.region, this.o.seed, this.o.node, `${m.where}.region`);
         if (col.tupleSize !== 1) throw new Error(`${this.o.node}: ${m.where}.region resolved to ${col.tupleSize} numbers per point; it must be one`);
@@ -428,7 +486,7 @@ class Linker {
       for (const q of hits) {
         if (!this.chordMeets(i, q, a, b, ends, r)) continue;
         if (rejects === undefined) return true;
-        hit = lowerHit(s, hit, boxes.owner[q]);
+        hit = standing.lower(s, links, hit, boxes.owner[q]);
       }
     }
     this.hit = hit;
@@ -443,16 +501,13 @@ class Linker {
     const owner = boxes.owner[q];
     const kind = boxes.kind[q];
     if (kind === RESERVED && volumes.claimed[-1 - owner] === 1) return false;
-    if (kind === SWEEP && (this.moves(-1 - owner, a) || this.moves(-1 - owner, b))) return false;
+    if (kind === SWEEP) {
+      const { bodies, pieces: s } = this.o.rig;
+      const v = volumes.body[-1 - owner];
+      if (bodies.related(v, s.body[a]) || bodies.related(v, s.body[b])) return false;
+    }
     if (!(segmentBoxDistance2(chain.points, ends, i * 3, boxes, q) < r * r)) return false;
     return kind === CLEARANCE || (owner !== a && owner !== b) || this.enters(i, q);
-  }
-
-  /** Whether sweep `v` belongs to the body piece `p` is part of. */
-  private moves(v: number, p: number): boolean {
-    const { volumes, rig } = this.o;
-    const { bodyHi, bodyLo } = rig.pieces;
-    return (volumes.bodyHi[v] !== 0 || volumes.bodyLo[v] !== 0) && volumes.bodyHi[v] === bodyHi[p] && volumes.bodyLo[v] === bodyLo[p];
   }
 
   /** Whether chord `i`, read finely, goes into box `q` of a piece the link is tied to. */

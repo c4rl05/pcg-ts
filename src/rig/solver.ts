@@ -30,10 +30,13 @@ import { type Field, isField } from "../fields/index.js";
 import { OVERLAP, boxesMeet } from "../nodes/boxTable.js";
 import { resolveOn } from "../nodes/util.js";
 import { hashFinalize, hashFloat, hashMix, hashSeed, hashString } from "../random/hash.js";
+import type { Bodies } from "./bodies.js";
 import { BoxIndex, grow } from "./boxIndex.js";
-import { CLEARANCE, type KitTable, RESERVED, SOLID, SWEEP } from "./kitTable.js";
+import { Boxes, boxSamples, extent, placeBoxes } from "./boxes.js";
+import { CLEARANCE, FIXED, type KitTable, RESERVED, SOLID, SWEEP } from "./kitTable.js";
 import type { Links } from "./links.js";
 import type { AvoidPaths } from "./paths.js";
+import { NO_HIT, type Pieces } from "./pieces.js";
 import { mulRows, storeRotation } from "./pose.js";
 import {
   type CompiledLimit,
@@ -48,7 +51,8 @@ import {
   type RailPlaces,
   UPRIGHT,
 } from "./rules.js";
-import { Boxes, Standing, type Volumes, extent, placeBoxes } from "./standing.js";
+import { type Mover, Standing, type Volumes } from "./standing.js";
+import { type Run, Sweeps, cutBall, runsMeet } from "./sweep.js";
 
 /** Positions along a rail are whole multiples of this many metres, so the number hashed into an id is the number placed. */
 export const AT_STEP = 1 / 1024;
@@ -88,118 +92,6 @@ export function rootId(bx: number, by: number, bz: number, seed: number): { hi: 
   return { hi, lo: hi === 0 && lo === 0 ? 1 : lo };
 }
 
-/** Ids to piece indices: open addressing on both words. */
-class IdMap {
-  private slots = new Int32Array(1024).fill(-1);
-  private mask = 1023;
-  private used = 0;
-
-  constructor(private readonly s: Pieces) {}
-
-  get(hi: number, lo: number): number {
-    for (let k = hi & this.mask; ; k = (k + 1) & this.mask) {
-      const p = this.slots[k];
-      if (p < 0) return -1;
-      if (this.s.idHi[p] === hi && this.s.idLo[p] === lo) return p;
-    }
-  }
-
-  /** Point an id at a piece, replacing whatever held it. */
-  set(p: number): void {
-    if ((this.used + 1) * 2 > this.mask) {
-      const old = this.slots;
-      this.slots = new Int32Array(old.length * 2).fill(-1);
-      this.mask = this.slots.length - 1;
-      this.used = 0;
-      for (const q of old) if (q >= 0) this.put(q);
-    }
-    this.put(p);
-  }
-
-  private put(p: number): void {
-    const hi = this.s.idHi[p];
-    const lo = this.s.idLo[p];
-    for (let k = hi & this.mask; ; k = (k + 1) & this.mask) {
-      const q = this.slots[k];
-      if (q < 0) this.used++;
-      else if (this.s.idHi[q] !== hi || this.s.idLo[q] !== lo) continue;
-      this.slots[k] = p;
-      return;
-    }
-  }
-}
-
-/** The pieces of a rig, input ones first, then the grown ones in the order they were placed. */
-export class Pieces {
-  count = 0;
-  type = new Int32Array(256);
-  P = new Float32Array(256 * 3);
-  quat = new Float32Array(256 * 4);
-  rows = new Float64Array(256 * 9);
-  idHi = new Uint32Array(256);
-  idLo = new Uint32Array(256);
-  parentHi = new Uint32Array(256);
-  parentLo = new Uint32Array(256);
-  bodyHi = new Uint32Array(256);
-  bodyLo = new Uint32Array(256);
-  /** Index of the parent, or -1 for a root or a piece whose parent is gone. */
-  parent = new Int32Array(256);
-  /** Table socket on the parent, or -1. */
-  parentSocket = new Int32Array(256);
-  /** The piece's own table socket that is taken by its join, or -1 for a root. */
-  ownSocket = new Int32Array(256);
-  slot = new Int32Array(256);
-  at = new Float32Array(256);
-  depth = new Int32Array(256);
-  along = new Float32Array(256);
-  alive = new Uint8Array(256);
-  firstChild = new Int32Array(256).fill(-1);
-  nextSibling = new Int32Array(256).fill(-1);
-  /** The place it was grown at, and the candidate chosen there; -1 for an input piece. */
-  place = new Int32Array(256);
-  choice = new Int32Array(256);
-  /** Its boxes in the index: `boxCount` ids from `firstBox`, and its own places. */
-  firstBox = new Int32Array(256);
-  firstPlace = new Int32Array(256);
-  placeCount = new Int32Array(256);
-  originBox = new Int32Array(256);
-  readonly byId = new IdMap(this);
-
-  /** Room for one more piece; returns its index. */
-  push(): number {
-    if (this.count === this.type.length) {
-      for (const k of PIECE_COLUMNS) (this as unknown as Record<string, unknown>)[k] = grow(this[k]);
-      this.firstChild.fill(-1, this.count);
-      this.nextSibling.fill(-1, this.count);
-    }
-    return this.count++;
-  }
-
-  link(p: number, parent: number): void {
-    this.parent[p] = parent;
-    if (parent < 0) return;
-    this.nextSibling[p] = this.firstChild[parent];
-    this.firstChild[parent] = p;
-  }
-
-  unlink(p: number): void {
-    const parent = this.parent[p];
-    if (parent < 0) return;
-    if (this.firstChild[parent] === p) this.firstChild[parent] = this.nextSibling[p];
-    else {
-      let c = this.firstChild[parent];
-      while (this.nextSibling[c] !== p) c = this.nextSibling[c];
-      this.nextSibling[c] = this.nextSibling[p];
-    }
-  }
-}
-
-const PIECE_COLUMNS = [
-  "type", "P", "quat", "rows", "idHi", "idLo", "parentHi", "parentLo", "bodyHi", "bodyLo", "parent", "parentSocket",
-  "ownSocket", "slot", "at", "depth", "along", "alive", "firstChild", "nextSibling", "place", "choice", "firstBox",
-  "firstPlace", "placeCount", "originBox",
-] as const;
-
 /** Places something could be put: one per point-socket slot or position on a rail, for sockets a rule answers for. */
 export class Places {
   count = 0;
@@ -236,14 +128,13 @@ export interface Rejects {
   readonly at: number[];
   readonly rule: number[];
   readonly reason: string[];
-  /** The piece hit, or -1 - i for volume i, counting on into the links after the volumes, or NO_HIT. */
+  /** What was hit, as {@link NO_HIT} describes. */
   readonly hit: number[];
   readonly wave: number[];
   /** Refusals past the cap, counted and not kept. */
   dropped: number;
 }
 
-export const NO_HIT = -(2 ** 31);
 const MAX_REJECTS = 1 << 20;
 
 export interface SolveOptions {
@@ -253,6 +144,8 @@ export interface SolveOptions {
   readonly rules: readonly CompiledRule[];
   readonly limits: readonly CompiledLimit[];
   readonly volumes: Volumes;
+  /** The bodies of the input pieces; the pass adds its own. */
+  readonly bodies: Bodies;
   readonly paths: AvoidPaths | undefined;
   /** What already runs between the input pieces. */
   readonly links: Links;
@@ -279,6 +172,7 @@ export interface SolveResult {
 const R_LIMIT = 1;
 const R_MUST = 2;
 const R_OVERLAP = 3;
+const R_SWEEP = 4;
 
 export class Solver {
   private readonly places = new Places();
@@ -302,6 +196,21 @@ export class Solver {
   private readonly cR = new Float64Array(9);
   private readonly cQ = new Float32Array(4);
   private readonly hits: number[] = [];
+  /** The body the candidate would be part of: a row past the last one when it would begin it. */
+  private body = 0;
+  /** Whether that is a new one. */
+  private begins = false;
+  /** The candidate's boxes as they move, worked out when first asked for: an entry a box. */
+  private readonly swept = new Sweeps();
+  private isSwept = false;
+  private readonly mover: Mover;
+  private readonly bound = new Boxes(1);
+  private readonly boundSweeps = new Sweeps();
+  private readonly drawn = new Boxes(8);
+  private readonly drawnSweeps = new Sweeps();
+  private readonly runs: readonly [Run, Run] = [{ from: 0, to: 0 }, { from: 0, to: 0 }];
+  /** Whether anything in this cook can move; most rigs pay for none of it. */
+  private readonly stirs: boolean;
   private refused = 0;
   private refusedMust = 0;
   private refusedLimit = 0;
@@ -327,10 +236,12 @@ export class Solver {
     private readonly s: Pieces,
     private readonly o: SolveOptions,
   ) {
-    this.standing = new Standing(o.table, o.volumes);
+    this.standing = new Standing(o.table, o.volumes, o.bodies);
+    this.stirs = o.bodies.count > 1 || o.table.moves;
     this.boxes = this.standing.boxes;
     this.index = this.standing.index;
     this.cand = new Boxes(Math.max(1, o.table.maxBoxes));
+    this.mover = { body: 0, kind: SOLID, rest: this.cand, row: 0, entry: -1, sweeps: this.swept, share: false, except: NO_HIT, exceptB: NO_HIT };
     let most = 1;
     for (const r of o.rules) most = Math.max(most, r.candType.length);
     this.live = new Float64Array(most);
@@ -581,7 +492,7 @@ export class Solver {
         const c = this.drawFirst(w, wave[w], rule);
         this.first[w] = c;
         if (c < 0) continue;
-        this.samples.add(this.cP, this.cR, t.bounds, rule.candType[c] * 6);
+        this.sampleRegion(w, wave[w], rule, c);
         mine.push(w);
       }
       const ok = this.inRegions(rule, mine.length);
@@ -605,8 +516,8 @@ export class Solver {
       }
       for (let i = 0; i < n; i++) {
         if (failed[i] !== 0) continue;
-        for (let q = 0; q < 9; q++) {
-          const v = col === undefined ? plain! : col.data[i * 9 + q];
+        for (let q = this.samples.first[i]; q < this.samples.first[i + 1]; q++) {
+          const v = col === undefined ? plain! : col.data[q];
           if (v > 0 !== inside) {
             failed[i] = r + 1;
             break;
@@ -720,7 +631,7 @@ export class Solver {
    * evaluation answers for a place's first draw; past that, one more answers
    * for all the place has left.
    */
-  private inRegion(w: number, rule: CompiledRule, c: number): number {
+  private inRegion(w: number, k: number, rule: CompiledRule, c: number): number {
     if (c === this.first[w]) return this.regionFirst[w];
     if (!this.regionsKnown) {
       this.regionsKnown = true;
@@ -730,7 +641,7 @@ export class Solver {
         if (q < rule.count && !(this.live[q] > 0)) continue;
         this.pose(w, rule, q);
         if (!this.stands(rule)) continue;
-        this.samples.add(this.cP, this.cR, this.o.table.bounds, rule.candType[q] * 6);
+        this.sampleRegion(w, k, rule, q);
         asked.push(q);
       }
       const ok = this.inRegions(rule, asked.length);
@@ -769,9 +680,90 @@ export class Solver {
     for (let a = 0; a < 3; a++) cP[a] = this.frameP[w * 3 + a] - (x * cR[a] + y * cR[3 + a] + z * cR[6 + a]);
   }
 
+  /** The body candidate `c` of place `k` would be part of, into `body`, and that body's joint when it would begin one. The pose is in the scratch. */
+  private ride(w: number, k: number, rule: CompiledRule, c: number): void {
+    this.isSwept = false;
+    this.begins = false;
+    if (!this.stirs) return;
+    const { s, places, cP, cR } = this;
+    const { table: t, bodies } = this.o;
+    const open = places.socket[k];
+    const own = rule.candSocket[c];
+    this.body = s.body[places.piece[k]];
+    if (t.socketJoint[open] === FIXED && t.socketJoint[own] === FIXED) return;
+    if (t.socketJoint[open] !== FIXED && t.socketJoint[own] !== FIXED) {
+      throw new Error(
+        `${this.o.node}: ${rule.where} joins socket "${t.socketId[own]}" of "${t.types[rule.candType[c]].id}" to socket "${t.socketId[open]}" of "${t.types[t.socketType[open]].id}", and both have a joint; ` +
+          "one join moves one way, so drop one of the two, or put a piece between them",
+      );
+    }
+    const j = t.socketJoint[open] !== FIXED ? open : own;
+    const b = bodies.free();
+    if (j === open) {
+      for (let a = 0; a < 3; a++) bodies.P[b * 3 + a] = this.frameP[w * 3 + a];
+      for (let a = 0; a < 9; a++) FRAME[a] = this.frameR[w * 9 + a];
+    } else {
+      for (let a = 0; a < 3; a++) bodies.P[b * 3 + a] = cP[a] + t.socketAt[j * 3] * cR[a] + t.socketAt[j * 3 + 1] * cR[3 + a] + t.socketAt[j * 3 + 2] * cR[6 + a];
+      mulRows(FRAME, 0, t.socketRows, j * 9, cR, 0);
+    }
+    // Rounded to what the rig stores before it is swept, so a later pass sweeps the same room.
+    storeRotation(FRAME, 0, bodies.quat, b * 4);
+    for (let a = 0; a < 3; a++) bodies.axis[b * 3 + a] = t.jointAxis[j * 3 + a];
+    for (let a = 0; a < 4; a++) bodies.limits[b * 4 + a] = t.jointLimits[j * 4 + a];
+    bodies.type[b] = t.socketJoint[j];
+    bodies.parent[b] = this.body;
+    bodies.hi[b] = places.hi[k];
+    bodies.lo[b] = places.lo[k];
+    bodies.tag[b] = t.socketTag[j];
+    bodies.settle(b);
+    this.body = b;
+    this.begins = true;
+  }
+
+  /** Whether the candidate takes up more room than it does at rest. */
+  private moves(rule: CompiledRule): boolean {
+    return this.stirs && this.body !== 0 && rule.sweeps;
+  }
+
+  /** The candidate's boxes, which are in the scratch, swept through the joints above it. */
+  private sweep(type: number): Sweeps {
+    const { swept, cand } = this;
+    if (this.isSwept) return swept;
+    this.isSwept = true;
+    swept.clear();
+    const t = this.o.table;
+    const n = t.boxStart[type + 1] - t.boxStart[type];
+    for (let b = 0; b < n; b++) swept.add(this.o.bodies, this.body, cand, b, cand.kind[b], 0);
+    return swept;
+  }
+
+  /** Add the points the regions are read at for candidate `c`, whose pose is in the scratch: its box's, or for one that moves those of all the room it takes. */
+  private sampleRegion(w: number, k: number, rule: CompiledRule, c: number): void {
+    const { bounds } = this.o.table;
+    const { samples, bound, cP, cR } = this;
+    const b = rule.candType[c] * 6;
+    samples.next();
+    this.ride(w, k, rule, c);
+    if (!this.moves(rule)) {
+      samples.add(cP, cR, bounds, b);
+      return;
+    }
+    for (let a = 0; a < 3; a++) {
+      const mid = [0, 1, 2].map((q) => (bounds[b + q] + bounds[b + 3 + q]) / 2);
+      bound.centre[a] = cP[a] + mid[0] * cR[a] + mid[1] * cR[3 + a] + mid[2] * cR[6 + a];
+      bound.half[a] = (bounds[b + 3 + a] - bounds[b + a]) / 2;
+    }
+    bound.axes.set(cR);
+    this.boundSweeps.clear();
+    const [run] = this.runs;
+    this.boundSweeps.seen(this.o.bodies, this.boundSweeps.add(this.o.bodies, this.body, bound, 0, SOLID, 0), 0, false, run);
+    for (let i = run.from; i < run.to; i++) samples.addBox(this.boundSweeps.rows, i);
+  }
+
   // ---- testing
 
   private fits(k: number, w: number, rule: CompiledRule, c: number): boolean {
+    this.ride(w, k, rule, c);
     const { s, o, places } = this;
     const t = o.table;
     const type = rule.candType[c];
@@ -799,7 +791,9 @@ export class Solver {
           break;
         case INSIDE:
         case OUTSIDE:
-          ok = this.inRegion(w, rule, c) !== m + 1;
+          ok = this.inRegion(w, k, rule, c) !== m + 1;
+          // Reading it may have tried other candidates in the scratch.
+          if (this.stirs) this.ride(w, k, rule, c);
           break;
         case MIN_DISTANCE:
           ok = this.farFrom(must.tag, must.a);
@@ -808,7 +802,7 @@ export class Solver {
         case PATH_SECTION:
           if (!placed) placeBoxes(t, this.cand, 0, type, this.cP, 0, this.cR, 0);
           placed = true;
-          ok = this.clearOfPaths(type, must.code === PATH_RADIUS, must.a, must.halfW, must.halfH);
+          ok = this.clearOfPaths(type, this.moves(rule), must.code === PATH_RADIUS, must.a, must.halfW, must.halfH);
           break;
       }
       if (!ok) {
@@ -822,13 +816,17 @@ export class Solver {
       this.refused = R_OVERLAP;
       return false;
     }
+    if (this.stirs && this.meetsMoving(k, w, rule, c)) {
+      this.refused = R_SWEEP;
+      return false;
+    }
     return true;
   }
 
   private reason(rule: CompiledRule): string {
     if (this.refused === R_LIMIT) return this.o.limits[this.refusedLimit].label;
     if (this.refused === R_MUST) return rule.must[this.refusedMust].label;
-    return "overlap";
+    return this.refused === R_SWEEP ? "sweep" : "overlap";
   }
 
   private tagged(type: number, tag: number): boolean {
@@ -856,20 +854,27 @@ export class Solver {
       const x = s.P[p * 3] - cP[0];
       const y = s.P[p * 3 + 1] - cP[1];
       const z = s.P[p * 3 + 2] - cP[2];
-      if (x * x + y * y + z * z < d2) hit = lowerHit(s, hit, p);
+      if (x * x + y * y + z * z < d2) hit = this.standing.lower(s, this.o.links, hit, p);
     }
     this.refusedHit = hit;
     return hit === NO_HIT;
   }
 
-  private clearOfPaths(type: number, round: boolean, radius: number, halfW: number, halfH: number): boolean {
+  private clearOfPaths(type: number, moves: boolean, round: boolean, radius: number, halfW: number, halfH: number): boolean {
     const { cand } = this;
     const t = this.o.table;
     const paths = this.o.paths!;
     const n = t.boxStart[type + 1] - t.boxStart[type];
     for (let b = 0; b < n; b++) {
       if (cand.kind[b] !== SOLID) continue;
-      if (round ? paths.nearer(cand, b, radius) : paths.insideSection(cand, b, halfW, halfH)) return false;
+      if (moves) {
+        const [run] = this.runs;
+        const swept = this.sweep(type);
+        swept.seen(this.o.bodies, b, 0, false, run);
+        for (let i = run.from; i < run.to; i++) {
+          if (round ? paths.nearer(swept.rows, i, radius) : paths.insideSection(swept.rows, i, halfW, halfH)) return false;
+        }
+      } else if (round ? paths.nearer(cand, b, radius) : paths.insideSection(cand, b, halfW, halfH)) return false;
     }
     return true;
   }
@@ -907,12 +912,9 @@ export class Solver {
           if (kind === RESERVED && o.volumes.claimed[-1 - owner] === 1) continue;
         } else if (kind === RESERVED || (kind === CLEARANCE && rule.shareClearance)) continue;
         if (kind === SWEEP) {
-          const v = -1 - owner;
-          // A body's own parts may stand in its sweep. 0,0 is the body that
-          // never moves and sweeps nothing: there it means no body was named.
-          const hi = o.volumes.bodyHi[v];
-          const lo = o.volumes.bodyLo[v];
-          if ((hi !== 0 || lo !== 0) && hi === s.bodyHi[parent] && lo === s.bodyLo[parent]) continue;
+          // Room given to a body, which it and what it moves with may stand in.
+          // One that names no body is kept clear by all.
+          if (this.stirs && o.bodies.related(o.volumes.body[-1 - owner], this.body)) continue;
         }
         let meet: boolean;
         if (owner === parent && (mine > 0 || theirs > 0)) {
@@ -930,7 +932,7 @@ export class Solver {
         }
         if (!meet) continue;
         if (!explain) return true;
-        hit = lowerHit(s, hit, owner);
+        hit = this.standing.lower(s, o.links, hit, owner);
       }
     }
     // A cable keeps clear of a clearance as a solid does.
@@ -943,10 +945,72 @@ export class Solver {
         if (!explain) return true;
         if (link < 0 || o.links.before(l, link)) link = l;
       }
-      if (link >= 0) hit = lowerHit(s, hit, -1 - o.volumes.count - link);
+      if (link >= 0) hit = this.standing.lower(s, o.links, hit, this.standing.linkHit(link));
     }
     this.refusedHit = hit;
     return hit !== NO_HIT;
+  }
+
+  /** Whether the candidate meets something because one of the two moves. It meets nothing at rest: `overlaps` has said so. */
+  private meetsMoving(k: number, w: number, rule: CompiledRule, c: number): boolean {
+    const { s, o, mover, standing } = this;
+    const t = o.table;
+    const moves = this.moves(rule);
+    if (!moves && !standing.stirs) return false;
+    const type = rule.candType[c];
+    const n = t.boxStart[type + 1] - t.boxStart[type];
+    const explain = o.rejects !== undefined;
+    const parent = this.o.table.socketContact[this.places.socket[k]] + t.socketContact[rule.candSocket[c]] > 0 && this.begins && moves ? this.places.piece[k] : NO_HIT;
+    if (moves) this.sweep(type);
+    mover.body = this.body;
+    mover.share = rule.shareClearance;
+    mover.except = parent;
+    let hit = NO_HIT;
+    for (let b = 0; b < n; b++) {
+      mover.kind = this.cand.kind[b];
+      mover.row = b;
+      mover.entry = moves ? b : -1;
+      const met = standing.movesInto(s, o.links, mover, explain);
+      if (met !== NO_HIT && !explain) return true;
+      hit = standing.lower(s, o.links, hit, met);
+    }
+    if (parent !== NO_HIT && this.meetsParent(k, w, rule, c, n)) {
+      if (!explain) return true;
+      hit = standing.lower(s, o.links, hit, parent);
+    }
+    this.refusedHit = hit;
+    return hit !== NO_HIT;
+  }
+
+  /** The same against the piece whose joint the candidate moves on, both drawn back by the depths their sockets allow. */
+  private meetsParent(k: number, w: number, rule: CompiledRule, c: number, n: number): boolean {
+    const { s, o, cand, boxes, pair, drawn, drawnSweeps, runs } = this;
+    const t = o.table;
+    const { bodies } = o;
+    const parent = this.places.piece[k];
+    const first = s.firstBox[parent];
+    const ball = bodies.limits[this.body * 4 + 3];
+    const F = this.frameR;
+    const f = w * 9 + 6;
+    const [mine, theirs] = runs;
+    for (let b = 0; b < n; b++) {
+      pair.copy(cand, b, 0);
+      if (!drawBack(pair, 0, -F[f], -F[f + 1], -F[f + 2], t.socketContact[rule.candSocket[c]])) continue;
+      drawnSweeps.clear();
+      drawnSweeps.seen(bodies, drawnSweeps.add(bodies, this.body, pair, 0, SOLID, 0), bodies.parent[this.body], true, mine);
+      for (let q = first; q < first + t.boxStart[s.type[parent] + 1] - t.boxStart[s.type[parent]]; q++) {
+        if (rule.shareClearance && cand.kind[b] === CLEARANCE && boxes.kind[q] === CLEARANCE) continue;
+        pair.copy(boxes, q, 1);
+        if (!drawBack(pair, 1, F[f], F[f + 1], F[f + 2], t.socketContact[this.places.socket[k]])) continue;
+        drawn.count = 0;
+        if (ball > 0) cutBall(pair, 1, bodies.P, this.body * 3, ball, drawn);
+        else drawn.copy(pair, 1, drawn.push());
+        theirs.from = 0;
+        theirs.to = drawn.count;
+        if (runsMeet(drawnSweeps.rows, mine, drawn, theirs)) return true;
+      }
+    }
+    return false;
   }
 
   // ---- the structure
@@ -963,8 +1027,10 @@ export class Solver {
     s.idLo[p] = places.lo[k];
     s.parentHi[p] = s.idHi[parent];
     s.parentLo[p] = s.idLo[parent];
-    s.bodyHi[p] = s.bodyHi[parent];
-    s.bodyLo[p] = s.bodyLo[parent];
+    // Its row is the one after the last, so counting it in makes it a body.
+    if (this.begins) this.o.bodies.count++;
+    s.body[p] = this.stirs ? this.body : 0;
+    s.sweeps[p] = rule.sweeps ? 1 : 0;
     s.parentSocket[p] = places.socket[k];
     s.ownSocket[p] = rule.candSocket[c];
     s.slot[p] = places.slot[k];
@@ -1050,6 +1116,8 @@ export class Solver {
       this.grown--;
       const type = s.type[p];
       this.standing.remove(s, p);
+      const body = s.body[p];
+      if (body !== 0 && o.bodies.hi[body] === s.idHi[p] && o.bodies.lo[body] === s.idLo[p]) o.bodies.alive[body] = 0;
       this.origins?.remove(s.originBox[p]);
       for (let q = 0; q < s.placeCount[p]; q++) this.bars.delete(s.firstPlace[p] + q);
       for (let l = 0; l < o.limits.length; l++) {
@@ -1138,13 +1206,6 @@ export function slotTaken(s: Pieces, p: number, socket: number, slot: number): b
   return false;
 }
 
-/** The hit to report of two, by id, so it does not depend on the order they were found in. */
-export function lowerHit({ idHi, idLo }: Pieces, a: number, b: number): number {
-  if (a === NO_HIT) return b;
-  if (a < 0 || b < 0) return Math.max(a, b);
-  return idHi[b] < idHi[a] || (idHi[b] === idHi[a] && idLo[b] < idLo[a]) ? b : a;
-}
-
 /** Metres through piece `p`, from its own join (or its origin, for a root) to a place on it. */
 export function across(t: KitTable, s: Pieces, p: number, socket: number, at: number): number {
   const own = s.ownSocket[p];
@@ -1205,11 +1266,15 @@ export class SiteGeometry {
 
 const SITE_R = new Float64Array(9);
 
-/** The points a region is sampled at: nine per candidate, the corners and the centre of its box. */
+const FRAME = new Float64Array(9);
+
+/** The points a region is sampled at: nine per candidate, the corners and the centre of its box, and nine a box for one that moves. */
 class SampleGeometry {
   private readonly geo = new Geometry();
   private P = new Float32Array(9 * 3 * 64);
   private n = 0;
+  /** Where each item's points begin; the last is where the next would. */
+  readonly first: number[] = [0];
 
   constructor() {
     this.geo.attrs.point.add("P", "f32", 3);
@@ -1217,6 +1282,20 @@ class SampleGeometry {
 
   begin(): void {
     this.n = 0;
+    this.first.length = 1;
+  }
+
+  /** Begin the next item; what is added goes to it. */
+  next(): void {
+    this.first.push(this.n);
+  }
+
+  /** The corners and the middle of a box in the world. */
+  addBox(boxes: Boxes, i: number): void {
+    if ((this.n + 9) * 3 > this.P.length) this.P = grow(this.P);
+    boxSamples(boxes, i, this.P, this.n);
+    this.n += 9;
+    this.first[this.first.length - 1] = this.n;
   }
 
   add(P: Float32Array, R: Float64Array, bounds: Float64Array, b: number): void {
@@ -1229,6 +1308,7 @@ class SampleGeometry {
       for (let a = 0; a < 3; a++) this.P[this.n * 3 + a] = P[a] + x * R[a] + y * R[3 + a] + z * R[6 + a];
       this.n++;
     }
+    this.first[this.first.length - 1] = this.n;
   }
 
   geometry(): Geometry {

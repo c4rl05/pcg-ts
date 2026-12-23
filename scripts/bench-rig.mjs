@@ -10,7 +10,7 @@
  * by more than half, which a busy machine alone does not explain.
  */
 import { createPointCloud, makeGeometryItem } from "../dist/index.js";
-import { rigAttach, rigGrow, rigLink } from "../dist/rig/index.js";
+import { RigMotion, registerKit, rigAttach, rigGrow, rigLink } from "../dist/rig/index.js";
 
 const UP = [0, 1, 0];
 const HALF = 0.1816;
@@ -58,6 +58,40 @@ const KIT = {
   ],
 };
 
+const HINGE = { type: "hinge", axis: [1, 0, 0], min: -12, max: 12, keepOut: 0.35 };
+/** What hangs and swings, with +X down. A kit of its own, so the cases without it solve the kit they always did. */
+const SWING_KIT = {
+  name: "bench-swing",
+  pieces: [
+    {
+      id: "hanger",
+      tags: ["hanger"],
+      solid: [{ center: [0.06, 0, 0], size: [0.12, 0.1, 0.1] }],
+      sockets: [socket("mount", "point", "mount", [0, 0, 0], [-1, 0, 0], UP), socket("hook", "point", "hook", [0.12, 0, 0], [1, 0, 0], UP, { joint: HINGE })],
+    },
+    { id: "drop", tags: ["drop"], solid: [{ center: [0.6, 0, 0], size: [1.2, 0.1, 0.1] }], sockets: [socket("a", "point", "top", [0, 0, 0], [-1, 0, 0], UP), socket("b", "point", "foot", [1.2, 0, 0], [1, 0, 0], UP)] },
+    // Hangs in the foot of a drop by a joint of its own: a body on a body.
+    {
+      id: "swivel",
+      tags: ["swivel"],
+      solid: [{ center: [0.1, 0, 0], size: [0.2, 0.08, 0.08] }],
+      sockets: [socket("a", "point", "top", [0, 0, 0], [-1, 0, 0], UP, { joint: { ...HINGE, axis: [0, 0, 1], min: -20, max: 20 } }), socket("b", "point", "tail", [0.2, 0, 0], [1, 0, 0], UP)],
+    },
+    {
+      id: "bar",
+      tags: ["bar"],
+      solid: [{ center: [0.05, 0, 0], size: [0.1, 0.1, 1.6] }],
+      sockets: [
+        socket("top", "point", "top", [0, 0, 0], [-1, 0, 0], UP),
+        socket("under", "rail", "rail", [0.1, 0, -0.7], [1, 0, 0], [0, -1, 0], { length: 1.4, spacing: 0.5 }),
+        socket("tip", "point", "tip", [0.05, 0, 0.8], [0, 0, 1], UP),
+        socket("tail", "point", "tip", [0.05, 0, -0.8], [0, 0, -1], UP),
+      ],
+    },
+    KIT.pieces.find((p) => p.id === "head"),
+  ],
+};
+
 const grow = (pass, maxDepth) => [
   {
     from: { tag: "end", ...(pass && { pass }) },
@@ -73,6 +107,20 @@ const grow = (pass, maxDepth) => [
 ];
 const BRANCHES = [{ from: { tag: "side", pass: "trunk" }, at: { random: 1 }, chance: 0.25, place: [{ piece: "clamp", socket: "base" }] }, ...grow("branch", 60)];
 const HEADS = [{ from: { tag: "side" }, at: { every: 0.6 }, place: [{ piece: "head", socket: "mount" }], must: [{ rule: "upright", axis: [-1, 0, 0] }] }];
+
+/** Hangers under the trusses, a drop that swings on each, and a bar across its foot, some on a swivel. */
+const HANG = [
+  { from: { tag: "side", pieceTag: "truss" }, at: { every: 0.9 }, chance: 0.3, place: [{ piece: "hanger", socket: "mount" }], must: [{ rule: "upright", axis: [-1, 0, 0] }] },
+  { from: { tag: "hook" }, place: [{ piece: "drop", socket: "a", turns: [0, 90] }] },
+  { from: { tag: "foot" }, place: [{ piece: "bar", socket: "top", turns: [0, 90], weight: 2 }, { piece: "swivel", socket: "a", turns: [0, 90] }] },
+  { from: { tag: "tail" }, place: [{ piece: "bar", socket: "top", turns: [0, 90] }] },
+];
+const LAMPS = [{ from: { tag: "rail" }, at: { every: 0.6 }, place: [{ piece: "head", socket: "mount" }] }];
+/** 500 bodies, of which 100 hang from another. A limit each, as the drops come first and would take all of one. */
+const MOVERS = [{ tag: "drop", max: 400 }, { tag: "swivel", max: 100 }];
+
+// The passes that swing cite a kit of their own, and read this one off the pieces.
+registerKit(KIT);
 
 const NONE = new Set();
 function run(def, params, inputs) {
@@ -104,17 +152,39 @@ function line(weight) {
 
 /** A cable from every other place on the sides, over a rig grown beforehand: the linking pass alone. */
 const CABLES = [{ from: { socket: ["front", "back"] }, at: { every: 0.6 }, distance: [1.5, 7], slack: [0.03, 0.2], sameRun: false, chance: 0.35, perPiece: 2, pick: "random" }];
-function whole(starts, truss, depth) {
+function trusses(starts, truss, depth) {
   const trunk = run(rigGrow, { rules: grow(undefined, depth), pass: "trunk" }, starts);
-  return run(rigAttach, { rules: HEADS }, run(rigGrow, { rules: BRANCHES, pass: "branch", limits: [{ tag: "truss", max: truss }] }, trunk));
+  return run(rigGrow, { rules: BRANCHES, pass: "branch", limits: [{ tag: "truss", max: truss }] }, trunk);
 }
+const whole = (starts, truss, depth) => run(rigAttach, { rules: HEADS }, trusses(starts, truss, depth));
 const links = (rig) => run(rigLink, { rules: CABLES }, rig).rig[0].geo.primitiveCount;
+
+/** Moving assemblies hung under a rig that stands: every drop and every swivel begins a body. */
+const hang = (rig) => run(rigGrow, { kit: SWING_KIT, rules: HANG, pass: "hang", limits: MOVERS }, rig);
+const swing = (rig) => run(rigAttach, { kit: SWING_KIT, rules: LAMPS, pass: "lamps" }, hang(rig));
+/** From what swings to what stands, slack enough for most to reach whichever way it swings. */
+const tie = (rig, tag, more) =>
+  run(rigLink, { kit: SWING_KIT, rules: [{ from: { tag }, to: { socket: ["front", "back"] }, toAt: { every: 0.6 }, distance: [0.6, 5], slack: [0.25, 0.6], perPiece: 2, ...more }] }, rig);
+
+/** A host's frame: every joint set, every matrix and cable worked out. The time runs on, so no two are alike. */
+let clock = 0;
+function frame(motion) {
+  clock += 1 / 60;
+  for (let i = 1; i < motion.count; i++) motion.set(i, motion.max[i] * Math.sin(clock + i));
+  motion.update();
+  return motion.count - 1;
+}
 
 const NOISE = { fn: "add", args: [1, { fn: "mul", args: [0.8, { fn: "perlinNoise", opts: { frequency: 0.1 } }] }] };
 const starts5k = roots(12, 8, "section");
 const startsBlock = roots(1, 8, "section");
 const linked5k = whole(starts5k, 2260, 40);
 const linkedBlock = whole(startsBlock, 90, 12);
+const bare5k = trusses(starts5k, 2260, 40);
+const swung5k = swing(bare5k);
+const tied = tie(hang(bare5k), ["tip", "rail"], { max: 500 });
+const motion = new RigMotion(tied.bodies[0].geo, tied.rig[0].geo);
+if (motion.count !== 501 || motion.links.count !== 500) throw new Error(`bench:rig: the frame must be of 500 bodies and 500 cables, and has ${motion.count - 1} and ${motion.links.count}`);
 const CASES = [
   { name: "finite rig, three passes", target: 30, run: () => rig(starts5k, 2260, 40) },
   { name: "one block, three passes", target: 2, run: () => rig(startsBlock, 90, 12) },
@@ -123,21 +193,29 @@ const CASES = [
   { name: "cables over the finite rig", run: () => links(linked5k) },
   { name: "cables over the block", run: () => links(linkedBlock) },
 ];
+/** Timed after the others and not among them: what they leave to collect would be charged to the smallest case above. */
+const MOVING = [
+  { name: "500 bodies hung under the rig", run: () => pieces(swing(bare5k)) - pieces(bare5k) },
+  { name: "cables to what swings", run: () => tie(swung5k, "tip").rig[0].geo.primitiveCount },
+  { name: "a frame: 500 bodies, 500 cables", target: 0.5, run: () => frame(motion) },
+];
 
 const WARM = 10;
 const ROUNDS = 60;
-for (const c of CASES) c.ms = [];
-for (let i = 0; i < WARM + ROUNDS; i++) {
-  for (const c of CASES) {
-    const start = performance.now();
-    c.pieces = c.run();
-    if (i >= WARM) c.ms.push(performance.now() - start);
+for (const group of [CASES, MOVING]) {
+  for (const c of group) c.ms = [];
+  for (let i = 0; i < WARM + ROUNDS; i++) {
+    for (const c of group) {
+      const start = performance.now();
+      c.pieces = c.run();
+      if (i >= WARM) c.ms.push(performance.now() - start);
+    }
   }
 }
 
 let missed = false;
 console.log(`${"case".padEnd(32)}${"made".padStart(8)}${"median ms".padStart(11)}${"slowest".padStart(9)}${"us each".padStart(10)}${"target".padStart(8)}`);
-for (const c of CASES) {
+for (const c of [...CASES, ...MOVING]) {
   c.ms.sort((a, b) => a - b);
   const median = c.ms[c.ms.length >> 1];
   if (c.target !== undefined && median > c.target * 1.5) missed = true;

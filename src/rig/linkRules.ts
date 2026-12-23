@@ -40,6 +40,11 @@ export type RigLinkRule = {
   readonly sameRun?: boolean;
   /** Whether both ends may be on one body. Default true. A brace and a closure are rigid, so theirs must be. */
   readonly sameBody?: boolean;
+  /**
+   * Cables: keep the room free that it may hang in wherever the joints put its
+   * ends, instead of only where it hangs at rest. Default false.
+   */
+  readonly sweep?: boolean;
   /** Which pair to try first. Default "nearest". */
   readonly pick?: "nearest" | "farthest" | "random";
   /** How many pairs to try from one place before leaving it. Default 16. */
@@ -80,6 +85,7 @@ export interface CompiledLinkRule {
   readonly max: number;
   readonly sameRun: boolean;
   readonly sameBody: boolean;
+  readonly sweep: boolean;
   readonly pick: 0 | 1 | 2;
   readonly tries: number;
   readonly chance: number | Field;
@@ -87,7 +93,7 @@ export interface CompiledLinkRule {
 }
 
 const KEYS = [
-  "name", "kind", "type", "from", "to", "at", "toAt", "distance", "facing", "slope", "slack", "radius", "perPiece", "max", "sameRun", "sameBody", "pick", "tries", "chance", "must",
+  "name", "kind", "type", "from", "to", "at", "toAt", "distance", "facing", "slope", "slack", "radius", "perPiece", "max", "sameRun", "sameBody", "sweep", "pick", "tries", "chance", "must",
 ];
 /** What only means something for a link that is drawn. */
 const NOT_FOR_CLOSURE = ["facing", "slope", "slack", "radius", "must"];
@@ -127,6 +133,7 @@ export function compileLinkRules(node: string, rules: unknown, shared: unknown, 
     }
     if (kind === BRACE && o.slack !== undefined) throw read.fail(`${where}.slack`, 'is for cables; a brace is straight. Use kind "cable", or drop it');
     if (kind !== CABLE && o.sameBody === false) throw read.fail(`${where}.sameBody`, `cannot be false for a ${LINK_KINDS[kind]}: it is rigid, and would lock two moving bodies together. Use a cable`);
+    if (kind !== CABLE && o.sweep !== undefined) throw read.fail(`${where}.sweep`, `is for cables; a ${LINK_KINDS[kind]} moves with the one body it is on. Drop it`);
     if (o.distance === undefined && kind !== CLOSURE) throw read.fail(where, 'needs a "distance": [least, most] metres between the two ends');
     const [least, most] = o.distance === undefined ? [0, 0.01] : range(o.distance, `${where}.distance`);
     const slope = o.slope === undefined ? undefined : range(o.slope, `${where}.slope`, 90);
@@ -164,6 +171,7 @@ export function compileLinkRules(node: string, rules: unknown, shared: unknown, 
       max: o.max === undefined ? Infinity : read.whole(o.max, `${where}.max`, 0, 2 ** 30),
       sameRun: flag(o.sameRun, `${where}.sameRun`, true),
       sameBody: flag(o.sameBody, `${where}.sameBody`, true),
+      sweep: flag(o.sweep, `${where}.sweep`, false),
       pick: pick as 0 | 1 | 2,
       tries: o.tries === undefined ? 16 : read.whole(o.tries, `${where}.tries`, 1, 65536),
       chance: o.chance === undefined ? 1 : read.numeric(o.chance, `${where}.chance`, 0, 1),

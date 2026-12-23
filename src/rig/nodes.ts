@@ -40,13 +40,13 @@ const RULE_FORMAT =
   "`place` lists what it offers: `{ piece, socket, turns?, weight? }`, where `socket` is the offered piece's own point socket that meets the open one, `turns` are degrees about the join (default [0]; each turn is a candidate, quarter turns exact) and `weight` (default 1) is its share of the draw, split over its turns. " +
   "`else` is one option tried when nothing in `place` fits. " +
   "On a RAIL, `at` says where to try: `{ every: metres }`, `{ count: n }` spread evenly (default 1, the middle), `{ random: n }`, or a list of metres from the rail's start. " +
-  "`chance` (0 to 1) is how likely a place is used at all; `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root its pieces may be; `pick` \"best\" takes the heaviest that fits instead of drawing; `shareClearance` lets its pieces' clearances overlap other clearances; `name` is what rejects call it. " +
+  "`chance` (0 to 1) is how likely a place is used at all; `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root its pieces may be; `pick` \"best\" takes the heaviest that fits instead of drawing; `shareClearance` lets its pieces' clearances overlap other clearances; `sweep: false` has pieces on a moving body tested where they rest only, not through all their joints allow; `name` is what rejects call it. " +
   "`weight` and `chance` also take a FIELD in its serialized form, read at the open socket: P, rot, seed, depth, along and socketAt. ";
 
 const MUST_FORMAT =
   "Conditions a piece must meet, as objects: { rule: \"upright\", within: degrees (default 5), axis: the piece's own up (default [0, 1, 0]) }; " +
   "{ rule: \"inside\" or \"outside\", region: a number or a serialized field of P }, inside being above 0, sampled at the 8 corners and the centre of the piece's box, so something thinner than a piece can slip between; " +
-  "{ rule: \"clearOfPath\", radius } or { rule: \"clearOfPath\", width, height }, from the polylines on the `avoid` pin; " +
+  "{ rule: \"clearOfPath\", radius } or { rule: \"clearOfPath\", width, height }, from the polylines on the `avoid` pin; both this and the regions hold through all of a moving piece's way; " +
   "{ rule: \"minDistance\", tag, distance } from every piece with the tag, origin to origin; " +
   "{ rule: \"maxRun\", tag, metres } of structure since the last piece with the tag, or the root. ";
 
@@ -101,6 +101,7 @@ const PIN_TEXT =
   "THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr \"pieceType\" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. " +
   "`bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. " +
   "Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. " +
+  "WHAT MOVES: a kit's socket may have a `joint` (hinge, slide or ball), and the piece that joins there begins a BODY, which everything grown on it is part of; `bodies` lists them, parents first, with their joints, and `bodyIndex` on a piece is its row there. The rig is placed at rest, joint value 0, and kept clear of itself through everything the joints allow: a piece refused for that has the reason \"sweep\", often because its joint has no `keepOut`, the metres round the pivot where it may meet what carries it. The host moves it afterwards, with RigMotion from pcg-ts/rig. " +
   "Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. ";
 
 interface Settings {
@@ -170,9 +171,10 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
   const { node } = set;
   const src = requireGeometry(inputs, "rig", node);
   const kit = resolveKitParam(params.kit, node);
-  const rig = readRig(node, src, kit, params.pass);
+  const given = optionalGeometry(inputs, "bodies", node);
+  const rig = readRig(node, src, given, kit, params.pass);
   const rules = compileRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit), set.grows);
-  const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims);
+  const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims, rig.bodies);
 
   const paths = readPaths(node, inputs, rules);
 
@@ -181,6 +183,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     ? { P: [], rot: [], type: [], parent: [], socket: [], at: [], rule: [], reason: [], hit: [], wave: [], dropped: 0 }
     : undefined;
   const placed = rig.pieces.count;
+  const known = rig.bodies.count;
   const result = new Solver(rig.pieces, {
     node,
     seed,
@@ -188,6 +191,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     rules,
     limits: compileLimits(node, params.limits, rig.table, kitKey(kit)),
     volumes,
+    bodies: rig.bodies,
     paths,
     links: rig.links,
     grows: set.grows,
@@ -200,9 +204,10 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     checkCancelled,
   }).run();
 
+  const out = writeRig(node, src, given, rig, placed, known, params.pass);
   return {
-    rig: [makeGeometryItem(writeRig(node, src, rig, placed, params.pass))],
-    bodies: through(inputs, "bodies", staticBodies),
+    rig: [makeGeometryItem(out.rig)],
+    bodies: out.bodies === undefined ? through(inputs, "bodies", staticBodies) : [makeGeometryItem(out.bodies)],
     volumes: through(inputs, "volumes", noVolumes),
     rejects: rejects === undefined ? [] : [makeGeometryItem(writeRejects(rejects, rig, volumes, rules))],
     open: [makeValueItem(result.open)],
@@ -321,7 +326,7 @@ const LINK_FORMAT =
   "`distance` [least, most] is the metres between the two ends, and is required but for a closure. " +
   "`kind` is \"cable\" (default), which hangs; \"brace\", which is straight; or \"closure\", which draws nothing and records that two point sockets facing each other already meet, so nothing else is offered them. `type` names it for the host in `linkType`. " +
   "`slack` is how much longer than the distance a cable is, as a fraction: a number (default 0.1), [least, most] to draw between, or a field read at the first end. `radius` is in metres (default 0.02). " +
-  "`slope` [least, most] is degrees from level, and `facing` the most degrees between the line and each socket's own out. `perPiece` and `max` cap the links on one piece and in all; `sameRun` false refuses two ends on one straight stretch, `sameBody` false two on one body. " +
+  "`slope` [least, most] is degrees from level, and `facing` the most degrees between the line and each socket's own out. `perPiece` and `max` cap the links on one piece and in all; `sameRun` false refuses two ends on one straight stretch, `sameBody` false two on one moving body. A brace or a closure needs both its ends on one body; a cable may run between two, and must then be long enough for the farthest apart they can get, or it is refused as \"stretch\". `sweep: true` keeps the room for every way such a cable can hang, and not only for how it hangs at rest. " +
   "`pick` tries the \"nearest\" pair first (default), the \"farthest\", or in \"random\" order; `tries` (default 16) is how many pairs a place may try. `chance` (0 to 1, or a field) is how likely a link starts from a place at all; `must` adds conditions; `name` is what rejects call it. ";
 
 /** Join pieces that already stand with cables, braces and closures. */
@@ -364,9 +369,9 @@ export const rigLink = standardNode<RigLinkParams, RigLinkInputs, RigLinkOutputs
     const node = "rigLink";
     const src = requireGeometry(inputs, "rig", node);
     const kit = resolveKitParam(params.kit, node);
-    const rig = readRig(node, src, kit, "");
+    const rig = readRig(node, src, optionalGeometry(inputs, "bodies", node), kit, "");
     const rules = compileLinkRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit));
-    const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims);
+    const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims, rig.bodies);
     const reads = (pin: string): boolean => readOutputs === undefined || readOutputs.has(pin);
     const rejects: LinkRejects | undefined = reads("rejects")
       ? { P: [], from: [], to: [], fromSocket: [], toSocket: [], distance: [], rule: [], reason: [], hit: [], dropped: 0 }
@@ -428,7 +433,7 @@ export const rigReserve = standardNode<RigReserveParams, RigReserveInputs, RigRe
     if (rules.length > 0) {
       if (src === undefined) throw new Error(`${node}: \`rules\` fix boxes to pieces, but nothing is connected to the "rig" pin; connect the rig, or reserve points on "in"`);
       const kit = resolveKitParam(params.kit, node);
-      added.push(...reserveByRule(node, rules, readRig(node, src, kit, ""), kitKey(kit), params.tag));
+      added.push(...reserveByRule(node, rules, readRig(node, src, optionalGeometry(inputs, "bodies", node), kit, ""), kitKey(kit), params.tag));
     }
     return {
       rig: inputs.rig ?? [],

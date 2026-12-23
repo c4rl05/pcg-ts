@@ -5,7 +5,7 @@
  */
 import { BoxGeometry, BufferGeometry, CylinderGeometry, Matrix4, PlaneGeometry, Quaternion, Vector3 } from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { CLAMP_LENGTH, CORNER_ARM, FOOT_HEIGHT, HALF, HEAD_LENGTH, JOINER_LENGTH, SCREEN, SECTION_LENGTH } from "./kit.js";
+import { BRACKET_LENGTH, CLAMP_LENGTH, CORNER_ARM, FOOT_HEIGHT, HALF, HEAD_LENGTH, JOINER_LENGTH, POLE_LENGTH, SCREEN, SECTION_LENGTH } from "./kit.js";
 
 const CHORD = 0.024;
 const WEB = 0.011;
@@ -93,6 +93,17 @@ export function pieceGeometries(): Record<string, BufferGeometry> {
         ];
       }),
     ),
+    bar: lying(truss(-h, h, 5, [-h + PLATE, h - PLATE])),
+    bracket: merge([
+      box([0.03, 0.1, 0.1], [0.015, 0, 0]),
+      box([BRACKET_LENGTH - 0.03, 0.05, 0.05], [BRACKET_LENGTH / 2, 0, 0]),
+      // The pin, along the axis the pole swings about.
+      new CylinderGeometry(0.035, 0.035, 0.1, 14).rotateX(Math.PI / 2).translate(BRACKET_LENGTH - 0.035, 0, 0),
+    ]),
+    pole: merge([
+      new CylinderGeometry(0.024, 0.024, POLE_LENGTH, 12).rotateZ(-Math.PI / 2).translate(POLE_LENGTH / 2, 0, 0),
+      new CylinderGeometry(0.04, 0.04, 0.08, 14).rotateZ(-Math.PI / 2).translate(POLE_LENGTH - 0.04, 0, 0),
+    ]),
     head: merge([
       // Base box, the two yoke arms, and the barrel between them.
       box([0.11, 0.26, 0.29], [0.055, 0, 0]),
@@ -127,4 +138,9 @@ export function beamGeometry(): BufferGeometry {
   const g = new CylinderGeometry(1, 0.14, 1, 24, 1, true);
   // Its narrow end at the origin, opening along +X.
   return g.translate(0, 0.5, 0).rotateZ(-Math.PI / 2);
+}
+
+/** A cable before it is bent: x is how far along it, 0 to 1, and y, z a unit circle. The shader does the rest. */
+export function cableGeometry(): BufferGeometry {
+  return new CylinderGeometry(1, 1, 1, 6, 40, true).translate(0, 0.5, 0).rotateZ(-Math.PI / 2);
 }

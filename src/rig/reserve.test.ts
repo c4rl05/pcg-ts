@@ -7,6 +7,7 @@ import { type Geometry, createPointCloud } from "../data/index.js";
 import type { KitBox, Vec3 } from "./kit.js";
 import type { RigReserveRule } from "./reserve.js";
 import {
+  bodyCloud,
   PIPES,
   PIPE_RULES,
   type Quat,
@@ -188,7 +189,7 @@ describe("rules", () => {
   it("give the box to the piece's body", async () => {
     const rig = roots([{ type: "straight" }, { type: "straight", at: [5, 0, 0] }]);
     rig.attrs.point.add("body", "u32", 2, [0, 0]).setTuple(1, [7, 9]);
-    const { volumes } = await reserve({ kit: PIPES, rules: [{ box: BOX }] }, { rig });
+    const { volumes } = await reserve({ kit: PIPES, rules: [{ box: BOX }] }, { rig, bodies: bodyCloud([[7, 9]]) });
     const bodies = [0, 1].map((i) => [tuple(volumes, "P", i)[0] > 4, tuple(volumes, "body", i).join()]);
     expect(new Set(bodies.map((b) => b.join(" ")))).toEqual(new Set(["false 0,0", "true 7,9"]));
   });

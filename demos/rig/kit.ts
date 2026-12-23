@@ -1,5 +1,5 @@
 /**
- * The kit: eight pieces, as boxes and sockets.
+ * The kit: eleven pieces, as boxes and sockets, and two joints.
  *
  * Metres, Y up. A piece lies along its own X, so a socket at one end faces
  * -X and at the other +X, and every socket's `up` is the piece's own +Y
@@ -19,8 +19,15 @@ export const CLAMP_LENGTH = 0.35;
 export const FOOT_HEIGHT = 2;
 /** The four-sided screen in the middle of the hall: how wide each side is, and how high. */
 export const SCREEN = { width: 3.2, height: 1.8 } as const;
+/** From the truss a swinging bar hangs under to the pin it swings on, and from the pin to the bar. */
+export const BRACKET_LENGTH = 0.3;
+export const POLE_LENGTH = 0.85;
 /** Down a lamp's axis, from its clamp to its lens. */
 export const HEAD_LENGTH = 0.56;
+
+/** How far a pole swings and a bar turns, either way, in degrees. */
+export const SWING = 12;
+export const TURN = 28;
 
 const UP: Vec3 = [0, 1, 0];
 const end = (id: string, tag: string, x: number): Socket => ({
@@ -112,6 +119,46 @@ export const KIT: Kit = {
         const inset = SCREEN.width / 2 - 0.15;
         return { id: `eye${i}`, kind: "point", tag: "eye", frame: { at: [x * inset, SCREEN.height / 2, z * inset], out: [0, 1, 0], up: [0, 0, 1] } };
       }),
+    },
+    // What swings: a bracket on the truss, a pole that swings from it, and a
+    // bar on the pole that turns. Each joint belongs to the socket it moves at,
+    // its axis in that socket's frame: +Z is out of it, +Y its `up`.
+    {
+      id: "bracket",
+      tags: ["swing"],
+      solid: [{ center: [BRACKET_LENGTH / 2, 0, 0], size: [BRACKET_LENGTH, 0.1, 0.1] }],
+      sockets: [
+        { id: "hang", kind: "point", tag: "hang", frame: { at: [0, 0, 0], out: [-1, 0, 0], up: UP } },
+        {
+          id: "pin",
+          kind: "point",
+          tag: "pin",
+          frame: { at: [BRACKET_LENGTH, 0, 0], out: [1, 0, 0], up: UP },
+          // About the length of the truss it hangs from, so the bar swings across it.
+          joint: { type: "hinge", axis: [1, 0, 0], min: -SWING, max: SWING, keepOut: 0.12 },
+        },
+      ],
+    },
+    {
+      id: "pole",
+      tags: ["swing"],
+      solid: [{ center: [POLE_LENGTH / 2, 0, 0], size: [POLE_LENGTH, 0.08, 0.08] }],
+      sockets: [
+        { id: "top", kind: "point", tag: "top", frame: { at: [0, 0, 0], out: [-1, 0, 0], up: UP } },
+        {
+          id: "foot",
+          kind: "point",
+          tag: "turn",
+          frame: { at: [POLE_LENGTH, 0, 0], out: [1, 0, 0], up: UP },
+          joint: { type: "hinge", axis: [0, 0, 1], min: -TURN, max: TURN, keepOut: 0.12 },
+        },
+      ],
+    },
+    {
+      id: "bar",
+      tags: ["truss"],
+      solid: [{ center: [0, 0, 0], size: [SECTION_LENGTH, TRUSS, TRUSS] }],
+      sockets: [{ id: "mount", kind: "point", tag: "mount", frame: { at: [0, HALF, 0], out: [0, 1, 0], up: [0, 0, 1] } }, ...sides()],
     },
     {
       id: "head",

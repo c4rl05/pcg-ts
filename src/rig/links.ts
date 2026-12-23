@@ -9,10 +9,15 @@
  * every pass after it meet the same one.
  */
 import type { OrientedBoxes } from "../nodes/boxTable.js";
+import type { Bodies } from "./bodies.js";
 import { BoxIndex, grow } from "./boxIndex.js";
+import { Boxes } from "./boxes.js";
 import { Catenary } from "./catenary.js";
+import { SOLID } from "./kitTable.js";
 import { segmentBoxDistance2 } from "./paths.js";
-import type { Pieces } from "./solver.js";
+import type { Pieces } from "./pieces.js";
+import type { Mover } from "./standing.js";
+import { type Run, Sweeps, farthestApart } from "./sweep.js";
 
 export const CABLE = 0;
 export const BRACE = 1;
@@ -41,6 +46,8 @@ export class Links {
   idHi = new Uint32Array(64);
   idLo = new Uint32Array(64);
   kind = new Uint8Array(64);
+  /** 1 for a cable whose room, wherever its ends go, is kept free. */
+  sweep = new Uint8Array(64);
   readonly type: string[] = [];
   /** Point sockets a closure has joined: no longer open. */
   private readonly closed = new Set<number>();
@@ -55,6 +62,7 @@ export class Links {
       this.idHi = grow(this.idHi);
       this.idLo = grow(this.idLo);
       this.kind = grow(this.kind);
+      this.sweep = grow(this.sweep);
     }
     return this.count++;
   }
@@ -126,7 +134,8 @@ export class Chain {
 /** Every link's capsules, indexed. */
 export class LinkChains {
   private readonly index = new BoxIndex();
-  private readonly chain = new Chain();
+  /** The chain of the link added last. */
+  readonly last = new Chain();
   private readonly hits: number[] = [];
   private a = new Float64Array(3 * 256);
   private b = new Float64Array(3 * 256);
@@ -135,9 +144,9 @@ export class LinkChains {
   /** Capsules held. */
   count = 0;
 
+  /** Hold link `l`, which is no closure. */
   add(s: Pieces, links: Links, l: number): void {
-    if (links.kind[l] === CLOSURE) return;
-    const { chain } = this;
+    const chain = this.last;
     chain.set(s, links, l);
     const { points } = chain;
     const r = chain.radius + chain.stray;
@@ -177,6 +186,35 @@ export class LinkChains {
     return first;
   }
 
+  /** The link of least id that `x` meets as it moves, within the extent given, or -1. A brace that moves itself is left out. */
+  hitMoving(s: Pieces, links: Links, bodies: Bodies, x: Mover, lo: Float64Array, hi: Float64Array, all: boolean): number {
+    if (this.count === 0) return -1;
+    const { sweeps, entry } = x;
+    const loose = sweeps.loose[entry] === 1;
+    const [endA, endB] = [sweeps.body[entry], sweeps.bodyB[entry]];
+    this.index.query(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], this.hits);
+    let first = -1;
+    for (const c of this.hits) {
+      const l = this.owner[c];
+      if (first >= 0 && !links.before(l, first)) continue;
+      const [a, b] = [s.body[links.a[l]], s.body[links.b[l]]];
+      let by = 0;
+      if (loose) {
+        if (bodies.related(endA, a) || bodies.related(endB, a) || bodies.related(endA, b) || bodies.related(endB, b)) continue;
+      } else {
+        by = nearerOf(bodies, x.body, a, b);
+        if (by === x.body || (links.kind[l] === BRACE && by !== a)) continue;
+      }
+      sweeps.seen(bodies, entry, by, false, RUN);
+      let meet = false;
+      for (let i = RUN.from; i < RUN.to && !meet; i++) meet = segmentBoxDistance2(this.a, this.b, c * 3, sweeps.rows, i) < this.reach[c] * this.reach[c];
+      if (!meet) continue;
+      if (!all) return l;
+      first = l;
+    }
+    return first;
+  }
+
   /** The link of least id that a chain not yet added meets, or -1. */
   hitChain(links: Links, chain: Chain): number {
     const { points } = chain;
@@ -197,6 +235,136 @@ export class LinkChains {
     }
     return first;
   }
+}
+
+const RUN: Run = { from: 0, to: 0 };
+
+/**
+ * The body a thing on `body` is held against a link from: of the ones it
+ * shares with either end, the one nearer to it. A lamp is seen from the truss
+ * the cable is tied to, not from what the truss swings on.
+ */
+export function nearerOf(bodies: Bodies, body: number, endA: number, endB: number): number {
+  const a = bodies.meet(body, endA);
+  const b = bodies.meet(body, endB);
+  return bodies.depth[a] >= bodies.depth[b] ? a : b;
+}
+
+/** The box of no size at one end of a link, as row `e` of `out`. */
+function endPoint(s: Pieces, links: Links, l: number, e: number, out: Boxes): number {
+  const p = e === 0 ? links.a[l] : links.b[l];
+  const o = l * 6 + e * 3;
+  for (let k = 0; k < 3; k++) {
+    out.centre[e * 3 + k] = s.P[p * 3 + k] + links.anchor[o] * s.rows[p * 9 + k] + links.anchor[o + 1] * s.rows[p * 9 + 3 + k] + links.anchor[o + 2] * s.rows[p * 9 + 6 + k];
+    out.half[e * 3 + k] = 0;
+  }
+  for (let k = 0; k < 9; k++) out.axes[e * 9 + k] = k % 4 === 0 ? 1 : 0;
+  out.aligned[e] = 1;
+  return s.body[p];
+}
+
+const ENDS = new Boxes(2);
+const TIED = new Sweeps();
+/** Degrees of a turn one box of a cable's end covers, and the most boxes. An end is a point, so its boxes are slivers. */
+const END_STEP = 3;
+const END_MOST = 64;
+
+/** Where one end of a link can be, and which end that is. */
+class Reach {
+  readonly swept = new Sweeps();
+  readonly run: Run = { from: 0, to: 0 };
+  boxes: Boxes = ENDS;
+  private piece = -1;
+  private by = -1;
+  private readonly anchor = new Float64Array(3);
+
+  /** Load end `e` of link `l`, seen from body `by`. The same end twice running costs nothing the second time. */
+  load(bodies: Bodies, links: Links, l: number, e: number, body: number, by: number): void {
+    const piece = e === 0 ? links.a[l] : links.b[l];
+    const o = l * 6 + e * 3;
+    const { anchor, run } = this;
+    if (body === by) {
+      this.boxes = ENDS;
+      this.piece = -1;
+      run.from = e;
+      run.to = e + 1;
+      return;
+    }
+    if (this.piece === piece && this.by === by && anchor[0] === links.anchor[o] && anchor[1] === links.anchor[o + 1] && anchor[2] === links.anchor[o + 2]) return;
+    this.piece = piece;
+    this.by = by;
+    for (let k = 0; k < 3; k++) anchor[k] = links.anchor[o + k];
+    this.swept.clear();
+    this.swept.seen(bodies, this.swept.add(bodies, body, ENDS, e, SOLID, 0, END_STEP, END_MOST), by, false, run);
+    this.boxes = this.swept.rows;
+  }
+}
+
+/** How far apart the ends of links can get. One is for one rig whose pieces stay where they are: it remembers the ends it saw last. */
+export class Spans {
+  private readonly reach = [new Reach(), new Reach()] as const;
+
+  /**
+   * The greatest distance the joints allow between the two ends of link `l`, or
+   * a hair more: a cable no shorter than this is never pulled taut. 0 when both
+   * ends are on one body, which holds them where they are.
+   */
+  greatest(bodies: Bodies, s: Pieces, links: Links, l: number): number {
+    const a = endPoint(s, links, l, 0, ENDS);
+    const b = endPoint(s, links, l, 1, ENDS);
+    if (a === b) return 0;
+    const by = bodies.meet(a, b);
+    const [first, second] = this.reach;
+    first.load(bodies, links, l, 0, a, by);
+    second.load(bodies, links, l, 1, b, by);
+    return farthestApart(first.boxes, first.run, second.boxes, second.run);
+  }
+}
+
+/** Boxes a cable's room is made of. */
+const PARTS = 8;
+const ROOM = new Boxes(PARTS);
+
+/**
+ * Every position cable `l` can hang in as its ends move, as boxes along the
+ * world's axes. A point a fraction of the way along is over the same fraction
+ * of the ground between the ends, under the straight line between them, and
+ * above the lowest a length L can reach across a sideways gap h: the middle of
+ * the two ends' heights, less half of sqrt(L^2 - h^2).
+ */
+export function cableSweep(bodies: Bodies, s: Pieces, links: Links, l: number): Boxes {
+  const at = new Float64Array(12);
+  for (let e = 0; e < 2; e++) {
+    const body = endPoint(s, links, l, e, ENDS);
+    if (body === 0) for (let k = 0; k < 6; k++) at[e * 6 + k] = ENDS.centre[e * 3 + (k % 3)];
+    else {
+      TIED.clear();
+      const entry = TIED.add(bodies, body, ENDS, e, SOLID, 0, END_STEP, END_MOST);
+      for (let k = 0; k < 6; k++) at[e * 6 + k] = TIED.span[entry * 6 + k];
+    }
+  }
+  const L = links.rest[l];
+  const r = links.radius[l];
+  let gap2 = 0;
+  for (const k of [0, 2]) {
+    const gap = Math.max(0, at[k] - at[9 + k], at[6 + k] - at[3 + k]);
+    gap2 += gap * gap;
+  }
+  const lowest = (at[1] + at[7]) / 2 - Math.sqrt(Math.max(0, L * L - gap2)) / 2;
+  ROOM.count = PARTS;
+  for (let i = 0; i < PARTS; i++) {
+    const [f, g] = [i / PARTS, (i + 1) / PARTS];
+    for (let k = 0; k < 3; k++) {
+      const [lo, hi] = [k, 3 + k].map((q) => [at[q] + (at[6 + q] - at[q]) * f, at[q] + (at[6 + q] - at[q]) * g]);
+      const least = (k === 1 ? Math.min(lowest, lo[0], lo[1]) : Math.min(lo[0], lo[1])) - r;
+      const most = Math.max(hi[0], hi[1]) + r;
+      ROOM.centre[i * 3 + k] = (least + most) / 2;
+      ROOM.half[i * 3 + k] = (most - least) / 2;
+    }
+    for (let k = 0; k < 9; k++) ROOM.axes[i * 9 + k] = k % 4 === 0 ? 1 : 0;
+    ROOM.aligned[i] = 1;
+  }
+  return ROOM;
 }
 
 const clamp01 = (x: number): number => (x > 0 ? (x < 1 ? x : 1) : 0);

@@ -73,7 +73,7 @@ export function reserveByRule(node: string, rules: readonly unknown[], rig: Read
       const c = b.center;
       const P = [0, 1, 2].map((k) => s.P[p * 3 + k] + c[0] * s.rows[p * 9 + k] + c[1] * s.rows[p * 9 + 3 + k] + c[2] * s.rows[p * 9 + 6 + k]);
       if (P.some((v) => Math.abs(v) > FARTHEST)) throw read.fail(`${where}.box`, `is ${JSON.stringify(P)} for the piece at point ${p}, farther than ${FARTHEST} from the origin`);
-      out.push({ P, rot, scale: ONE, lo: hi.map((v) => -v), hi, tag: (o.tag as string | undefined) ?? tag, body: [s.bodyHi[p], s.bodyLo[p]] });
+      out.push({ P, rot, scale: ONE, lo: hi.map((v) => -v), hi, tag: (o.tag as string | undefined) ?? tag, body: [rig.bodies.hi[s.body[p]], rig.bodies.lo[s.body[p]]] });
     }
   });
   return out;

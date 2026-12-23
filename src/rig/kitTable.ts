@@ -17,6 +17,14 @@ export const SWEEP = 3;
 /** What a box in the index stands for. */
 export type BoxKind = 0 | 1 | 2 | 3;
 
+export const FIXED = 0;
+export const HINGE = 1;
+export const SLIDE = 2;
+export const BALL = 3;
+export type JointCode = 0 | 1 | 2 | 3;
+/** `jointType`, by code. */
+export const JOINT_TYPES = ["fixed", "hinge", "slide", "ball"] as const;
+
 export interface KitTable {
   readonly types: readonly PieceType[];
   /** The `kit` column value of each type. */
@@ -57,6 +65,13 @@ export interface KitTable {
   readonly socketContact: Float64Array;
   /** The farthest another socket of the piece lies from this one: how much structure the piece adds past the join. */
   readonly socketReach: Float64Array;
+  /** How what joins the socket moves: a {@link JointCode}, FIXED where it does not. */
+  readonly socketJoint: Uint8Array;
+  readonly jointAxis: Float64Array;
+  /** Least, most, swing and keepOut, 4 per socket. */
+  readonly jointLimits: Float64Array;
+  /** Whether any socket has a joint. */
+  readonly moves: boolean;
 }
 
 function writeRows(out: Float64Array, o: number, outDir: Vec3, up: Vec3): void {
@@ -153,6 +168,9 @@ export function buildKitTable(kits: readonly RegisteredKit[]): KitTable {
   const socketCapacity = new Int32Array(ns);
   const socketContact = new Float64Array(ns);
   const socketReach = new Float64Array(ns);
+  const socketJoint = new Uint8Array(ns);
+  const jointAxis = new Float64Array(ns * 3);
+  const jointLimits = new Float64Array(ns * 4);
   types.forEach((t, i) => {
     t.sockets.forEach((s, k) => {
       const j = socketStart[i] + k;
@@ -167,6 +185,11 @@ export function buildKitTable(kits: readonly RegisteredKit[]): KitTable {
       socketSpacing[j] = s.spacing ?? 0;
       socketCapacity[j] = s.capacity ?? (s.kind === "rail" ? 0 : 1);
       socketContact[j] = s.contact ?? 0;
+      if (s.joint !== undefined) {
+        socketJoint[j] = JOINT_TYPES.indexOf(s.joint.type);
+        jointAxis.set(s.joint.axis, j * 3);
+        jointLimits.set([s.joint.min ?? 0, s.joint.max ?? 0, s.joint.swing ?? 0, s.joint.keepOut ?? 0], j * 4);
+      }
       let reach = 0;
       for (const o of t.sockets) {
         const dx = o.frame.at[0] - s.frame.at[0];
@@ -206,6 +229,10 @@ export function buildKitTable(kits: readonly RegisteredKit[]): KitTable {
     socketCapacity,
     socketContact,
     socketReach,
+    socketJoint,
+    jointAxis,
+    jointLimits,
+    moves: socketJoint.some((c) => c !== FIXED),
   };
 }
 

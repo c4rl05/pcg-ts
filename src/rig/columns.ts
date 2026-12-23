@@ -21,11 +21,13 @@ import { f32Bits } from "../data/identity.js";
 import { type FrameIds, buildBoxes } from "../nodes/boxTable.js";
 import { f32Ulp } from "../nodes/latticeSnap.js";
 import { hashCombine } from "../random/index.js";
+import { Bodies } from "./bodies.js";
 import { FARTHEST, type RegisteredKit, getKit, kitKey } from "./kit.js";
-import { type KitTable, RESERVED, SWEEP, buildKitTable, typeOf } from "./kitTable.js";
+import { JOINT_TYPES, type KitTable, RESERVED, SLIDE, SWEEP, buildKitTable, typeOf } from "./kitTable.js";
 import { matrixFromQuat } from "./pose.js";
 import { CLOSURE, Chain, LINK_KINDS, type LinkCode, Links } from "./links.js";
-import { NO_HIT, Pieces, type Rejects, rootId } from "./solver.js";
+import { NO_HIT, Pieces } from "./pieces.js";
+import { type Rejects, rootId } from "./solver.js";
 import type { Volumes } from "./standing.js";
 import type { CompiledRule } from "./rules.js";
 import type { LinkRejects } from "./linker.js";
@@ -51,6 +53,8 @@ export const PIECE_ATTRS: readonly ColumnSpec[] = [
   col("socketSlot", "i32", 1, 0),
   col("pinned", "bool", 1, 0),
   col("body", "u32", 2, [0, 0]),
+  col("bodyIndex", "i32", 1, 0),
+  col("sweep", "bool", 1, 1),
   col("depth", "i32", 1, 0),
   col("along", "f32", 1, 0),
   col("order", "i32", 1, 0),
@@ -68,17 +72,20 @@ export const LINK_ATTRS: readonly ColumnSpec[] = [
   col("linkId", "u32", 2, [0, 0]),
   col("restLength", "f32", 1, 0),
   col("radius", "f32", 1, 0),
+  col("sweep", "bool", 1, 0),
 ];
 
-/** A body: a set of pieces with no moving joint between them. */
+/** A body: a set of pieces with no moving joint between them. P and rot are the pivot and frame of the joint it hangs by. */
 const BODY_ATTRS: readonly ColumnSpec[] = [
   col("body", "u32", 2, [0, 0]),
   col("parentBody", "u32", 2, [0, 0]),
   col("jointType", "string", 1, "fixed"),
+  col("jointTag", "string", 1, ""),
   col("jointAxis", "f32", 3, [0, 0, 1]),
   col("jointMin", "f32", 1, 0),
   col("jointMax", "f32", 1, 0),
   col("jointSwing", "f32", 1, 0),
+  col("jointKeepOut", "f32", 1, 0),
   col("depth", "i32", 1, 0),
 ];
 
@@ -98,6 +105,99 @@ function cloud(count: number, specs: readonly ColumnSpec[]): Geometry {
 export const staticBodies = (): Geometry => cloud(1, BODY_ATTRS);
 /** A `volumes` output with nothing reserved. */
 export const noVolumes = (): Geometry => cloud(0, VOLUME_ATTRS);
+
+/** The bodies on the `bodies` pin; with nothing connected, the one that never moves. */
+export function readBodies(node: string, geo: Geometry | undefined): Bodies {
+  const bodies = new Bodies();
+  const n = geo?.pointCount ?? 0;
+  if (geo === undefined || n === 0) return bodies;
+  const need = (name: string, type: AttrType, size: number): Attribute => {
+    const a = column(node, "bodies", geo, name, type, size);
+    if (a === undefined) throw new Error(`${node}: the points on pin "bodies" have no "${name}"; connect the \`bodies\` output of the rig node before this one`);
+    return a;
+  };
+  const P = requireVec3Position(node, "bodies", geo);
+  const [id, parentId] = [need("body", "u32", 2).data, need("parentBody", "u32", 2).data];
+  const [types, tags] = [need("jointType", "string", 1), need("jointTag", "string", 1)];
+  const [rot, axis] = [need("rot", "f32", 4).data, need("jointAxis", "f32", 3).data];
+  const limits = ["jointMin", "jointMax", "jointSwing", "jointKeepOut"].map((name) => need(name, "f32", 1).data);
+  const order = "pass the pin on from rig node to rig node as it is, neither filtered nor sorted";
+  if (id[0] !== 0 || id[1] !== 0) throw new Error(`${node}: point 0 on pin "bodies" is not the body that never moves (id 0,0); ${order}`);
+  const rows = new Map([["0,0", 0]]);
+  for (let i = 1; i < n; i++) {
+    const b = bodies.free();
+    const name = `${id[i * 2]},${id[i * 2 + 1]}`;
+    const parent = rows.get(`${parentId[i * 2]},${parentId[i * 2 + 1]}`);
+    if (parent === undefined || rows.has(name)) throw new Error(`${node}: point ${i} on pin "bodies" (body ${name}) ${parent === undefined ? "comes before the body it hangs from" : "is there twice"}; ${order}`);
+    const type = (JOINT_TYPES as readonly string[]).indexOf(types.getString(i));
+    if (type < 1) throw new Error(`${node}: point ${i} on pin "bodies" has jointType "${types.getString(i)}"; it must be one of: ${JOINT_TYPES.slice(1).join(", ")}`);
+    rows.set(name, b);
+    bodies.hi[b] = id[i * 2];
+    bodies.lo[b] = id[i * 2 + 1];
+    bodies.parent[b] = parent;
+    bodies.type[b] = type;
+    bodies.tag[b] = tags.getString(i);
+    for (let k = 0; k < 3; k++) {
+      bodies.P[b * 3 + k] = P[i * 3 + k];
+      bodies.axis[b * 3 + k] = axis[i * 3 + k];
+    }
+    for (let k = 0; k < 4; k++) {
+      bodies.quat[b * 4 + k] = rot[i * 4 + k];
+      bodies.limits[b * 4 + k] = limits[k][i];
+    }
+    const [min, max, swing, keepOut] = limits.map((l) => l[i]);
+    if (!(min <= 0 && max >= 0 && swing >= 0 && keepOut >= 0 && Math.max(-min, max, swing, keepOut) <= FARTHEST)) {
+      throw new Error(`${node}: point ${i} on pin "bodies" has the joint limits ${min} to ${max}, swing ${swing} and keepOut ${keepOut}; 0 must lie between the first two, and none may be below 0 or endless`);
+    }
+    if (type !== SLIDE && Math.max(-min, max, swing) > 180) throw new Error(`${node}: point ${i} on pin "bodies" turns more than 180 degrees one way (${min} to ${max}, swing ${swing}); ${order}`);
+    const long = (v: ArrayLike<number>, o: number, size: number): number => Math.sqrt(Array.from({ length: size }, (_, k) => v[o + k] * v[o + k]).reduce((a, b) => a + b, 0));
+    for (const [name, size, l] of [["jointAxis", 3, long(axis, i * 3, 3)], ["rot", 4, long(rot, i * 4, 4)]] as const) {
+      if (!(Math.abs(l - 1) < 1e-3)) throw new Error(`${node}: point ${i} on pin "bodies" has a "${name}" of length ${l}, and its ${size} numbers must have a length of 1; ${order}`);
+    }
+    bodies.settle(b);
+    bodies.count++;
+  }
+  return bodies;
+}
+
+/** The incoming bodies with the ones begun since after them, undefined when there are none, and where each row of `bodies` went. */
+function writeBodies(node: string, src: Geometry | undefined, bodies: Bodies, known: number): { bodies: Geometry | undefined; index: Int32Array } {
+  const index = Int32Array.from({ length: bodies.count }, (_, b) => b);
+  const fresh: number[] = [];
+  for (let b = known; b < bodies.count; b++) {
+    if (bodies.alive[b] === 0) continue;
+    index[b] = known + fresh.length;
+    fresh.push(b);
+  }
+  if (fresh.length === 0) return { bodies: undefined, index };
+  const geo = src === undefined || src.pointCount === 0 ? staticBodies() : deriveGeometry(src);
+  for (const c of BODY_ATTRS) ensure(node, geo, c, "point", "bodies");
+  const pts = geo.attrs.point;
+  pts.resize(known + fresh.length);
+  const w = (name: string): Float32Array => pts.require(name).writable() as Float32Array;
+  const [P, rot, id, parentId, axis, depth] = [w("P"), w("rot"), w("body"), w("parentBody"), w("jointAxis"), w("depth")];
+  const limits = ["jointMin", "jointMax", "jointSwing", "jointKeepOut"].map(w);
+  fresh.forEach((b, f) => {
+    const i = known + f;
+    const up = bodies.parent[b];
+    for (let k = 0; k < 3; k++) {
+      P[i * 3 + k] = bodies.P[b * 3 + k];
+      axis[i * 3 + k] = bodies.axis[b * 3 + k];
+    }
+    for (let k = 0; k < 4; k++) {
+      rot[i * 4 + k] = bodies.quat[b * 4 + k];
+      limits[k][i] = bodies.limits[b * 4 + k];
+    }
+    id[i * 2] = bodies.hi[b];
+    id[i * 2 + 1] = bodies.lo[b];
+    parentId[i * 2] = bodies.hi[up];
+    parentId[i * 2 + 1] = bodies.lo[up];
+    depth[i] = bodies.depth[b];
+    pts.require("jointType").setString(i, JOINT_TYPES[bodies.type[b]]);
+    pts.require("jointTag").setString(i, bodies.tag[b]);
+  });
+  return { bodies: geo, index };
+}
 
 function shape(a: { type: AttrType; tupleSize: number }): string {
   return `${a.type} x${a.tupleSize}`;
@@ -146,6 +246,7 @@ export function requireVec3Position(node: string, pin: string, geo: Geometry): A
 export interface ReadRig {
   readonly table: KitTable;
   readonly pieces: Pieces;
+  readonly bodies: Bodies;
   readonly pass: (piece: number) => string;
   /** 1 for a piece no pass had seen yet: a point placed by hand. */
   readonly adopted: Uint8Array;
@@ -157,7 +258,8 @@ export interface ReadRig {
  * by hand: it becomes a root, pinned, of the node's own kit unless it names
  * another.
  */
-export function readRig(node: string, geo: Geometry, kit: RegisteredKit, ownPass: string): ReadRig {
+export function readRig(node: string, geo: Geometry, given: Geometry | undefined, kit: RegisteredKit, ownPass: string): ReadRig {
+  const bodies = readBodies(node, given);
   const n = geo.pointCount;
   const typeCol = column(node, "rig", geo, "pieceType", "string", 1);
   if (typeCol === undefined && n > 0) {
@@ -178,6 +280,7 @@ export function readRig(node: string, geo: Geometry, kit: RegisteredKit, ownPass
   const at = get("socketAt", "f32", 2);
   const slot = get("socketSlot", "i32", 1);
   const body = get("body", "u32", 2);
+  const sweeps = get("sweep", "bool", 1);
   const depth = get("depth", "i32", 1);
   const along = get("along", "f32", 1);
   const passCol = column(node, "rig", geo, "pass", "string", 1);
@@ -250,8 +353,16 @@ export function readRig(node: string, geo: Geometry, kit: RegisteredKit, ownPass
       );
     }
     pieces.byId.set(p);
-    pieces.bodyHi[p] = body === undefined ? 0 : body[i * 2];
-    pieces.bodyLo[p] = body === undefined ? 0 : body[i * 2 + 1];
+    if (body !== undefined && (body[i * 2] !== 0 || body[i * 2 + 1] !== 0)) {
+      const row = bodies.find(body[i * 2], body[i * 2 + 1]);
+      if (row < 0) {
+        throw new Error(
+          `${node}: point ${i} on pin "rig" ("${name}") is part of moving body ${body[i * 2]},${body[i * 2 + 1]}, which pin "bodies" does not have; connect the \`bodies\` output of the node this rig comes from`,
+        );
+      }
+      pieces.body[p] = row;
+    }
+    pieces.sweeps[p] = sweeps === undefined || sweeps[i] !== 0 ? 1 : 0;
     pieces.parentSocket[p] = -1;
     pieces.ownSocket[p] = -1;
     pieces.parent[p] = -1;
@@ -273,7 +384,7 @@ export function readRig(node: string, geo: Geometry, kit: RegisteredKit, ownPass
     pieces.parentSocket[p] = socketNamed(node, table, pieces.type[parent], parentSocket?.getString(p) ?? "", p, "parentSocket");
     pieces.link(p, parent);
   }
-  return { table, pieces, adopted, links: readLinks(node, geo, table, pieces), pass: (p) => (p >= n ? ownPass : (passCol?.getString(p) ?? "")) };
+  return { table, pieces, bodies, adopted, links: readLinks(node, geo, table, pieces), pass: (p) => (p >= n ? ownPass : (passCol?.getString(p) ?? "")) };
 }
 
 /** The links on the `rig` pin: its two-ended polylines with a `linkKind`. Any other primitive is the caller's own. */
@@ -291,6 +402,7 @@ function readLinks(node: string, geo: Geometry, table: KitTable, s: Pieces): Lin
   const rest = need("restLength", 1, "primitive");
   const radius = need("radius", 1, "primitive");
   const types = column(node, "rig", geo, "linkType", "string", 1, "primitive");
+  const sweeps = column(node, "rig", geo, "sweep", "bool", 1, "primitive")?.data;
   for (let q = 0; q < geo.primitiveCount; q++) {
     const kind = kinds.getString(q);
     if (kind === "") continue;
@@ -315,6 +427,7 @@ function readLinks(node: string, geo: Geometry, table: KitTable, s: Pieces): Lin
     links.idHi[l] = id[q * 2];
     links.idLo[l] = id[q * 2 + 1];
     links.kind[l] = code as LinkCode;
+    links.sweep[l] = sweeps !== undefined && sweeps[q] !== 0 ? 1 : 0;
     links.type.push(types?.getString(q) ?? "");
     if (code !== CLOSURE) continue;
     closeSockets(links, l, table, s);
@@ -370,20 +483,19 @@ function socketNamed(node: string, table: KitTable, type: number, name: string, 
 }
 
 /** The boxes on the `volumes` pin. */
-export function readVolumes(node: string, geo: Geometry | undefined, claims: readonly string[]): Volumes {
+export function readVolumes(node: string, geo: Geometry | undefined, claims: readonly string[], bodies: Bodies): Volumes {
   const n = geo?.pointCount ?? 0;
   const kind = new Uint8Array(n);
   const claimed = new Uint8Array(n);
-  const bodyHi = new Uint32Array(n);
-  const bodyLo = new Uint32Array(n);
+  const body = new Int32Array(n);
   if (geo === undefined || n === 0) {
     const none = new Float64Array(0);
-    return { count: 0, centre: none, axes: none, half: none, aligned: kind, kind, bodyHi, bodyLo, claimed };
+    return { count: 0, centre: none, axes: none, half: none, aligned: kind, kind, body, claimed };
   }
   const boxes = buildBoxes(node, geo, "volumes", new Map() as FrameIds);
   const kinds = column(node, "volumes", geo, "kind", "string", 1);
   const tags = column(node, "volumes", geo, "tag", "string", 1);
-  const body = column(node, "volumes", geo, "body", "u32", 2)?.data;
+  const ids = column(node, "volumes", geo, "body", "u32", 2)?.data;
   const half = boxes.half.slice();
   for (let i = 0; i < n; i++) {
     const k = kinds?.getString(i) ?? "reserved";
@@ -392,10 +504,8 @@ export function readVolumes(node: string, geo: Geometry | undefined, claims: rea
     }
     kind[i] = k === "sweep" ? SWEEP : RESERVED;
     claimed[i] = claims.includes(tags?.getString(i) ?? "") ? 1 : 0;
-    if (body !== undefined) {
-      bodyHi[i] = body[i * 2];
-      bodyLo[i] = body[i * 2 + 1];
-    }
+    // Of a body that is not in this rig: nothing here moves with it, so all keep clear.
+    if (ids !== undefined) body[i] = Math.max(0, bodies.find(ids[i * 2], ids[i * 2 + 1]));
     // Less what f32 storage can hide at this box's own distance, as every
     // piece's boxes are.
     checkBoxPlace(node, "volumes", i, boxes.centre, half);
@@ -405,7 +515,7 @@ export function readVolumes(node: string, geo: Geometry | undefined, claims: rea
     }
     for (let a = 0; a < 3; a++) half[i * 3 + a] -= 2 * f32Ulp(far);
   }
-  return { count: n, centre: boxes.centre, axes: boxes.axes, half, aligned: boxes.aligned, kind, bodyHi, bodyLo, claimed };
+  return { count: n, centre: boxes.centre, axes: boxes.axes, half, aligned: boxes.aligned, kind, body, claimed };
 }
 
 function ensure(node: string, geo: Geometry, c: ColumnSpec, domain: "point" | "vertex" | "primitive" = "point", pin = "rig"): Attribute {
@@ -463,7 +573,7 @@ export function writeLinks(node: string, src: Geometry, rig: ReadRig, first: num
   const prims = out.attrs.primitive;
   const primtype = prims.get(PRIMTYPE_ATTR) ?? prims.add(PRIMTYPE_ATTR, "string", 1, "");
   (out.attrs.vertex.require("anchor").writable() as Float32Array).set(links.anchor.subarray(first * 6, links.count * 6), nv * 3);
-  const [linkId, rest, radius] = ["linkId", "restLength", "radius"].map((name) => prims.require(name).writable());
+  const [linkId, rest, radius, sweep] = ["linkId", "restLength", "radius", "sweep"].map((name) => prims.require(name).writable());
   for (let l = 0; l < added; l++) {
     const q = np + l;
     primtype.setString(q, "polyline");
@@ -473,6 +583,7 @@ export function writeLinks(node: string, src: Geometry, rig: ReadRig, first: num
     linkId[q * 2 + 1] = links.idLo[first + l];
     rest[q] = links.rest[first + l];
     radius[q] = links.radius[first + l];
+    sweep[q] = links.sweep[first + l];
   }
   return out;
 }
@@ -513,13 +624,27 @@ export function writeCurves(rig: ReadRig, first: number): Geometry {
     prims.require("linkId").setTuple(q, [links.idHi[l], links.idLo[l]]);
     prims.require("restLength").set(q, links.rest[l]);
     prims.require("radius").set(q, links.radius[l]);
+    prims.require("sweep").set(q, links.sweep[l]);
   });
   return geo;
 }
 
-/** The input rig with the grown pieces after it, links and every other column kept. */
-export function writeRig(node: string, src: Geometry, rig: ReadRig, inputs: number, pass: string): Geometry {
-  const { pieces: s, table: t } = rig;
+/**
+ * The input rig with the grown pieces after it, links and every other column
+ * kept, and its bodies: undefined when the pass began none. `known` is how
+ * many there were before it.
+ */
+export function writeRig(
+  node: string,
+  src: Geometry,
+  given: Geometry | undefined,
+  rig: ReadRig,
+  inputs: number,
+  known: number,
+  pass: string,
+): { rig: Geometry; bodies: Geometry | undefined } {
+  const { pieces: s, table: t, bodies } = rig;
+  const { bodies: bodiesOut, index } = writeBodies(node, given, bodies, known);
   const grown: number[] = [];
   for (let p = inputs; p < s.count; p++) if (s.alive[p] === 1) grown.push(p);
   const out = deriveGeometry(src);
@@ -539,9 +664,12 @@ export function writeRig(node: string, src: Geometry, rig: ReadRig, inputs: numb
   const passCode = pts.require("pass").internString(pass);
   const [pieceType, kit, pieceId, parentId] = [w("pieceType"), w("kit"), w("pieceId"), w("parentId")];
   const [parentSocket, ownSocket, socketAt, socketSlot] = [w("parentSocket"), w("ownSocket"), w("socketAt"), w("socketSlot")];
+  const [bodyIndex, sweep] = [w("bodyIndex"), w("sweep")];
   const [body, depth, along, order, passes] = [w("body"), w("depth"), w("along"), w("order"), w("pass")];
   const [P, rot, lo, hi, seed] = [w("P"), w("rot"), w("boundsMin"), w("boundsMax"), w("seed")];
 
+  // What came in keeps its columns, but for this one: `bodies` may have come in another order, or without rows nothing is on.
+  for (let i = 0; i < inputs; i++) bodyIndex[i] = index[s.body[i]];
   for (let g = 0; g < grown.length; g++) {
     const p = grown[g];
     const i = inputs + g;
@@ -562,8 +690,10 @@ export function writeRig(node: string, src: Geometry, rig: ReadRig, inputs: numb
     ownSocket[i] = ownSocketCode[s.ownSocket[p]];
     socketAt[i * 2] = s.at[p];
     socketSlot[i] = s.slot[p];
-    body[i * 2] = s.bodyHi[p];
-    body[i * 2 + 1] = s.bodyLo[p];
+    body[i * 2] = bodies.hi[s.body[p]];
+    body[i * 2 + 1] = bodies.lo[s.body[p]];
+    bodyIndex[i] = index[s.body[p]];
+    sweep[i] = s.sweeps[p];
     depth[i] = s.depth[p];
     along[i] = s.along[p];
     order[i] = g;
@@ -571,14 +701,14 @@ export function writeRig(node: string, src: Geometry, rig: ReadRig, inputs: numb
     seed[i] = hashCombine(s.idHi[p], s.idLo[p]);
   }
   writeGroups(rig, inputs, grown, w("group"), w("groupIndex"));
-  return out;
+  return { rig: out, bodies: bodiesOut };
 }
 
 /**
  * STRETCHES: pieces joined end to end in one straight line, whichever way each
  * is turned and wherever the line was begun. Returns whether two pieces are on
  * one. What hangs from a rail is not on its parent's, and a piece where lines
- * cross is on each of them.
+ * cross is on each of them. A moving joint ends one.
  */
 export function straightStretches(s: Pieces, t: KitTable): (a: number, b: number) => boolean {
   // A join is named by the piece that made it, and leads to the join it carries straight on from.
@@ -591,7 +721,7 @@ export function straightStretches(s: Pieces, t: KitTable): (a: number, b: number
     }
     return q;
   };
-  const joins = (c: number): boolean => s.parent[c] >= 0 && t.socketRail[s.parentSocket[c]] === 0 && t.socketRail[s.ownSocket[c]] === 0;
+  const joins = (c: number): boolean => s.parent[c] >= 0 && s.body[s.parent[c]] === s.body[c] && t.socketRail[s.parentSocket[c]] === 0 && t.socketRail[s.ownSocket[c]] === 0;
   const { socketAt: at, socketRows: rows } = t;
   const opposite = (i: number, j: number): boolean => {
     const [x, y, z] = [rows[i * 9 + 6], rows[i * 9 + 7], rows[i * 9 + 8]];
@@ -634,6 +764,7 @@ export function straightStretches(s: Pieces, t: KitTable): (a: number, b: number
 function straightRuns(s: Pieces): { same: (a: number, b: number) => boolean; runOf: (p: number) => number } {
   const runs = new Int32Array(s.count).fill(-1);
   const same = (a: number, b: number): boolean => {
+    if (s.body[a] !== s.body[b]) return false;
     for (let k = 0; k < 9; k++) if (Math.abs(s.rows[a * 9 + k] - s.rows[b * 9 + k]) > 1e-5) return false;
     return true;
   };

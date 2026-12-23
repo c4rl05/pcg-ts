@@ -9122,7 +9122,8 @@
                 "linkType:string",
                 "linkId:u32x2",
                 "restLength:f32",
-                "radius:f32"
+                "radius:f32",
+                "sweep:bool"
               ]
             },
             "bounds": {

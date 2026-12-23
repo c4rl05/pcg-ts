@@ -61,30 +61,8 @@ export class AvoidPaths {
   /** Whether a segment thickened by `r`, given as two points of an array, comes nearer than `radius`, or enters the section. */
   meetsSegment(points: Float64Array, o: number, r: number, round: boolean, radius: number, halfW: number, halfH: number): boolean {
     const { rod } = this;
-    let dx = points[o + 3] - points[o];
-    let dy = points[o + 4] - points[o + 1];
-    let dz = points[o + 5] - points[o + 2];
-    const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (len > 0) {
-      dx /= len;
-      dy /= len;
-      dz /= len;
-    } else dz = 1;
-    let sx = dz;
-    let sz = -dx;
-    const flat = Math.sqrt(sx * sx + sz * sz);
-    if (flat > 1e-6) {
-      sx /= flat;
-      sz /= flat;
-    } else {
-      sx = 1;
-      sz = 0;
-    }
-    rod.axes.set([sx, 0, sz, dy * sz, dz * sx - dx * sz, -dy * sx, dx, dy, dz]);
     // As a line for the round test, whose radius then takes the thickness up exactly; as a box for the section.
-    const thick = round ? 0 : r;
-    rod.half.set([thick, thick, len / 2 + thick]);
-    for (let k = 0; k < 3; k++) rod.centre[k] = (points[o + k] + points[o + 3 + k]) / 2;
+    rodBox(points, o, round ? 0 : r, rod, 0);
     return round ? this.nearer(rod, 0, radius, r) : this.insideSection(rod, 0, halfW, halfH);
   }
 
@@ -144,6 +122,33 @@ export class AvoidPaths {
     }
     return false;
   }
+}
+
+/** Write the box round a segment thickened by `r`, given as two points of an array, as row `i` of `out`: its long axis is +Z. */
+export function rodBox(points: ArrayLike<number>, o: number, r: number, out: OrientedBoxes, i: number): void {
+  let dx = points[o + 3] - points[o];
+  let dy = points[o + 4] - points[o + 1];
+  let dz = points[o + 5] - points[o + 2];
+  const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (len > 0) {
+    dx /= len;
+    dy /= len;
+    dz /= len;
+  } else dz = 1;
+  let sx = dz;
+  let sz = -dx;
+  const flat = Math.sqrt(sx * sx + sz * sz);
+  if (flat > 1e-6) {
+    sx /= flat;
+    sz /= flat;
+  } else {
+    sx = 1;
+    sz = 0;
+  }
+  out.axes.set([sx, 0, sz, dy * sz, dz * sx - dx * sz, -dy * sx, dx, dy, dz], i * 9);
+  out.half.set([r, r, len / 2 + r], i * 3);
+  for (let k = 0; k < 3; k++) out.centre[i * 3 + k] = (points[o + k] + points[o + 3 + k]) / 2;
+  out.aligned[i] = 0;
 }
 
 const T = new Float64Array(8);

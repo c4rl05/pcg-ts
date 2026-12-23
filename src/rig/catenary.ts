@@ -7,13 +7,13 @@
  */
 
 /** Longer than this many times its sideways span (the vertical taken out), a cable is two straight drops. */
-const STEEPEST = 1e6;
+export const STEEPEST = 1e6;
 /**
  * Slack under this fraction is none. A length kept as f32 is out by up to 6e-8
  * of itself and so are the ends, and a brace must not sag by the rounding: over
  * 10 m that alone would be 1.5 mm.
  */
-const STRAIGHT = 2.5e-7;
+export const STRAIGHT = 2.5e-7;
 
 /** Hyperbolic sine and cosine, the same bits on every engine. For |x| up to 700. */
 export function sinhCosh(x: number): { sinh: number; cosh: number } {

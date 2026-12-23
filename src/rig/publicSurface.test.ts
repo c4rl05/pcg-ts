@@ -22,16 +22,19 @@ const RIG_SURFACE = [
   "rigAttach", "rigGrow", "rigLink", "rigReserve",
   // The curve of a link, for a host whose ends move.
   "linkCurve",
+  // A finished rig moving, for the same host.
+  "RigMotion",
 ] as const;
 
 const RIG_TYPE_SURFACE = [
   // What a kit is made of.
-  "Kit", "KitBox", "KitRef", "PieceType", "RegisteredKit", "Socket", "SocketFrame", "Vec3",
+  "Joint", "Kit", "KitBox", "KitRef", "PieceType", "RegisteredKit", "Socket", "SocketFrame", "Vec3",
   // What the nodes' json params hold: `rules`, `must` and `limits`.
   "RailPlaces", "RigLimit", "RigMust", "RigOption", "RigRule", "RigSelector", "RuleNumber",
   "RigLinkMust", "RigLinkRule", "RigReserveRule",
   // The nodes' params, with those types in place.
   "RigAttachParams", "RigGrowParams", "RigLinkParams", "RigReserveParams",
+  "RigJointType", "RigMotion", "RigMotionLinks",
 ] as const;
 
 describe("public surface: pcg-ts/rig", () => {

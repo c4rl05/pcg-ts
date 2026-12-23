@@ -1952,24 +1952,38 @@ loads as it stands, is `docs/authoring.md`, "Rigs: structures that grow".
   `at`. Joined sockets have opposite `out` and equal `up`, turned by the
   rule's `turns` (degrees). `contact` is how deep joined pieces may enter
   each other; the two sockets' depths add.
+- JOINT: `joint: { type: "hinge" | "slide" | "ball", axis, min, max, swing?,
+  keepOut? }` on a socket (either one of a join, not both) makes the piece placed
+  there, and all that grows on it, a BODY that moves. `axis` is in the socket's
+  frame; degrees, or metres for a slide; `min <= 0 <= max`, 0 being the pose it is
+  placed in. A ball leans `swing` degrees any way and twists `min` to `max`. The
+  solver keeps clear of the whole way the joints allow. Reason `sweep` on
+  everything a joint holds: it cuts into what carries it, so set `keepOut`,
+  metres round the pivot where that is let off.
 - CITING: write the kit in the graph and it loads anywhere. A kit cited by
   name must be registered with `registerKit` on every thread that cooks it,
   workers included. For two passes on one kit, declare it once as a graph
   param with two `targets`.
 - RULES: `{ from, place, else?, at?, chance?, priority?, maxDepth?, retreat?,
-  pick?, must?, shareClearance?, name? }`. The FIRST rule matching a socket has
+  pick?, must?, shareClearance?, sweep?, name? }`. The FIRST rule matching a socket has
   it. `weight` and `chance` take a field of P, rot, seed, depth, along and
   socketAt, and cannot read a graph param.
 - PASSES: one node each. Wire `rig`, `bodies` and `volumes` on to the next.
-  A later pass never moves earlier pieces, and re-cooks alone.
+  A later pass never moves earlier pieces, and re-cooks alone. A rig with moving
+  pieces and no `bodies` is an error, and so is one whose `bodies` were filtered.
 - LINK RULES (`rigLink`): `{ from, to?, at?, toAt?, distance, kind?, type?,
   slack?, radius?, facing?, slope?, perPiece?, max?, sameRun?, sameBody?,
-  pick?, tries?, chance?, must?, name? }`. A place holds one link. `must` takes
-  `inside`, `outside` and `clearOfPath`. A moving end: call `linkCurve(a, b,
-  restLength, points)` each frame, with the ends worked out from the vertex
-  attribute `anchor`, which is in the piece's own frame.
+  sweep?, pick?, tries?, chance?, must?, name? }`. A place holds one link. `must` takes
+  `inside`, `outside` and `clearOfPath`. A cable between two bodies must be long
+  enough for the farthest apart they get, or is refused as `stretch`: raise `slack`.
+  Braces and closures stay on one body.
+- PLAYING IT: `new RigMotion(bodies, rig)`, from the LAST rig node; each frame
+  `set(i, value)` per body, then `update()`. `matrices` holds 16 floats per body,
+  a move FROM REST in the world: draw a piece at matrix[bodyIndex] * its instance
+  matrix. `links.ends` and `links.shape` place the cables in a shader. For one
+  curve at a time there is `linkCurve(a, b, restLength, points)`.
 - NOTHING GREW: declare `rejects` as an output and read `reason` (`overlap`,
-  `spacing`, a condition's name, `limit <tag>`) and `hitId`.
+  `sweep`, `spacing`, a condition's name, `limit <tag>`) and `hitId`.
 - IDS: `pieceId` (u32 x2) hashes the parent, the socket and the place on it,
   never an index or the order of placing.
 - SPEED: about 26 ms for 5,000 pieces in three passes on the development

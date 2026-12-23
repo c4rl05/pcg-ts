@@ -5538,13 +5538,14 @@ export interface RigAttachParams {
    * from the rail's start. `chance` (0 to 1) is how likely a place is used at all;
    * `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root
    * its pieces may be; `pick` "best" takes the heaviest that fits instead of drawing;
-   * `shareClearance` lets its pieces' clearances overlap other clearances; `name` is what
-   * rejects call it. `weight` and `chance` also take a FIELD in its serialized form, read at
-   * the open socket: P, rot, seed, depth, along and socketAt. `must` lists conditions, as
-   * the node's own `must` does; `retreat` belongs to rigGrow. Example, a lamp each metre
-   * under every truss that lies level: [{ "from": { "tag": "chord" }, "at": { "every": 1 },
-   * "place": [{ "piece": "lamp", "socket": "clamp" }], "must": [{ "rule": "upright" }] }].
-   * At least one rule is required.
+   * `shareClearance` lets its pieces' clearances overlap other clearances; `sweep: false`
+   * has pieces on a moving body tested where they rest only, not through all their joints
+   * allow; `name` is what rejects call it. `weight` and `chance` also take a FIELD in its
+   * serialized form, read at the open socket: P, rot, seed, depth, along and socketAt.
+   * `must` lists conditions, as the node's own `must` does; `retreat` belongs to rigGrow.
+   * Example, a lamp each metre under every truss that lies level: [{ "from": { "tag":
+   * "chord" }, "at": { "every": 1 }, "place": [{ "piece": "lamp", "socket": "clamp" }],
+   * "must": [{ "rule": "upright" }] }]. At least one rule is required.
    *
    * @defaultValue `[]`
    */
@@ -5555,11 +5556,11 @@ export interface RigAttachParams {
    * region: a number or a serialized field of P }, inside being above 0, sampled at the 8
    * corners and the centre of the piece's box, so something thinner than a piece can slip
    * between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from
-   * the polylines on the `avoid` pin; { rule: "minDistance", tag, distance } from every
-   * piece with the tag, origin to origin; { rule: "maxRun", tag, metres } of structure since
-   * the last piece with the tag, or the root. These hold for every rule of the node; a
-   * rule's own `must` adds to them. That no piece may overlap another is always checked and
-   * is not written here.
+   * the polylines on the `avoid` pin; both this and the regions hold through all of a moving
+   * piece's way; { rule: "minDistance", tag, distance } from every piece with the tag,
+   * origin to origin; { rule: "maxRun", tag, metres } of structure since the last piece with
+   * the tag, or the root. These hold for every rule of the node; a rule's own `must` adds to
+   * them. That no piece may overlap another is always checked and is not written here.
    *
    * @defaultValue `[]`
    */
@@ -5633,15 +5634,16 @@ export interface RigGrowParams {
    * from the rail's start. `chance` (0 to 1) is how likely a place is used at all;
    * `priority` (higher first) orders a wave; `maxDepth` limits how many joins from the root
    * its pieces may be; `pick` "best" takes the heaviest that fits instead of drawing;
-   * `shareClearance` lets its pieces' clearances overlap other clearances; `name` is what
-   * rejects call it. `weight` and `chance` also take a FIELD in its serialized form, read at
-   * the open socket: P, rot, seed, depth, along and socketAt. `retreat` (default 0) is how
-   * many pieces back to undo when nothing fits: 1 tries every way on in turn, and more
-   * leaves a long dead end sooner but can step over the only exit. `must` lists conditions,
-   * as the node's own `must` does. Example: [{ "from": { "tag": "end" }, "place": [{
-   * "piece": "section", "socket": "a", "weight": 6 }, { "piece": "corner", "socket": "a",
-   * "turns": [0, 90, 180, 270], "weight": 2 }], "maxDepth": 40 }]. At least one rule is
-   * required.
+   * `shareClearance` lets its pieces' clearances overlap other clearances; `sweep: false`
+   * has pieces on a moving body tested where they rest only, not through all their joints
+   * allow; `name` is what rejects call it. `weight` and `chance` also take a FIELD in its
+   * serialized form, read at the open socket: P, rot, seed, depth, along and socketAt.
+   * `retreat` (default 0) is how many pieces back to undo when nothing fits: 1 tries every
+   * way on in turn, and more leaves a long dead end sooner but can step over the only exit.
+   * `must` lists conditions, as the node's own `must` does. Example: [{ "from": { "tag":
+   * "end" }, "place": [{ "piece": "section", "socket": "a", "weight": 6 }, { "piece":
+   * "corner", "socket": "a", "turns": [0, 90, 180, 270], "weight": 2 }], "maxDepth": 40 }].
+   * At least one rule is required.
    *
    * @defaultValue `[]`
    */
@@ -5652,11 +5654,11 @@ export interface RigGrowParams {
    * region: a number or a serialized field of P }, inside being above 0, sampled at the 8
    * corners and the centre of the piece's box, so something thinner than a piece can slip
    * between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from
-   * the polylines on the `avoid` pin; { rule: "minDistance", tag, distance } from every
-   * piece with the tag, origin to origin; { rule: "maxRun", tag, metres } of structure since
-   * the last piece with the tag, or the root. These hold for every rule of the node; a
-   * rule's own `must` adds to them. That no piece may overlap another is always checked and
-   * is not written here.
+   * the polylines on the `avoid` pin; both this and the regions hold through all of a moving
+   * piece's way; { rule: "minDistance", tag, distance } from every piece with the tag,
+   * origin to origin; { rule: "maxRun", tag, metres } of structure since the last piece with
+   * the tag, or the root. These hold for every rule of the node; a rule's own `must` adds to
+   * them. That no piece may overlap another is always checked and is not written here.
    *
    * @defaultValue `[]`
    */
@@ -5761,13 +5763,17 @@ export interface RigLinkParams {
    * `radius` is in metres (default 0.02). `slope` [least, most] is degrees from level, and
    * `facing` the most degrees between the line and each socket's own out. `perPiece` and
    * `max` cap the links on one piece and in all; `sameRun` false refuses two ends on one
-   * straight stretch, `sameBody` false two on one body. `pick` tries the "nearest" pair
-   * first (default), the "farthest", or in "random" order; `tries` (default 16) is how many
-   * pairs a place may try. `chance` (0 to 1, or a field) is how likely a link starts from a
-   * place at all; `must` adds conditions; `name` is what rejects call it. Rules run in turn,
-   * each seeing the links of the ones before. Example, cables slung between the undersides
-   * of trusses: [{ "from": { "tag": "under" }, "at": { "every": 1 }, "distance": [2, 8],
-   * "slack": [0.05, 0.2], "sameRun": false, "perPiece": 1 }]. At least one rule is required.
+   * straight stretch, `sameBody` false two on one moving body. A brace or a closure needs
+   * both its ends on one body; a cable may run between two, and must then be long enough for
+   * the farthest apart they can get, or it is refused as "stretch". `sweep: true` keeps the
+   * room for every way such a cable can hang, and not only for how it hangs at rest. `pick`
+   * tries the "nearest" pair first (default), the "farthest", or in "random" order; `tries`
+   * (default 16) is how many pairs a place may try. `chance` (0 to 1, or a field) is how
+   * likely a link starts from a place at all; `must` adds conditions; `name` is what rejects
+   * call it. Rules run in turn, each seeing the links of the ones before. Example, cables
+   * slung between the undersides of trusses: [{ "from": { "tag": "under" }, "at": { "every":
+   * 1 }, "distance": [2, 8], "slack": [0.05, 0.2], "sameRun": false, "perPiece": 1 }]. At
+   * least one rule is required.
    *
    * @defaultValue `[]`
    */

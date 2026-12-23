@@ -9,6 +9,7 @@ import { linkCurve } from "./catenary.js";
 import type { Kit, Vec3 } from "./kit.js";
 import type { RigLinkRule } from "./linkRules.js";
 import {
+  bodyCloud,
   type Link,
   type LinkResult,
   PIPES,
@@ -456,7 +457,7 @@ describe("rules", () => {
       body.setTuple(1, [0, one]);
       return geo;
     };
-    const count = async (rule: Partial<RigLinkRule>, one: number): Promise<number> => linksOf(await link({ kit: BALLS, rules: [{ ...ACROSS, distance: [1, 3], ...rule }] }, rig(one)), BALLS).length;
+    const count = async (rule: Partial<RigLinkRule>, one: number): Promise<number> => linksOf(await link({ kit: BALLS, rules: [{ ...ACROSS, distance: [1, 3], ...rule }] }, { rig: rig(one), bodies: one === 0 ? undefined : bodyCloud([[0, one]]) }), BALLS).length;
     expect(await count({}, 0)).toBe(1);
     expect(await count({ sameBody: false }, 0)).toBe(0);
     expect(await count({ sameBody: false }, 7)).toBe(1);
@@ -612,7 +613,7 @@ describe("volumes", () => {
       b.setTuple(0, body);
       b.setTuple(1, body);
     }
-    return link({ kit: BALLS, rules: [{ ...ACROSS, distance: [1, 5], slack: 0.001 }], claims }, { rig, volumes: volumeCloud([volume]) });
+    return link({ kit: BALLS, rules: [{ ...ACROSS, distance: [1, 5], slack: 0.001 }], claims }, { rig, bodies: body && bodyCloud([body]), volumes: volumeCloud([volume]) });
   };
   const box = { at: [2, 0, 0], size: [1, 1, 1] } as const;
   const hit = (r: LinkResult): string => Array.from({ length: r.rejects.pointCount }, (_, i) => r.rejects.attrs.point.require("hitKind").getString(i)).join("");

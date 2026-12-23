@@ -83,6 +83,8 @@ export type RigRule = {
   readonly must?: readonly RigMust[];
   /** Whether its pieces' clearances may overlap other clearances. Default false. */
   readonly shareClearance?: boolean;
+  /** False: what it places on a moving body is kept clear at rest only, and may meet things as it moves. Default true. */
+  readonly sweep?: boolean;
 };
 
 /** A budget over the whole rig, counted as pieces are placed. */
@@ -130,6 +132,7 @@ export interface CompiledRule {
   readonly retreat: number;
   readonly best: boolean;
   readonly shareClearance: boolean;
+  readonly sweeps: boolean;
   readonly chance: number | Field;
   /** Candidate columns: one per (option, turn), the `else` last. */
   readonly candType: Int32Array;
@@ -346,7 +349,7 @@ export class Reader {
   }
 }
 
-const RULE_KEYS = ["name", "from", "place", "else", "at", "chance", "priority", "maxDepth", "retreat", "pick", "must", "shareClearance"];
+const RULE_KEYS = ["name", "from", "place", "else", "at", "chance", "priority", "maxDepth", "retreat", "pick", "must", "shareClearance", "sweep"];
 
 /** Check and flatten a node's rules. `kit` is the node's own, which its `place` names are read in. */
 export function compileRules(
@@ -382,7 +385,9 @@ export function compileRules(
     const retreat = o.retreat === undefined ? 0 : read.whole(o.retreat, `${where}.retreat`, 0, 4096);
     if (!grows && retreat > 0) throw read.fail(`${where}.retreat`, "has nothing to undo: this node places one generation. Use rigGrow, or leave the socket open");
     if (o.pick !== undefined && o.pick !== "weighted" && o.pick !== "best") throw read.fail(`${where}.pick`, `must be "weighted" or "best", got ${JSON.stringify(o.pick)}`);
-    if (o.shareClearance !== undefined && typeof o.shareClearance !== "boolean") throw read.fail(`${where}.shareClearance`, "must be true or false");
+    for (const key of ["shareClearance", "sweep"]) {
+      if (o[key] !== undefined && typeof o[key] !== "boolean") throw read.fail(`${where}.${key}`, "must be true or false");
+    }
     if (o.name !== undefined && typeof o.name !== "string") throw read.fail(`${where}.name`, "must be a string");
     const must = [...sharedMust, ...read.musts(o.must, `${where}.must`)];
     // Cheapest first; a refusal is a refusal whichever test gives it.
@@ -401,6 +406,7 @@ export function compileRules(
       retreat,
       best: o.pick === "best",
       shareClearance: o.shareClearance === true,
+      sweeps: o.sweep !== false,
       chance: o.chance === undefined ? 1 : read.numeric(o.chance, `${where}.chance`, 0, 1),
       candType: Int32Array.from(cands, (c) => c.type),
       candSocket: Int32Array.from(cands, (c) => c.socket),

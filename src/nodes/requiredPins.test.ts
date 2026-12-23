@@ -29,6 +29,7 @@ import { cook } from "../graph/execute.js";
 import { Graph } from "../graph/graph.js";
 import type { NodeDef, PinDef } from "../graph/node.js";
 import { subgraphNode } from "../graph/subgraph.js";
+import { staticBodies } from "../rig/columns.js";
 import { dataInput } from "../runtime/dataInput.js";
 import { forEachNode } from "./forEach.js";
 import { attributeReduce, getNodeType, listNodeTypes, mergePoints, transformPoints } from "./index.js";
@@ -55,6 +56,8 @@ function trivialCloud(half = 0): DataCollection {
 
 function feedFor(pin: PinDef, type?: string): DataCollection {
   if (pin.kind === "value") return [makeValueItem(1)];
+  // Not any cloud will do: a rig's bodies carry their joints.
+  if (pin.name === "bodies") return [makeGeometryItem(staticBodies())];
   return trivialCloud(type === "rigReserve" && pin.name === "in" ? 0.1 : 0);
 }
 

@@ -1,10 +1,13 @@
 /**
- * The graph: seven passes over one rig.
+ * The graph: eight passes over one rig.
  *
- *   feet and screen -> view -> towers -> trusses -> branches -> wires -> lamps -> cables
+ *   feet and screen -> view -> towers -> trusses -> branches -> wires -> swings -> lamps -> cables
  *
  * `view` reserves the room round the screen, so nothing grows in front of it;
  * the wires that lift the screen claim that room back.
+ *
+ * `swings` hangs bars on joints. Each is kept clear of everything through all
+ * of its swing, and the lamps and cables that come after keep out of its way.
  *
  * Each pass takes the rig the last one made and returns a bigger one, and
  * sees everything already standing. That is why a lamp never ends up inside
@@ -35,10 +38,10 @@ import {
 import { type RigLinkMust, type RigRule, rigAttach, rigGrow, rigLink, rigReserve } from "pcg-ts/rig";
 import { KIT, SCREEN } from "./kit.js";
 
-export const PASSES = ["view", "towers", "trusses", "branches", "wires", "lamps", "cables"] as const;
-export const OUTPUTS = { instances: "instances", wires: "wires", cables: "cables" } as const;
-/** The columns each lamp hands the page: the row it is in, and its place along it. */
-export const CHANNELS = { group: "group", groupIndex: "groupIndex" } as const;
+export const PASSES = ["view", "towers", "trusses", "branches", "wires", "swings", "lamps", "cables"] as const;
+export const OUTPUTS = { instances: "instances", wires: "wires", rig: "rig", bodies: "bodies" } as const;
+/** The columns the page reads: which body each piece moves with, and for a lamp the row it is in and its place along it. */
+export const CHANNELS = { body: "bodyIndex", group: "group", groupIndex: "groupIndex" } as const;
 
 export interface RigOptions {
   readonly seed: number;
@@ -48,6 +51,8 @@ export interface RigOptions {
   readonly lampEvery: number;
   /** Chance that a side of a truss has a branch. */
   readonly branches: number;
+  /** Chance that a bar swings under a section of truss. */
+  readonly swings: number;
   /** Chance that a place on the side of a truss has a cable. */
   readonly cables: number;
   /** Half the clear width round the camera's path, in metres; 0 lets the rig grow across it. */
@@ -207,6 +212,29 @@ export function buildRigGraph(o: RigOptions): Graph {
     "branches",
   );
 
+  // A bracket, a pole and a bar, or none of the three: each rule takes back
+  // the ones before it when it cannot place its own.
+  const swings = g.add(
+    rigGrow,
+    {
+      kit: KIT,
+      rules: [
+        {
+          name: "bracket",
+          from: { socket: "under", pass: ["trusses", "branches"] },
+          at: { random: 1 },
+          chance: o.swings,
+          place: [{ piece: "bracket", socket: "hang" }],
+        },
+        { name: "pole", from: { tag: "pin" }, place: [{ piece: "pole", socket: "top" }], retreat: 1 },
+        { name: "bar", from: { tag: "turn" }, place: [{ piece: "bar", socket: "mount" }], retreat: 2 },
+      ],
+      must: [hall(2.4), ...clear],
+      pass: "swings",
+    },
+    "swings",
+  );
+
   const lamps = g.add(
     rigAttach,
     {
@@ -261,6 +289,21 @@ export function buildRigGraph(o: RigOptions): Graph {
       kit: KIT,
       rules: [
         {
+          // To every bar that swings, from something that does not swing with it. The
+          // slack is what the bar takes up as it goes: one too short for that is refused.
+          name: "feed",
+          from: { piece: "bar", socket: ["front", "back"] },
+          at: { every: 0.6 },
+          to: { socket: ["front", "back"], pieceTag: "truss" },
+          distance: [1.2, 6],
+          slack: [0.2, 0.5],
+          radius: 0.02,
+          sameBody: false,
+          perPiece: 2,
+          pick: "random",
+          chance: Math.min(1, o.cables * 4),
+        },
+        {
           name: "slung",
           from: { socket: ["front", "back"], pieceTag: "truss" },
           at: { every: 0.6 },
@@ -281,12 +324,12 @@ export function buildRigGraph(o: RigOptions): Graph {
 
   const spawn = g.add(
     spawnInstances,
-    { assetAttr: "pieceType", instanceAttrs: [CHANNELS.group, CHANNELS.groupIndex] },
+    { assetAttr: "pieceType", instanceAttrs: [CHANNELS.body, CHANNELS.group, CHANNELS.groupIndex] },
     "spawn",
   );
   g.connect(roots, "out", view, "rig");
   let last: typeof towers = view as unknown as typeof towers;
-  for (const next of [towers, trusses, branches, wires, lamps, cables]) {
+  for (const next of [towers, trusses, branches, wires, swings, lamps, cables]) {
     // A rig travels on three pins: its pieces and links, its bodies, and the room it reserved.
     g.connect(last, "rig", next, "rig");
     g.connect(last, "bodies", next, "bodies");
@@ -296,10 +339,12 @@ export function buildRigGraph(o: RigOptions): Graph {
   }
   g.connect(last, "rig", spawn, "in");
   g.output(spawn, "instances", OUTPUTS.instances);
-  for (const [pass, name] of [[wires, OUTPUTS.wires], [cables, OUTPUTS.cables]] as const) {
-    const skin = g.add(sweepProfile, { profile: "circle", sides: 6, radius: attribute("radius", 1) }, `${name}Skin`);
-    g.connect(pass, "curves", skin, "in");
-    g.output(skin, "out", name);
-  }
+  // The rig itself, for the page to move: cables hang from what swings, so the page bends them.
+  g.output(last, "rig", OUTPUTS.rig);
+  g.output(last, "bodies", OUTPUTS.bodies);
+  // The wires hold still, and can be finished here.
+  const skin = g.add(sweepProfile, { profile: "circle", sides: 6, radius: attribute("radius", 1) }, "wireSkin");
+  g.connect(wires, "curves", skin, "in");
+  g.output(skin, "out", OUTPUTS.wires);
   return g;
 }

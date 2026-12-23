@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { type Kit, type Vec3 } from "./kit.js";
 import type { RigRule } from "./rules.js";
 import {
+  bodyCloud,
   type Piece,
   PIPES,
   PIPE_RULES,
@@ -126,7 +127,7 @@ describe("the conflict table", () => {
     if (other.body !== undefined) rig.attrs.point.add("body", "u32", 2, [...other.body]);
     return attach(
       { kit, claims, rules: [{ name: "it", from: { tag: "side" }, place: [{ piece, socket: "m" }], shareClearance: share }] },
-      { rig, volumes },
+      { rig, bodies: other.body && bodyCloud([other.body]), volumes },
     );
   };
   const cases: [string, Parameters<typeof put>, boolean, string?][] = [

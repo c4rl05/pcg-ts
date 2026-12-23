@@ -134,6 +134,24 @@ export function volumeCloud(list: readonly VolumeBox[]): Geometry {
   return geo;
 }
 
+/** A `bodies` input: the one that never moves, then one hinge a given id, each on the one before it when `chain` is set. */
+export function bodyCloud(ids: readonly (readonly [number, number])[], min = 0, max = 0, chain = false): Geometry {
+  const geo = createPointCloud(ids.length + 1);
+  const pts = geo.attrs.point;
+  const id = pts.add("body", "u32", 2, [0, 0]);
+  const parent = pts.add("parentBody", "u32", 2, [0, 0]);
+  const type = pts.add("jointType", "string", 1, "fixed");
+  pts.add("jointTag", "string", 1, "");
+  pts.add("jointAxis", "f32", 3, [0, 0, 1]);
+  for (const [name, v] of [["jointMin", min], ["jointMax", max], ["jointSwing", 0], ["jointKeepOut", 0]] as const) pts.add(name, "f32", 1, v);
+  ids.forEach((b, i) => {
+    id.setTuple(i + 1, [...b]);
+    type.setString(i + 1, "hinge");
+    if (chain && i > 0) parent.setTuple(i + 1, [...ids[i - 1]]);
+  });
+  return geo;
+}
+
 export const path = (...points: Vec3[]): Geometry => createPolyline(points.flat());
 
 /** The same points in another order. Point `i` of the result is point `order[i]` of the input. */

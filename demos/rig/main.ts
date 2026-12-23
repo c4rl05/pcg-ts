@@ -7,6 +7,10 @@
  * a truss or tests for one: the way through is there because the rig was
  * grown round it.
  *
+ * THE CLOCK IS THE HOST'S TOO. Some bars hang on joints. The graph has no
+ * time in it: it kept room for the whole of every swing, and the page moves
+ * the joints within the limits it was given (`moving.ts`), testing nothing.
+ *
  * The lamps show what the columns are for. Each lamp carries the row it is
  * in (`group`) and its place along that row (`groupIndex`), and the shader
  * makes the colour from the first and the chase from the second. The graph
@@ -24,6 +28,7 @@ import {
   Fog,
   GLSL3,
   HemisphereLight,
+  type IUniform,
   type InstancedMesh,
   Mesh,
   MeshBasicMaterial,
@@ -44,6 +49,7 @@ import { createOverlay } from "../../shared/overlay.js";
 import { makeRecooker } from "../../shared/recook.js";
 import { attachWordmark } from "../../shared/wordmark.js";
 import { CHANNELS, OUTPUTS, PASSES, type RigOptions, buildRigGraph, flightPath } from "./graph.js";
+import { BODY_GLSL, Moving, bodies, hanging, riding, ridingDepth } from "./moving.js";
 import { beamGeometry, lensGeometry, pieceGeometries, screenGeometry } from "./pieces.js";
 
 const query = new URLSearchParams(location.search);
@@ -54,6 +60,8 @@ const state = {
   lampEvery: 0.85,
   branches: 0.12,
   cables: 0.16,
+  swings: 0.3,
+  swing: 1,
   clear: 1.1,
   fly: query.has("fly"),
   showPath: false,
@@ -125,11 +133,12 @@ function drawPath(): void {
 // Materials.
 // ------------------------------------------------------------------ //
 
-const aluminium = new MeshStandardMaterial({ color: 0xc3c8cf, roughness: 0.42, metalness: 0.35 });
-const casing = new MeshStandardMaterial({ color: 0x62666e, roughness: 0.5, metalness: 0.25 });
+const aluminium = riding(new MeshStandardMaterial({ color: 0xc3c8cf, roughness: 0.42, metalness: 0.35 }));
+const casing = riding(new MeshStandardMaterial({ color: 0x62666e, roughness: 0.5, metalness: 0.25 }));
 
 /** Colour by row, brightness by place in the row and time: both lamp shaders share it. */
 const LAMP_GLSL = /* glsl */ `
+  ${BODY_GLSL}
   in int ${CHANNELS.group};
   in int ${CHANNELS.groupIndex};
   uniform float uTime;
@@ -144,7 +153,7 @@ const LAMP_GLSL = /* glsl */ `
     return 0.25 + 0.75 * pow(0.5 + 0.5 * sin(uTime * 2.2 - phase), 2.0);
   }`;
 
-const lampUniforms = (): Record<string, { value: number }> => ({ uTime: { value: 0 } });
+const lampUniforms = (): Record<string, IUniform> => ({ uTime: { value: 0 }, uBodies: bodies });
 
 const lensMaterial = new ShaderMaterial({
   glslVersion: GLSL3,
@@ -153,7 +162,7 @@ const lensMaterial = new ShaderMaterial({
     out vec3 vColour;
     void main() {
       vColour = mix(lampColour(), vec3(1.0), 0.45) * (0.35 + 1.4 * lampLevel());
-      gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * modelViewMatrix * bodyMatrix() * instanceMatrix * vec4(position, 1.0);
     }`,
   fragmentShader: `in vec3 vColour; layout(location = 0) out vec4 frag; void main() { frag = vec4(min(vColour, 1.0), 1.0); }`,
 });
@@ -176,8 +185,9 @@ const beamMaterial = new ShaderMaterial({
       vec3 p = vec3(0.565 + position.x * LENGTH, position.yz * SPREAD);
       vAlong = position.x;
       vColour = lampColour() * lampLevel();
-      vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
-      vNormalView = mat3(modelViewMatrix) * mat3(instanceMatrix) * vec3(-0.12, normalize(position.yz));
+      mat4 moved = bodyMatrix() * instanceMatrix;
+      vec4 mv = modelViewMatrix * moved * vec4(p, 1.0);
+      vNormalView = mat3(modelViewMatrix) * mat3(moved) * vec3(-0.12, normalize(position.yz));
       vView = mv.xyz;
       gl_Position = projectionMatrix * mv;
     }`,
@@ -215,7 +225,7 @@ const screenMaterial = new ShaderMaterial({
       frag = vec4(colour * (0.75 + 0.25 * smoothstep(0.5, 0.3, length(dot2))), 1.0);
     }`,
 });
-const cableMaterial = new MeshStandardMaterial({ color: 0x15171b, roughness: 0.65, metalness: 0.05 });
+const cableMaterial = hanging(new MeshStandardMaterial({ color: 0x15171b, roughness: 0.65, metalness: 0.05 }));
 const wireMaterial = new MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.35, metalness: 0.6 });
 
 const assets: Record<string, InstancedAsset> = {};
@@ -230,11 +240,14 @@ const beam = beamGeometry();
 // The build.
 // ------------------------------------------------------------------ //
 
+/** Seconds the page has played for, from `?t=`. The graph never sees it. */
+let clock = Number(query.get("t") ?? 0);
 let meshes: InstancedMesh[] = [];
 let lit: ShaderMaterial[] = [];
 let beams: InstancedMesh[] = [];
-/** Wires and cables: the graph hands these back as finished tubes. */
-let links: Mesh[] = [];
+/** The wires, which the graph hands back as finished tubes. */
+let wires: Mesh | undefined;
+let moving: Moving | undefined;
 
 function clearRig(): void {
   for (const mesh of meshes) {
@@ -243,37 +256,51 @@ function clearRig(): void {
     if (ownsMaterial(mesh)) for (const m of materialListOf(mesh.material)) m.dispose();
     if (ownsGeometry(mesh)) mesh.geometry.dispose();
   }
-  for (const mesh of links) {
-    scene.remove(mesh);
-    mesh.geometry.dispose();
+  if (wires !== undefined) {
+    scene.remove(wires);
+    wires.geometry.dispose();
+    wires = undefined;
   }
-  links = [];
+  if (moving !== undefined) {
+    scene.remove(moving.cables);
+    moving.dispose();
+    moving = undefined;
+  }
   meshes = [];
   lit = [];
   beams = [];
 }
 
-function draw(batches: readonly InstanceBatch[], tubes: readonly (readonly [Geometry, MeshStandardMaterial])[]): void {
+function draw(batches: readonly InstanceBatch[], wireTubes: Geometry, rig: Geometry, bodyCloud: Geometry): void {
   clearRig();
-  const solid = toInstancedMeshes(batches, assets);
+  moving = new Moving(rig, bodyCloud, cableMaterial);
+  moving.pose(clock, state.swing);
+  const solid = toInstancedMeshes(batches, assets, {
+    requireChannels: [CHANNELS.body],
+    // Shared, not cloned: a clone would leave the shader patch behind.
+    materialFor: (batch) => assets[batch.assetId]!.material,
+  });
   for (const mesh of solid) {
+    mesh.customDepthMaterial = ridingDepth;
+    // Its bounds are those of the rig at rest.
+    mesh.frustumCulled = false;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
   }
   const heads = batches.filter((b) => b.assetId === "head");
-  const channels = { requireChannels: [CHANNELS.group, CHANNELS.groupIndex] };
-  const lenses = toInstancedMeshes(heads, { head: { geometry: lens, material: lensMaterial } }, channels);
-  beams = toInstancedMeshes(heads, { head: { geometry: beam, material: beamMaterial } }, channels);
-  for (const mesh of beams) {
-    mesh.visible = state.beams;
-    // Culled by the unit cone, a beam would go out while it still crosses the frame.
-    mesh.frustumCulled = false;
-  }
+  // Shared for a second reason: a clone would copy the bodies' texture, and stay where it was.
+  const lamp = (material: ShaderMaterial) => ({ requireChannels: [CHANNELS.body, CHANNELS.group, CHANNELS.groupIndex], materialFor: () => material });
+  const lenses = toInstancedMeshes(heads, { head: { geometry: lens, material: lensMaterial } }, lamp(lensMaterial));
+  beams = toInstancedMeshes(heads, { head: { geometry: beam, material: beamMaterial } }, lamp(beamMaterial));
+  for (const mesh of beams) mesh.visible = state.beams;
+  // Culled by the unit cone, a beam would go out while it still crosses the frame.
+  for (const mesh of [...lenses, ...beams]) mesh.frustumCulled = false;
   const screens = toInstancedMeshes(batches.filter((b) => b.assetId === "screen"), { screen: { geometry: faces, material: screenMaterial } });
-  links = tubes.filter(([geo]) => geo.primitiveCount > 0).map(([geo, material]) => new Mesh(toBufferGeometry(geo), material));
-  for (const mesh of links) {
+  if (wireTubes.primitiveCount > 0) wires = new Mesh(toBufferGeometry(wireTubes), wireMaterial);
+  for (const mesh of [wires, moving.cables]) {
+    if (mesh === undefined) continue;
+    // Thinner than the shadow map can tell from their own shadow, so they cast and do not catch.
     mesh.castShadow = true;
-    mesh.receiveShadow = true;
     scene.add(mesh);
   }
   meshes = [...solid, ...lenses, ...beams, ...screens];
@@ -296,17 +323,17 @@ function geometryOf(graphOut: Awaited<ReturnType<typeof cook>>, name: string): G
 const overlay = createOverlay({
   title: "Rig",
   info:
-    "Trusses, branches, lamps and cables, added one at a time in seven passes. Each is tested against " +
+    "Trusses, branches, lamps and cables, added one at a time in eight passes. Each is tested against " +
     "everything already standing, a cable along the whole curve it hangs in, and nothing may enter the " +
-    "camera's path: tick Fly to go down it.",
+    "camera's path: tick Fly to go down it. The bars that swing were given room for the whole of their swing, " +
+    "and their cables the slack.",
 });
 
-/** How many cables a mesh of them holds: the ids on its triangles, each once. */
-function cablesOf(mesh: Geometry): number {
-  const id = mesh.attrs.primitive.get("linkId")?.data;
-  const seen = new Set<string>();
-  if (id !== undefined) for (let i = 0; i < mesh.primitiveCount; i++) seen.add(`${id[i * 2]},${id[i * 2 + 1]}`);
-  return seen.size;
+/** `?cam=x,y,z,tx,ty,tz`: where to look from, and at what. */
+const pose = query.get("cam")?.split(",").map(Number);
+if (pose?.length === 6 && pose.every(Number.isFinite)) {
+  camera.position.set(pose[0]!, pose[1]!, pose[2]!);
+  controls.target.set(pose[3]!, pose[4]!, pose[5]!);
 }
 
 let graphPanel: GraphPanelHandle | undefined;
@@ -314,22 +341,23 @@ let graph: Graph | undefined;
 let builtFor = "";
 
 const recook = makeRecooker(async () => {
-  const { seed, trusses, lampEvery, branches, cables, clear } = state;
-  const options: RigOptions = { seed, trusses, lampEvery, branches, cables, clear };
+  const { seed, trusses, lampEvery, branches, cables, swings, clear } = state;
+  const options: RigOptions = { seed, trusses, lampEvery, branches, cables, swings, clear };
   const key = JSON.stringify(options);
   if (graph === undefined || builtFor !== key) graph = buildRigGraph(options);
   builtFor = key;
   const times = new Map<string, number>();
   const out = await cook(graph, { onNodeDone: (n) => times.set(n.id, n.elapsedMs) });
   const batches = batchesOf(out);
-  draw(batches, [[geometryOf(out, OUTPUTS.wires), wireMaterial], [geometryOf(out, OUTPUTS.cables), cableMaterial]]);
+  draw(batches, geometryOf(out, OUTPUTS.wires), geometryOf(out, OUTPUTS.rig), geometryOf(out, OUTPUTS.bodies));
   drawPath();
   const count = (id: string): number => batches.filter((b) => b.assetId === id).reduce((n, b) => n + b.count, 0);
   const lamps = count("head");
   const all = batches.reduce((n, b) => n + b.count, 0);
   statTruss((all - lamps - count("screen")).toLocaleString());
   statLamps(lamps.toLocaleString());
-  statCables(cablesOf(geometryOf(out, OUTPUTS.cables)).toLocaleString());
+  statSwings(count("bar").toLocaleString());
+  statCables((moving?.cableCount ?? 0).toLocaleString());
   let total = 0;
   for (const pass of PASSES) total += times.get(pass) ?? 0;
   statSolve(`${total.toFixed(1)} ms`);
@@ -351,6 +379,10 @@ overlay.addSlider("Branches", { min: 0, max: 0.5, step: 0.01, value: state.branc
   state.branches = v;
   recook();
 });
+overlay.addSlider("Swinging bars", { min: 0, max: 1, step: 0.05, value: state.swings }, (v) => {
+  state.swings = v;
+  recook();
+});
 overlay.addSlider("Lamp every", { min: 0.55, max: 3, step: 0.05, value: state.lampEvery }, (v) => {
   state.lampEvery = v;
   recook();
@@ -362,6 +394,10 @@ overlay.addSlider("Cables", { min: 0, max: 1, step: 0.01, value: state.cables },
 overlay.addSlider("Path radius", { min: 0, max: 2.5, step: 0.1, value: state.clear }, (v) => {
   state.clear = v;
   recook();
+});
+overlay.addSlider("Swing", { min: 0, max: 1, step: 0.05, value: state.swing }, (v) => {
+  // The rig is not cooked again: it already has the room.
+  state.swing = v;
 });
 overlay.addCheckbox("Fly", state.fly, (on) => {
   state.fly = on;
@@ -384,8 +420,9 @@ overlay.addCheckbox("Beams", state.beams, (on) => {
 const statFps = overlay.addStat("FPS");
 const statTruss = overlay.addStat("Truss pieces");
 const statLamps = overlay.addStat("Lamps");
+const statSwings = overlay.addStat("Swinging bars");
 const statCables = overlay.addStat("Cables");
-const statSolve = overlay.addStat("Solve, seven passes");
+const statSolve = overlay.addStat("Solve, eight passes");
 const graphSlot = overlay.addSlot();
 attachWordmark();
 
@@ -403,7 +440,6 @@ const tickFps = createFpsMeter(statFps);
 const still = query.has("still");
 /** Where along the path `?fly&u=` starts, 0 to 1. */
 let u = Number(query.get("u") ?? 0) % 1;
-let clock = 0;
 let last = performance.now();
 const ahead = new Vector3();
 controls.enabled = !state.fly;
@@ -414,6 +450,7 @@ renderer.setAnimationLoop(() => {
   last = now;
   if (!still) clock += dt;
   for (const m of lit) m.uniforms.uTime!.value = clock;
+  moving?.pose(clock, state.swing);
   if (state.fly) {
     // 5 metres a second, whatever the path's length.
     if (!still) u = (u + (dt * 5) / flight.getLength()) % 1;

@@ -12,6 +12,7 @@ import { ensureStandardNodesRegistered } from "../nodes/registerAll.js";
 ensureStandardNodesRegistered();
 
 export {
+  type Joint,
   type Kit,
   type KitBox,
   type KitRef,
@@ -28,6 +29,7 @@ export type { RailPlaces, RigLimit, RigMust, RigOption, RigRule, RigSelector, Ru
 export type { RigLinkMust, RigLinkRule } from "./linkRules.js";
 export type { RigReserveRule } from "./reserve.js";
 export { linkCurve } from "./catenary.js";
+export { type RigJointType, RigMotion, type RigMotionLinks } from "./motion.js";
 export {
   type RigAttachParams,
   type RigGrowParams,

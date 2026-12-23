@@ -3957,6 +3957,9 @@ library's cook workers import it already.
 - `rigLink` runs cables and braces between pieces that already stand.
 - `rigReserve` keeps room free: boxes that the passes after it stay out of.
 
+A joint in the kit lets what hangs from it swing, slide or turn after the cook
+(see [Moving parts](#moving-parts)).
+
 This graph starts from one truss section placed by hand, grows a truss that
 stays within 6 m of the origin, and hangs a lamp under each section that lies
 level with its lower side down:
@@ -4066,7 +4069,8 @@ Two pieces that join may touch but not enter each other. If they should, as a
 spigot enters a tube, give the sockets a `contact` depth in metres. The depths
 of the two sockets add up.
 
-`stretch`, `joint`, `size` and `kind: "face"` are refused as not supported yet.
+A socket's `joint` lets what joins there move, see [Moving parts](#moving-parts).
+`stretch`, `size` and `kind: "face"` are refused as not supported yet.
 
 ### Where the kit lives
 
@@ -4088,7 +4092,9 @@ Registering the same content twice is fine. Other content under a name already
 taken is refused. A worker has its own registry, so a kit cited by name has to
 be registered there too, from a worker module of yours (see
 [Custom nodes in workers](#custom-nodes-in-workers)). A kit written in the
-graph needs none of that.
+graph needs none of that, as long as every rig node carries the same one: a node
+that meets pieces of another kit on its rig looks that kit up by name, so it has
+to be registered.
 
 ### Placing the first pieces, and drawing the result
 
@@ -4098,7 +4104,8 @@ with a string `pieceType` and no `pieceId` is a piece placed by hand: `P` and
 
 The output has a point per piece with its pose, `pieceType`, `parentId`,
 `parentSocket`, `depth` (joins from the root), `along` (metres from the root),
-`pass`, and `group` with `groupIndex`, which number the pieces of a row.
+`pass`, `bodyIndex` (which moving part it belongs to, 0 for none), and `group`
+with `groupIndex`, which number the pieces of a row.
 `spawnInstances` with `assetAttr: "pieceType"` draws it.
 
 ### Rules
@@ -4119,6 +4126,7 @@ first rule that matches a socket has it; later ones are not tried.
 | `pick` | `"weighted"` (default), or `"best"` for the heaviest that fits. |
 | `must` | conditions, below. |
 | `shareClearance` | `true` lets these pieces' clearances overlap other clearances. |
+| `sweep` | `false` keeps these pieces clear of things at rest only, not over the way a joint can move them. |
 | `name` | what `rejects` calls the rule. |
 
 `weight` and `chance` also take a field in its JSON form, read at the open
@@ -4192,7 +4200,7 @@ There are three kinds:
   later pass offers either of them a piece.
 
 A link keeps clear of every solid, clearance, reserved box and other link,
-tested along the curve it hangs in. It may touch the two pieces it is tied to
+tested along the curve it hangs in at rest. It may touch the two pieces it is tied to
 but not enter them. The passes after it keep clear of the link in turn, so put
 `rigLink` before `rigAttach` if the lamps should make way for the cables, and
 after it if the cables should find their way between the lamps.
@@ -4210,7 +4218,8 @@ after it if the cables should find their way between the lamps.
 | `slope` | `[least, most]` degrees between that line and level: `[50, 90]` for a wire that lifts something. |
 | `perPiece`, `max` | the most links of this rule on one piece, and in all. |
 | `sameRun` | `false` refuses two ends on one straight stretch of pieces. |
-| `sameBody` | `false` refuses two ends on one body. Every piece is on the same body until moving joints are supported, so leave it out for now. |
+| `sameBody` | `false` refuses two ends on one body. Not for a brace or a closure, whose ends are always on one body. |
+| `sweep` | cables: `true` keeps free all the room the cable can hang in as its ends move. The default, `false`, keeps it clear where it hangs at rest. |
 | `pick` | which end to try first: `"nearest"` (default), `"farthest"` or `"random"`. |
 | `tries` | how many ends one place may try, 16 by default. |
 | `chance` | 0 to 1, or a field: how likely a link starts from a place at all. |
@@ -4231,6 +4240,7 @@ of the two pieces it joins:
 | `linkId` | primitive | two u32 values, the same from one cook to the next, as `pieceId` is |
 | `restLength` | primitive | the length of the cable, in metres |
 | `radius` | primitive | in metres |
+| `sweep` | primitive | whether its rule kept room free for it to move in |
 
 A filter drops every link by default. Set its `topology` to `"keep"`, and the
 links whose two pieces both survive stay. `mergePoints` always drops them.
@@ -4242,14 +4252,18 @@ draw the links, read one of these:
   one polyline each, closures left out. `radius` is on its points as well, so
   `sweepProfile` can take it as a field, as above.
 - `linkCurve(a, b, restLength, points)`, from `pcg-ts/rig`, returns the same
-  curve as a flat `Float32Array`. A host whose pieces move calls it each frame,
-  with each end at `P + rot * anchor`. Draw a brace as a straight line.
+  curve as a flat `Float32Array`, from the two ends, each at
+  `P + rot * anchor`. Draw a brace as a straight line.
+- `RigMotion`, also from `pcg-ts/rig`, keeps the ends and the shape of every
+  link up to date while the rig moves (see [Moving parts](#moving-parts)).
 
 ### Reserving room
 
 `rigReserve` passes the rig through unchanged and adds boxes to `volumes`. A
 later pass puts no solid and no link in them. Clearances may enter one, and what
-stands there already is left as it is. The boxes come from two places:
+stands there already is left as it is. The boxes are read at rest only: nothing
+is refused for moving into one, and a box fixed to a piece that moves stays
+where the piece rests. The boxes come from two places:
 
 - Each point on the `in` pin reserves its own `boundsMin` and `boundsMax`,
   turned and scaled as the point is: a stage, a doorway.
@@ -4272,18 +4286,246 @@ or the rule's own. A pass that names the tag in `claims` may build in those
 boxes: reserve the view of a screen, and let only the wires that hold the screen
 claim it.
 
+### Moving parts
+
+A rig can move after it is cooked. The kit says where and how far, the solver
+keeps the room free, and the host sets the angles each frame. Nothing is cooked
+again to move it.
+
+A socket with a `joint` lets what joins there move. Either of the two sockets of
+a join may have one, but not both. This graph hangs three arms under a beam on
+hinges, a lamp under each arm on a ball, and a cable from each arm to the next:
+
+```json
+{
+  "formatVersion": 1,
+  "seed": 7,
+  "params": [
+    { "name": "kit",
+      "targets": [{ "node": "hang", "param": "kit" }, { "node": "cables", "param": "kit" }],
+      "value": { "name": "pendulum", "pieces": [
+        { "id": "beam", "tags": ["beam"],
+          "solid": [{ "center": [0, 0, 0], "size": [4, 0.3, 0.3] }],
+          "sockets": [
+            { "id": "under", "kind": "rail", "tag": "chord", "length": 3, "spacing": 0.8,
+              "frame": { "at": [-1.5, -0.15, 0], "out": [0, -1, 0], "up": [0, 0, 1] },
+              "joint": { "type": "hinge", "axis": [1, 0, 0], "min": -20, "max": 20, "keepOut": 0.2 } } ] },
+        { "id": "arm", "tags": ["arm"],
+          "solid": [{ "center": [0, -0.6, 0], "size": [0.1, 1.2, 0.1] }],
+          "sockets": [
+            { "id": "top", "kind": "point", "tag": "top",
+              "frame": { "at": [0, 0, 0], "out": [0, 1, 0], "up": [0, 0, 1] } },
+            { "id": "left", "kind": "point", "tag": "eye",
+              "frame": { "at": [-0.05, -0.9, 0], "out": [-1, 0, 0], "up": [0, 1, 0] } },
+            { "id": "right", "kind": "point", "tag": "eye",
+              "frame": { "at": [0.05, -0.9, 0], "out": [1, 0, 0], "up": [0, 1, 0] } },
+            { "id": "foot", "kind": "point", "tag": "foot",
+              "frame": { "at": [0, -1.2, 0], "out": [0, -1, 0], "up": [0, 0, 1] },
+              "joint": { "type": "ball", "axis": [0, 0, 1], "min": -90, "max": 90, "swing": 10, "keepOut": 0.15 } } ] },
+        { "id": "lamp", "tags": ["lamp"],
+          "solid": [{ "center": [0, -0.15, 0], "size": [0.2, 0.3, 0.2] }],
+          "sockets": [
+            { "id": "top", "kind": "point", "tag": "top",
+              "frame": { "at": [0, 0, 0], "out": [0, 1, 0], "up": [0, 0, 1] } } ] } ] } }
+  ],
+  "nodes": [
+    { "id": "start", "type": "pointList", "params": { "positions": [0, 4, 0] } },
+    { "id": "piece", "type": "setAttribute",
+      "params": { "name": "pieceType", "type": "string", "stringValue": "beam" } },
+    { "id": "hang", "type": "rigGrow",
+      "params": {
+        "rules": [
+          { "from": { "tag": "chord" }, "at": { "count": 3 },
+            "place": [{ "piece": "arm", "socket": "top" }] },
+          { "from": { "tag": "foot" }, "place": [{ "piece": "lamp", "socket": "top" }] } ] } },
+    { "id": "cables", "type": "rigLink",
+      "params": {
+        "rules": [
+          { "from": { "tag": "eye" }, "distance": [0.5, 1.2], "facing": 60, "slack": 0.3,
+            "sameBody": false, "radius": 0.01 } ] } },
+    { "id": "draw", "type": "spawnInstances",
+      "params": { "assetAttr": "pieceType", "instanceAttrs": ["bodyIndex"] } }
+  ],
+  "connections": [
+    { "from": ["start", "out"], "to": ["piece", "in"] },
+    { "from": ["piece", "out"], "to": ["hang", "rig"] },
+    { "from": ["hang", "rig"], "to": ["cables", "rig"] },
+    { "from": ["hang", "bodies"], "to": ["cables", "bodies"] },
+    { "from": ["hang", "volumes"], "to": ["cables", "volumes"] },
+    { "from": ["cables", "rig"], "to": ["draw", "in"] }
+  ],
+  "outputs": [
+    { "id": "cables", "pin": "rig", "name": "rig" },
+    { "id": "cables", "pin": "bodies", "name": "bodies" },
+    { "id": "cables", "pin": "rejects", "name": "rejects" },
+    { "id": "draw", "pin": "instances", "name": "instances" }
+  ]
+}
+```
+
+| Key of `joint` | Meaning |
+| --- | --- |
+| `type` | `"hinge"` turns about the axis, `"slide"` moves along it, `"ball"` twists about it and leans off it any way. |
+| `axis` | in the frame of the socket that has the joint: +X is `up` x `out`, +Y is `up`, +Z is `out`. `[0, 0, 1]` turns the piece about the join. |
+| `min`, `max` | the limits: degrees for a hinge and for a ball's twist, metres for a slide. `min` is 0 or less and `max` 0 or more. Turns go to 180 either way. Required, but for a ball, where both are 0 by default. |
+| `swing` | balls only, and required there: how far the axis may lean, 0 to 180 degrees. |
+| `keepOut` | metres round the pivot in which what moves is not tested against the body it moves on. The default is 0. |
+
+Rest is 0, and it always lies within `[min, max]`. It is the pose the rig is
+built and stored in: `P` and `rot` are where a piece rests. A turn above 0 is
+counter-clockwise seen with the axis pointing at you, and a slide above 0 goes
+along the axis. A ball twists first, then leans.
+
+**Bodies.** A body is a set of pieces with no joint between them, so it moves as
+one. A piece that joins at a joint begins a body, and what grows on it is part
+of that body until the next joint. Bodies hang from bodies. Above, each arm is a
+body on the beam, and each lamp a body on its arm.
+
+The `bodies` output has one point per body, parents before children. Point 0 is
+the body that never moves:
+
+| Attribute | Holds |
+| --- | --- |
+| `P`, `rot` | the pivot and the joint's frame, at rest, in the world |
+| `body`, `parentBody` | two u32 values each: the `pieceId` of the piece that began the body, and the same for the body it hangs from. The body that never moves is 0,0. |
+| `jointType`, `jointTag` | `"hinge"`, `"slide"`, `"ball"`, or `"fixed"` for point 0; and the tag of the socket that has the joint |
+| `jointAxis` | the axis, in the joint's frame |
+| `jointMin`, `jointMax`, `jointSwing`, `jointKeepOut` | as in the kit |
+| `depth` | how many joints lie between it and the body that never moves |
+
+On the rig, each piece has `body`, that id, and `bodyIndex`, the point on
+`bodies`.
+
+**Connect `bodies` from each rig node to the next, as `rig` is, and take both
+from the last one.** Neither filter nor sort it. A node given a rig with moving
+pieces and no `bodies` stops with an error.
+
+**Room to move.** A piece on a moving body is tested over its whole way, through
+every joint above it, and the pieces placed after it keep out of that room.
+
+- What counts is how two things move relative to each other. Two arms on one
+  swinging frame are tested as the frame sees them, and pieces of one body never
+  sweep into each other.
+- A piece that turns at its join usually cuts into what carries it. Give the
+  joint a `keepOut` a little larger than that corner. If nothing hangs from a
+  joint and `rejects` says `sweep`, look there first.
+- The room is made of boxes that hold every position, so it is a little larger
+  than the true one. Under a chain of joints it grows fast: keep the limits
+  narrow. A ball takes the most, so use a hinge where one will do.
+- `"sweep": false` on a rule places its pieces by where they rest. They may then
+  pass through things as they move.
+- `clearOfPath`, `inside` and `outside` hold for all of a piece's way, or at rest
+  with `"sweep": false`. `upright`, `minDistance` and `maxRun` hold at rest.
+
+**Links on what moves.** A brace or a closure is rigid, so both its ends must be
+on one body. A cable may join two bodies, or a body to what stands still.
+
+- Its `restLength` must be at least the greatest distance the joints can put
+  between its ends. A shorter one is refused as `stretch`: raise `slack`, or
+  narrow the joint. In the graph above a `slack` of 0.2 is refused and 0.3 is not.
+- A cable is tested where it hangs at rest: against what is there, and what moves
+  into it. With `"sweep": true` its rule keeps free the room the cable can take up
+  wherever the joints put its ends. That room is not tested against the bodies
+  the cable is tied to, nor against others that hang from the same moving body.
+  `clearOfPath`, `inside` and `outside` then hold for that room too.
+- A brace on a moving body keeps the room it moves through, as a piece does.
+
+**Playing it.** `RigMotion`, from `pcg-ts/rig`, turns joint values into one
+matrix per body. It reads the `bodies` and `rig` outputs of the last rig node.
+To draw with it, name `bodyIndex` in the `instanceAttrs` of `spawnInstances`,
+as above; it arrives as an `Int32Array`.
+
+```ts
+import { firstGeometry } from "pcg-ts";
+import { RigMotion } from "pcg-ts/rig";
+import { toInstancedMeshes } from "pcg-ts/three";
+import { Matrix4 } from "three";
+
+const motion = new RigMotion(firstGeometry(outputs.bodies)!, firstGeometry(outputs.rig));
+const batches = outputs.instances.flatMap((item) => (item.kind === "instances" ? item.batches : []));
+const movers = toInstancedMeshes(batches, assets, { requireChannels: ["bodyIndex"] }).map((mesh) => {
+  scene.add(mesh);
+  mesh.frustumCulled = false; // three works out its bounds once, at rest
+  return { mesh, rest: mesh.instanceMatrix.array.slice(), body: mesh.geometry.getAttribute("bodyIndex").array };
+});
+
+const now = new Matrix4();
+const rest = new Matrix4();
+function frame(seconds: number) {
+  for (let i = 1; i < motion.count; i++) {
+    const wave = Math.sin(seconds + i);
+    motion.set(i, motion.max[i] * wave); // degrees, or metres for a slide
+    if (motion.type[i] === "ball") motion.setSwing(i, motion.swing[i] * wave, 0);
+  }
+  motion.update(); // once, after all of them
+  for (const m of movers) {
+    for (let i = 0; i < m.mesh.count; i++) {
+      now.fromArray(motion.matrices, m.body[i] * 16).multiply(rest.fromArray(m.rest, i * 16));
+      m.mesh.setMatrixAt(i, now);
+    }
+    m.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+```
+
+- `matrices` holds 16 numbers per body, column by column. Each matrix is the
+  change from rest, in the world, with the parents' already in it. So where a
+  piece is now is its body's matrix times its instance matrix, and at rest every
+  matrix is the identity.
+- With many instances, leave the instance matrices alone. Upload `matrices` and
+  let the vertex shader do the product: `body[bodyIndex] * instanceMatrix`, with
+  `bodyIndex` declared as an `int`.
+- Pick joints by `motion.tag[i]`, which is `jointTag`, or by id with
+  `indexOf(hi, lo)`. `min`, `max` and `swing` hold the limits. A body's number
+  can change from one cook to the next. Its id lasts as a `pieceId` does.
+- `set` and `setSwing` clamp to the limits. `setSwing(i, x, y)` leans a ball by
+  the length of (x, y) in degrees, towards that direction; for an axis of
+  `[0, 0, 1]`, x and y are the joint frame's +X and +Y.
+- `at(i, point, out)` gives where a point of body `i` is now, from where it rests
+  in the world.
+
+Joints check nothing while they move. A rig is safe at any values within the
+limits because the room was kept at the cook, and rules with `"sweep": false`,
+cables without `"sweep": true` and reserved boxes are not part of that.
+
+**Cables as they move.** `motion.links` has the cables and braces, `count` of
+them. `ends` holds 6 numbers per link, the two ends in the world, and `shape`
+holds 4. `update()` refills both arrays in place, so a buffer attribute can wrap
+them once. The point a fraction `f` of the way along a link, over the ground, is:
+
+```glsl
+float sh(float x) {
+  return abs(x) < 0.25 ? x * (1.0 + x * x / 6.0 * (1.0 + x * x / 20.0)) : sinh(x);
+}
+
+vec3 linkPoint(vec3 a, vec3 b, vec4 s, float f) {
+  vec3 p = mix(a, b, f);
+  if (s.y != 0.0) {
+    p.y = a.y + s.x * sh(s.y * f) * (s.z * sh(s.y * (f - 1.0)) + s.w * cosh(s.y * (f - 1.0)));
+  }
+  return p;
+}
+```
+
+Keep the `sh`. A cable that is nearly straight has an `s.y` near 0.001, where a
+GPU that works `sinh` out from two exponentials loses millimetres. A brace has a `shape` of zeros and comes
+out straight. `radius`, `kind` and `primitive`, the link's primitive on the rig,
+have one entry per link.
+
 ### Why nothing grew there
 
 Read the `rejects` output. It has one point per refused candidate, at the pose
 it would have had, with its `pieceType`, `parentId`, `parentSocket`, `rule`,
-`wave` and `reason`: `overlap`, `spacing`, the name of the condition, or
-`limit <tag>`. For an overlap, `hitKind` says what it hit (`piece`, `link` or
+`wave` and `reason`: `overlap`, `sweep` (clear at rest, but one of the two would
+move into the other), `spacing`, the name of the condition, or `limit <tag>`.
+For an overlap or a sweep, `hitKind` says what it hit (`piece`, `link` or
 `reserved`), and `hitId` which piece or link. The output is only built when
 something reads it.
 
 `rigLink` has a `rejects` output too, with a point halfway between the two ends
 of each pair it refused. It carries `fromId`, `fromSocket`, `toId`, `toSocket`,
-`distance`, `rule` and `reason`: `overlap`, the name of the condition, `no pair`
+`distance`, `rule` and `reason`: `overlap`, `sweep`, `stretch` (too short for how
+far apart the joints can take its ends), the name of the condition, `no pair`
 (nothing in reach suited the rule), `tries` (the place ran out of them) or `max`.
 
 `open` counts the places a rule answered for that were left empty. `converged`
@@ -4309,7 +4551,10 @@ derived from it.
 ### Speed
 
 On the development desktop, 5,000 pieces in three passes cook in about 26 ms,
-and a block of 200 pieces in about 2 ms.
+and a block of 200 pieces in about 2 ms. What moves costs more to place, because
+the room for its whole way is tested: hanging 500 moving bodies, 2,400 pieces in
+all, under that rig takes about 75 ms. A frame of `RigMotion` with 500 bodies and
+500 cables takes about 0.12 ms.
 
 A field in a rule is evaluated once per wave, over every open socket of that
 wave together, so it costs per wave and not per candidate. A structure that

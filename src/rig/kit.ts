@@ -45,6 +45,28 @@ export type SocketFrame = {
   readonly up: Vec3;
 };
 
+/**
+ * How what joins a socket can move. Rest is 0, and is how a rig is built and
+ * stored; the host sets the values between the limits. The axis is in the
+ * socket's own frame, whose +X is `up x out`, +Y is up and +Z is out, so
+ * [0, 0, 1] turns the joined piece about the join itself.
+ */
+export type Joint = {
+  /** "hinge" turns about the axis, "slide" moves along it, "ball" twists about it and leans any way off it. */
+  readonly type: "hinge" | "slide" | "ball";
+  readonly axis: Vec3;
+  /** Degrees for a hinge and for a ball's twist, metres for a slide; from `min` of 0 or less to `max` of 0 or more. A ball's default is 0. */
+  readonly min?: number;
+  readonly max?: number;
+  /** Balls only, and required there: how many degrees the axis may lean, 0 to 180. */
+  readonly swing?: number;
+  /**
+   * Metres round the pivot in which what moves is not tested against the body
+   * it moves on: the two meet there, whatever the angle. Default 0.
+   */
+  readonly keepOut?: number;
+};
+
 /** A place on a piece where another may join. */
 export type Socket = {
   readonly id: string;
@@ -64,6 +86,8 @@ export type Socket = {
    * depths add up. Default 0: the two pieces may touch and no more.
    */
   readonly contact?: number;
+  /** What joins here can move. Of the two sockets of a join, one may have a joint. */
+  readonly joint?: Joint;
 };
 
 /** One type of piece. */
@@ -125,7 +149,6 @@ const UNSUPPORTED_PIECE: Readonly<Record<string, string>> = {
   stretch: "stretched pieces are not supported yet; give the kit one piece per length",
 };
 const UNSUPPORTED_SOCKET: Readonly<Record<string, string>> = {
-  joint: "moving joints are not supported yet, and a rig built as if the joint were rigid would reserve no room for it to move; leave it out for a rigid join",
   size: 'face sockets are not supported yet; use kind "rail" or "point"',
 };
 
@@ -173,6 +196,41 @@ function checkNonNegative(v: unknown, what: string, fail: (m: string) => Error):
   return v;
 }
 
+const JOINT_TYPES = ["hinge", "slide", "ball"] as const;
+
+function checkJoint(v: unknown, what: string, fail: (m: string) => Error): Joint {
+  if (!isObject(v)) throw fail(`${what} must be { type, axis, min, max }, got ${JSON.stringify(v)}`);
+  checkKeys(v, ["type", "axis", "min", "max", "swing", "keepOut"], fail, what);
+  const type = JOINT_TYPES.find((t) => t === v.type);
+  if (type === undefined) throw fail(`${what} type must be one of: ${JOINT_TYPES.join(", ")}; got ${JSON.stringify(v.type)}`);
+  const ball = type === "ball";
+  if (!ball && v.swing !== undefined) throw fail(`${what} is a ${type}, and "swing" belongs to a ball`);
+  const [most, unitName] = type === "slide" ? [FARTHEST, "metres"] : [180, "degrees"];
+  const limit = (key: "min" | "max", sign: 1 | -1): number => {
+    const at = v[key];
+    if (at === undefined && ball) return 0;
+    if (typeof at !== "number" || !(at * sign >= 0 && at * sign <= most)) {
+      throw fail(
+        `${what} ${key} must be ${unitName} from ${sign < 0 ? `-${most} to 0` : `0 to ${most}`}, got ${JSON.stringify(at)}; 0 is the pose the piece is placed in, so draw it at a pose it can reach`,
+      );
+    }
+    return at;
+  };
+  const min = limit("min", -1);
+  const max = limit("max", 1);
+  if (ball && !(typeof v.swing === "number" && v.swing >= 0 && v.swing <= 180)) {
+    throw fail(`${what} is a ball and needs a swing of 0 to 180 degrees, got ${JSON.stringify(v.swing)}`);
+  }
+  return {
+    type,
+    axis: unit(checkVec(v.axis, `${what} axis`, fail), `${what} axis`, fail),
+    min,
+    max,
+    ...(ball ? { swing: v.swing as number } : {}),
+    ...(v.keepOut !== undefined ? { keepOut: checkNonNegative(v.keepOut, `${what} keepOut`, fail) } : {}),
+  };
+}
+
 function checkSocket(v: unknown, piece: string, fail: (m: string) => Error): Socket {
   if (!isObject(v) || typeof v.id !== "string" || v.id === "") {
     throw fail(`piece "${piece}" has a socket with no id: ${JSON.stringify(v)}`);
@@ -180,7 +238,7 @@ function checkSocket(v: unknown, piece: string, fail: (m: string) => Error): Soc
   const what = `piece "${piece}" socket "${v.id}"`;
   for (const [key, why] of Object.entries(UNSUPPORTED_SOCKET)) if (v[key] !== undefined) throw fail(`${what}: ${why}`);
   if (v.kind === "face") throw fail(`${what}: ${UNSUPPORTED_SOCKET.size}`);
-  checkKeys(v, ["id", "kind", "tag", "frame", "length", "spacing", "capacity", "contact"], fail, what);
+  checkKeys(v, ["id", "kind", "tag", "frame", "length", "spacing", "capacity", "contact", "joint"], fail, what);
   if (v.kind !== "point" && v.kind !== "rail") throw fail(`${what} kind must be "point" or "rail", got ${JSON.stringify(v.kind)}`);
   if (typeof v.tag !== "string" || v.tag === "") throw fail(`${what} needs a tag: rules select sockets by it`);
   if (!isObject(v.frame)) throw fail(`${what} needs a frame { at, out, up }`);
@@ -206,6 +264,7 @@ function checkSocket(v: unknown, piece: string, fail: (m: string) => Error): Soc
     ...(v.spacing !== undefined ? { spacing: checkNonNegative(v.spacing, `${what} spacing`, fail) } : {}),
     ...(v.capacity !== undefined ? { capacity: v.capacity as number } : {}),
     ...(v.contact !== undefined ? { contact: checkNonNegative(v.contact, `${what} contact`, fail) } : {}),
+    ...(v.joint !== undefined ? { joint: checkJoint(v.joint, `${what} joint`, fail) } : {}),
   };
 }
 

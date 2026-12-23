@@ -91,7 +91,9 @@ Subpath exports (each its own entry in `tsup.config.ts` and
 - `src/rig` — `pcg-ts/rig`: `rigGrow` and `rigAttach`, which join pieces
   from a kit into one structure and refuse any that would overlap, `rigLink`,
   which runs cables and braces between them, and `rigReserve`, which keeps room
-  free, plus the kit registry and `linkCurve`. Timed by `npm run bench:rig`.
+  free, plus the kit registry, `linkCurve`, and `RigMotion`, which moves a
+  finished rig's joints in the host. A kit's sockets may have joints, and the
+  solver keeps clear of the whole way each allows. Timed by `npm run bench:rig`.
   Importing it REGISTERS all four nodes, so it is not in the root
   import either; the CLI, the worker host, the editor and every generator and
   registry test import it by name, because a gate that does not import it
@@ -147,10 +149,11 @@ a parent — these are three different kinds of thing and the old single
   three levels that read their parent, `terrain` contours one density field on
   the worker pool at three resolutions and dresses the result, and `planet`
   falls from orbit to the rooftops (29 m) through five nested levels.
-  `rig` is the path: the page hands the graph a camera path, seven passes put
-  trusses, lamps and cables round it, and "Fly" takes the camera down it. Its
-  lamps read `group` and `groupIndex`, the rows the solver numbers, and its
-  cables are `rigLink`'s curves, swept.
+  `rig` is the path and a clock: the page hands the graph a camera path, eight
+  passes put trusses, swinging bars, lamps and cables round it, and "Fly" takes
+  the camera down it. Its lamps read `group` and `groupIndex`, the rows the
+  solver numbers. The bars hang on joints: `moving.ts` turns `RigMotion`'s
+  matrices and cable shapes into what the shaders read each frame.
   `lanterns` is the material: a `u32` `seed`
   channel drives hue, pulse phase and rate through a `ShaderMaterial`, so
   the graph settles structure while the host owns the clock — which no
