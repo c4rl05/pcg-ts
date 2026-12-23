@@ -105,7 +105,7 @@ describe("the draw", () => {
   it("fields in later waves read that wave's own sockets: P, depth, along and socketAt", async () => {
     const line = (chance: unknown): Promise<RunResult> =>
       grow({ kit: PIPES, rules: [{ from: { socket: "b" }, place: [{ piece: "straight", socket: "a" }], chance: chance as number }], maxPieces: 50 }, roots([{ type: "straight" }]));
-    const less = (name: string, than: number): unknown => ({ fn: "gt", args: [than, { fn: "attribute", name }] });
+    const less = (name: string, than: number): unknown => ({ fn: "gt", args: [than, name === "socketAt" ? { fn: "component", args: [{ fn: "attribute", name, tupleSize: 2 }], index: 0 } : { fn: "attribute", name }] });
     // Sockets lie at x = 2, 4, 6, ... and the piece placed at the n-th has depth n.
     expect((await line({ fn: "gt", args: [9, X] })).rig.pointCount).toBe(5);
     expect((await line(less("depth", 5))).rig.pointCount).toBe(5);

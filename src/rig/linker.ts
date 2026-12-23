@@ -21,8 +21,8 @@ import { BRACE, CABLE, CLOSURE, Chain, Spans, cableSweep } from "./links.js";
 import { type AvoidPaths, rodBox, segmentBoxDistance2 } from "./paths.js";
 import { NO_HIT } from "./pieces.js";
 import { mulRows } from "./pose.js";
-import { type CompiledSelector, INSIDE, OUTSIDE, PATH_RADIUS, type RailPlaces } from "./rules.js";
-import { AT_STEP, ID_HI, ID_LO, PURPOSE_CHANCE, Places, SiteGeometry, across, hash4, placeHash, railStops, slotTaken } from "./solver.js";
+import { type CompiledSelector, INSIDE, OUTSIDE, type CompiledPlaces, PATH_RADIUS } from "./rules.js";
+import { ID_HI, ID_LO, PURPOSE_CHANCE, Places, SiteGeometry, hash4, placeHash, placeStep, slotTaken, stretchPlaces } from "./solver.js";
 import { type Mover, Standing, type Volumes } from "./standing.js";
 import { type Run, Sweeps } from "./sweep.js";
 
@@ -230,7 +230,7 @@ class Linker {
   }
 
   /** Every place a selector picks, in the order of their ids. */
-  private gather(rule: CompiledLinkRule, pick: CompiledSelector, at: RailPlaces): number[] {
+  private gather(rule: CompiledLinkRule, pick: CompiledSelector, at: CompiledPlaces): number[] {
     const { rig, seed } = this.o;
     const { places } = this;
     const { pieces: s, table: t, links } = rig;
@@ -241,16 +241,16 @@ class Linker {
       const type = s.type[p];
       for (let j = t.socketStart[type]; j < t.socketStart[type + 1]; j++) {
         if (pick.match[j] === 0 || j === s.ownSocket[p] || links.closes(p, j)) continue;
-        if (t.socketRail[j] === 1) {
-          // A closure joins sockets that meet, and a rail has no one place to meet at.
+        if (t.socketWide[j] === 1) {
+          // A closure joins sockets that meet, and a rail or a face has no one place to meet at.
           if (rule.kind === CLOSURE) continue;
-          railStops(stops, at, t.socketLength[j], seed, s.idHi[p], s.idLo[p], t.socketHash[j]);
-          for (const v of stops) found.push(this.place(rule, p, j, 0, v));
+          stretchPlaces(stops, at, t.socketSize, j * 2, seed, s.idHi[p], s.idLo[p], t.socketHash[j]);
+          for (let i = 0; i < stops.length; i += 2) found.push(this.place(rule, p, j, 0, stops[i], stops[i + 1]));
           continue;
         }
         for (let slot = 0; slot < t.socketCapacity[j]; slot++) {
           if (slotTaken(s, p, j, slot)) continue;
-          found.push(this.place(rule, p, j, slot, 0));
+          found.push(this.place(rule, p, j, slot, 0, 0));
           // A closure takes the whole socket, however many it holds.
           if (rule.kind === CLOSURE) break;
         }
@@ -261,17 +261,19 @@ class Linker {
     return found.filter((k, i) => i === 0 || this.spot[k] !== this.spot[found[i - 1]]);
   }
 
-  private place(rule: CompiledLinkRule, p: number, j: number, slot: number, at: number): number {
+  private place(rule: CompiledLinkRule, p: number, j: number, slot: number, at: number, atY: number): number {
     const { places, tie, anchor, out } = this;
     const { pieces: s, table: t } = this.o.rig;
-    const step = Math.floor(at / AT_STEP + 0.5);
+    const step = placeStep(at);
+    const word = slot + placeStep(atY);
     const k = places.push();
     places.piece[k] = p;
     places.socket[k] = j;
     places.slot[k] = slot;
-    places.at[k] = step * AT_STEP;
-    places.hi[k] = placeHash(ID_HI, this.o.seed, s.idHi[p], s.idLo[p], t.socketHash[j], slot, step);
-    places.lo[k] = placeHash(ID_LO, this.o.seed, s.idHi[p], s.idLo[p], t.socketHash[j], slot, step);
+    places.at[k] = at;
+    places.atY[k] = atY;
+    places.hi[k] = placeHash(ID_HI, this.o.seed, s.idHi[p], s.idLo[p], t.socketHash[j], word, step);
+    places.lo[k] = placeHash(ID_LO, this.o.seed, s.idHi[p], s.idLo[p], t.socketHash[j], word, step);
     const name = `${places.hi[k]},${places.lo[k]}`;
     let spot = this.spots.get(name);
     if (spot === undefined) this.spots.set(name, (spot = this.spots.size));
@@ -279,7 +281,7 @@ class Linker {
     const S = t.socketRows;
     // Its middle a radius off the surface, so it lies against the piece and not in it.
     for (let a = 0; a < 3; a++) {
-      anchor[k * 3 + a] = Math.fround(t.socketAt[j * 3 + a] + places.at[k] * S[j * 9 + a] + rule.radius * S[j * 9 + 6 + a]);
+      anchor[k * 3 + a] = Math.fround(t.socketAt[j * 3 + a] + at * S[j * 9 + a] + atY * S[j * 9 + 3 + a] + rule.radius * S[j * 9 + 6 + a]);
     }
     for (let a = 0; a < 3; a++) {
       tie[k * 3 + a] =
@@ -304,9 +306,9 @@ class Linker {
       mulRows(R, w * 9, t.socketRows, places.socket[k] * 9, s.rows, places.piece[k] * 9);
     });
     const all = from.map((_, w) => w);
-    const geo = this.sites.fill(all, from, places, s, P, R, (p, socket, at) => s.along[p] + across(t, s, p, socket, at));
+    const geo = this.sites.fill(all, from, places, s, t, P, R);
     const col = resolveOn(geo, "point", v, seed, node, where);
-    if (col.tupleSize !== 1) throw new Error(`${node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one`);
+    if (col.tupleSize !== 1) throw new Error(`${node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one, which \`component\` picks out of several`);
     return Float64Array.from({ length: n }, (_, w) => Math.max(0, col.data[w]));
   }
 

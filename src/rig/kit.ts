@@ -70,16 +70,22 @@ export type Joint = {
 /** A place on a piece where another may join. */
 export type Socket = {
   readonly id: string;
-  /** "point": one spot. "rail": anywhere from `frame.at` to `length` along the socket's +X. */
-  readonly kind: "point" | "rail";
+  /**
+   * "point": one spot. "rail": anywhere from `frame.at` to `length` along the
+   * socket's +X. "face": anywhere on the rectangle `size` across, +X by +Y,
+   * whose corner is `frame.at`: the lower left one, seen from outside.
+   */
+  readonly kind: "point" | "rail" | "face";
   /** What rules select sockets by. */
   readonly tag: string;
   readonly frame: SocketFrame;
   /** Rails only, and required there: metres along the socket's +X. */
   readonly length?: number;
-  /** Rails only: the least distance between two children, in metres. Default 0. */
+  /** Faces only, and required there: metres along the socket's +X and +Y. */
+  readonly size?: readonly [number, number];
+  /** Rails and faces: the least distance between two children, in metres. Default 0. */
   readonly spacing?: number;
-  /** How many children it takes: 1 for a point by default, no limit for a rail. */
+  /** How many children it takes: 1 for a point by default, no limit for a rail or a face. */
   readonly capacity?: number;
   /**
    * How deep, in metres, this piece may be entered at the join. A join's two
@@ -148,9 +154,6 @@ function checkKeys(o: Record<string, unknown>, known: readonly string[], fail: (
 const UNSUPPORTED_PIECE: Readonly<Record<string, string>> = {
   stretch: "stretched pieces are not supported yet; give the kit one piece per length",
 };
-const UNSUPPORTED_SOCKET: Readonly<Record<string, string>> = {
-  size: 'face sockets are not supported yet; use kind "rail" or "point"',
-};
 
 /** Metres past which positions and sizes are refused: f32 is 64 m coarse there already. */
 export const FARTHEST = 1e9;
@@ -196,6 +199,7 @@ function checkNonNegative(v: unknown, what: string, fail: (m: string) => Error):
   return v;
 }
 
+const SOCKET_KINDS = ["point", "rail", "face"] as const;
 const JOINT_TYPES = ["hinge", "slide", "ball"] as const;
 
 function checkJoint(v: unknown, what: string, fail: (m: string) => Error): Joint {
@@ -236,31 +240,34 @@ function checkSocket(v: unknown, piece: string, fail: (m: string) => Error): Soc
     throw fail(`piece "${piece}" has a socket with no id: ${JSON.stringify(v)}`);
   }
   const what = `piece "${piece}" socket "${v.id}"`;
-  for (const [key, why] of Object.entries(UNSUPPORTED_SOCKET)) if (v[key] !== undefined) throw fail(`${what}: ${why}`);
-  if (v.kind === "face") throw fail(`${what}: ${UNSUPPORTED_SOCKET.size}`);
-  checkKeys(v, ["id", "kind", "tag", "frame", "length", "spacing", "capacity", "contact", "joint"], fail, what);
-  if (v.kind !== "point" && v.kind !== "rail") throw fail(`${what} kind must be "point" or "rail", got ${JSON.stringify(v.kind)}`);
+  checkKeys(v, ["id", "kind", "tag", "frame", "length", "size", "spacing", "capacity", "contact", "joint"], fail, what);
+  const kind = SOCKET_KINDS.find((k) => k === v.kind);
+  if (kind === undefined) throw fail(`${what} kind must be one of: ${SOCKET_KINDS.join(", ")}; got ${JSON.stringify(v.kind)}`);
   if (typeof v.tag !== "string" || v.tag === "") throw fail(`${what} needs a tag: rules select sockets by it`);
   if (!isObject(v.frame)) throw fail(`${what} needs a frame { at, out, up }`);
   checkKeys(v.frame, ["at", "out", "up"], fail, `${what} frame`);
   const at = checkVec(v.frame.at, `${what} frame at`, fail);
   const frame = { at, ...checkSquare(v.frame.out, v.frame.up, `${what} frame`, fail) };
-  const rail = v.kind === "rail";
-  if (rail && !(typeof v.length === "number" && Number.isFinite(v.length) && v.length > 0)) {
-    throw fail(`${what} is a rail and needs a length above 0, got ${JSON.stringify(v.length)}`);
+  const extent = (m: unknown): m is number => typeof m === "number" && m > 0 && m <= FARTHEST;
+  if (kind === "rail" && !extent(v.length)) {
+    throw fail(`${what} is a rail and needs a length above 0 and at most ${FARTHEST}, got ${JSON.stringify(v.length)}`);
   }
-  for (const key of ["length", "spacing"]) {
-    if (!rail && v[key] !== undefined) throw fail(`${what} is a point, and "${key}" belongs to a rail`);
+  if (kind === "face" && !(Array.isArray(v.size) && v.size.length === 2 && v.size.every(extent))) {
+    throw fail(`${what} is a face and needs a size [along +X, along +Y], both above 0 and at most ${FARTHEST}, got ${JSON.stringify(v.size)}`);
   }
+  if (kind !== "rail" && v.length !== undefined) throw fail(`${what} is a ${kind}, and "length" belongs to a rail${kind === "face" ? "; a face has a size" : ""}`);
+  if (kind !== "face" && v.size !== undefined) throw fail(`${what} is a ${kind}, and "size" belongs to a face${kind === "rail" ? "; a rail has a length" : ""}`);
+  if (kind === "point" && v.spacing !== undefined) throw fail(`${what} is a point, and "spacing" belongs to a rail or a face`);
   if (v.capacity !== undefined && !(Number.isInteger(v.capacity) && (v.capacity as number) >= 1 && (v.capacity as number) <= 1024)) {
     throw fail(`${what} capacity must be a whole number from 1 to 1024, got ${JSON.stringify(v.capacity)}`);
   }
   return {
     id: v.id,
-    kind: v.kind,
+    kind,
     tag: v.tag,
     frame,
-    ...(rail ? { length: v.length as number } : {}),
+    ...(kind === "rail" ? { length: v.length as number } : {}),
+    ...(kind === "face" ? { size: [...(v.size as [number, number])] as const } : {}),
     ...(v.spacing !== undefined ? { spacing: checkNonNegative(v.spacing, `${what} spacing`, fail) } : {}),
     ...(v.capacity !== undefined ? { capacity: v.capacity as number } : {}),
     ...(v.contact !== undefined ? { contact: checkNonNegative(v.contact, `${what} contact`, fail) } : {}),

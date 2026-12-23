@@ -25,7 +25,7 @@ export {
   listKits,
   registerKit,
 } from "./kit.js";
-export type { RailPlaces, RigLimit, RigMust, RigOption, RigRule, RigSelector, RuleNumber } from "./rules.js";
+export type { PerWay, RigLimit, RigMust, RigOption, RigPlaces, RigRule, RigSelector, RuleNumber } from "./rules.js";
 export type { RigLinkMust, RigLinkRule } from "./linkRules.js";
 export type { RigReserveRule } from "./reserve.js";
 export { linkCurve } from "./catenary.js";

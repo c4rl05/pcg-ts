@@ -54,11 +54,13 @@ export interface KitTable {
   /** Hash of the socket's id, for the ids of what is placed there. */
   readonly socketHash: Uint32Array;
   readonly socketTag: readonly string[];
-  readonly socketRail: Uint8Array;
+  /** 1 for a rail or a face, which is many places; 0 for a point. */
+  readonly socketWide: Uint8Array;
   readonly socketAt: Float64Array;
   /** Rows: the socket's +X, +Y (up) and +Z (out) in the piece's space. */
   readonly socketRows: Float64Array;
-  readonly socketLength: Float64Array;
+  /** Metres along its +X and +Y, 2 per socket: 0 the ways it does not reach. */
+  readonly socketSize: Float64Array;
   readonly socketSpacing: Float64Array;
   /** Most children, or 0 for no limit. */
   readonly socketCapacity: Int32Array;
@@ -160,10 +162,10 @@ export function buildKitTable(kits: readonly RegisteredKit[]): KitTable {
   const socketId: string[] = [];
   const socketTag: string[] = [];
   const socketHash = new Uint32Array(ns);
-  const socketRail = new Uint8Array(ns);
+  const socketWide = new Uint8Array(ns);
   const socketAt = new Float64Array(ns * 3);
   const socketRows = new Float64Array(ns * 9);
-  const socketLength = new Float64Array(ns);
+  const socketSize = new Float64Array(ns * 2);
   const socketSpacing = new Float64Array(ns);
   const socketCapacity = new Int32Array(ns);
   const socketContact = new Float64Array(ns);
@@ -178,12 +180,13 @@ export function buildKitTable(kits: readonly RegisteredKit[]): KitTable {
       socketId.push(s.id);
       socketTag.push(s.tag);
       socketHash[j] = hashString(s.id);
-      socketRail[j] = s.kind === "rail" ? 1 : 0;
+      const wide = s.kind !== "point";
+      socketWide[j] = wide ? 1 : 0;
       socketAt.set(s.frame.at, j * 3);
       writeRows(socketRows, j * 9, s.frame.out, s.frame.up);
-      socketLength[j] = s.length ?? 0;
+      socketSize.set(s.size ?? [s.length ?? 0, 0], j * 2);
       socketSpacing[j] = s.spacing ?? 0;
-      socketCapacity[j] = s.capacity ?? (s.kind === "rail" ? 0 : 1);
+      socketCapacity[j] = s.capacity ?? (wide ? 0 : 1);
       socketContact[j] = s.contact ?? 0;
       if (s.joint !== undefined) {
         socketJoint[j] = JOINT_TYPES.indexOf(s.joint.type);
@@ -221,10 +224,10 @@ export function buildKitTable(kits: readonly RegisteredKit[]): KitTable {
     socketId,
     socketHash,
     socketTag,
-    socketRail,
+    socketWide,
     socketAt,
     socketRows,
-    socketLength,
+    socketSize,
     socketSpacing,
     socketCapacity,
     socketContact,

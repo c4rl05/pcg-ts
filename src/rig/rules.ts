@@ -40,14 +40,26 @@ export type RigMust =
   /** At least `distance` metres, origin to origin, from every piece with the tag. */
   | { readonly rule: "minDistance"; readonly tag: string; readonly distance: number }
   /** At most `metres` of structure since the last piece with the tag, or since the root. */
-  | { readonly rule: "maxRun"; readonly tag: string; readonly metres: number };
+  | { readonly rule: "maxRun"; readonly tag: string; readonly metres: number }
+  /** The piece's box reaches at most `metres` (default 0) past the ends of the rail, or the edges of the face, it joins. */
+  | { readonly rule: "overhang"; readonly metres?: number };
 
-/** Where along a rail a rule tries: spaced evenly, a number spread evenly, a number at random, or listed (metres). */
-export type RailPlaces =
-  | { readonly every: number }
-  | { readonly count: number }
+/** One number for both ways of a face, or [along +X, along +Y]. A rail reads the first. */
+export type PerWay = number | readonly [number, number];
+
+/**
+ * Where on a rail or a face a rule tries: spaced evenly from edge to edge; the
+ * middle of each cell of a grid; a number spread evenly; a number at random;
+ * or listed, in metres from the socket's `at`, as numbers for a rail and
+ * [x, y] for a face.
+ */
+export type RigPlaces =
+  | { readonly every: PerWay }
+  | { readonly cells: PerWay }
+  | { readonly count: PerWay }
   | { readonly random: number }
-  | readonly number[];
+  | readonly number[]
+  | readonly (readonly [number, number])[];
 
 /** Which sockets: every condition given must hold, and a list means any of them. */
 export type RigSelector = {
@@ -68,8 +80,8 @@ export type RigRule = {
   readonly place: readonly RigOption[];
   /** Tried when nothing in `place` fits. */
   readonly else?: RigOption;
-  /** Rails only. Default { count: 1 }, the middle. */
-  readonly at?: RailPlaces;
+  /** Rails and faces only. Default { count: 1 }, the middle. */
+  readonly at?: RigPlaces;
   /** Chance from 0 to 1 that a place is used at all. Default 1. */
   readonly chance?: RuleNumber;
   /** Higher goes first within a wave. Default 0. */
@@ -103,7 +115,8 @@ export const PATH_RADIUS = 3;
 export const PATH_SECTION = 4;
 export const MIN_DISTANCE = 5;
 export const MAX_RUN = 6;
-export type MustCode = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export const OVERHANG = 7;
+export type MustCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export interface CompiledMust {
   readonly code: MustCode;
@@ -119,6 +132,24 @@ export interface CompiledMust {
   readonly halfH: number;
   readonly tag: number;
   readonly region: number | Field;
+}
+
+export const LIST = 0;
+export const EVERY = 1;
+export const CELLS = 2;
+export const COUNT = 3;
+export const RANDOM = 4;
+
+/** `at`, as the solver reads it. */
+export interface CompiledPlaces {
+  readonly mode: 0 | 1 | 2 | 3 | 4;
+  /** Metres or how many, along +X and along +Y. */
+  readonly x: number;
+  readonly y: number;
+  /** For LIST: x and y, two numbers a place. */
+  readonly list: readonly number[];
+  /** Node and param path, for an error when there are too many. */
+  readonly where: string;
 }
 
 export interface CompiledRule {
@@ -140,6 +171,8 @@ export interface CompiledRule {
   readonly candSin: Float64Array;
   readonly candCos: Float64Array;
   readonly candOption: Int32Array;
+  /** How far the piece's box reaches from the join along the open socket's +X and +Y: least and most of each, 4 a candidate. */
+  readonly candSpan: Float64Array;
   /** Candidates of `place`; index `count` is the `else`, when there is one. */
   readonly count: number;
   readonly hasElse: boolean;
@@ -147,7 +180,7 @@ export interface CompiledRule {
   readonly weights: readonly (number | Field)[];
   readonly shares: Float64Array;
   readonly weightWhere: readonly string[];
-  readonly at: RailPlaces;
+  readonly at: CompiledPlaces;
   /** Cheapest first. */
   readonly must: readonly CompiledMust[];
   readonly hasRegion: boolean;
@@ -195,7 +228,7 @@ export class Reader {
 
   number(v: unknown, where: string, least: number, most = Infinity): number {
     if (typeof v !== "number" || !Number.isFinite(v) || v < least || v > most) {
-      throw this.fail(where, `must be a number ${most === Infinity ? `of ${least} or more` : `from ${least} to ${most}`}, got ${JSON.stringify(v)}`);
+      throw this.fail(where, `must be a number ${most === Infinity ? `of ${least} or more` : `from ${least} to ${most}`}, got ${typeof v === "number" ? v : JSON.stringify(v)}`);
     }
     return v;
   }
@@ -273,8 +306,8 @@ export class Reader {
     const ids = table.types[type].sockets.map((s) => s.id);
     if (typeof o.socket !== "string" || !ids.includes(o.socket)) throw this.unknown(`${where}.socket`, String(o.socket), ids);
     const socket = table.socketStart[type] + ids.indexOf(o.socket);
-    if (table.socketRail[socket] === 1) {
-      throw this.fail(`${where}.socket`, `is "${o.socket}", a rail of piece "${String(o.piece)}"; a piece joins by a point socket of its own`);
+    if (table.socketWide[socket] === 1) {
+      throw this.fail(`${where}.socket`, `is "${o.socket}", a ${table.types[type].sockets[ids.indexOf(o.socket)].kind} of piece "${String(o.piece)}"; a piece joins by a point socket of its own`);
     }
     const turns = o.turns === undefined ? [0] : o.turns;
     if (!Array.isArray(turns) || turns.length === 0 || !turns.every((t) => typeof t === "number" && Number.isFinite(t))) {
@@ -322,8 +355,12 @@ export class Reader {
         const o = this.object(v, where, ["rule", "tag", "metres"]);
         return { ...base, code: MAX_RUN, label: rule, tag: this.tag(o.tag, `${where}.tag`), a: this.number(o.metres, `${where}.metres`, 0) };
       }
+      case "overhang": {
+        const o = this.object(v, where, ["rule", "metres"]);
+        return { ...base, code: OVERHANG, label: rule, a: o.metres === undefined ? 0 : this.number(o.metres, `${where}.metres`, 0) };
+      }
       default: {
-        const known = ["upright", "inside", "outside", "clearOfPath", "minDistance", "maxRun"];
+        const known = ["upright", "inside", "outside", "clearOfPath", "minDistance", "maxRun", "overhang"];
         throw this.fail(where, `must have a "rule" from: ${known.join(", ")}; got ${JSON.stringify(rule)}`);
       }
     }
@@ -335,18 +372,60 @@ export class Reader {
     return v.map((m, i) => this.must(m, `${where}[${i}]`));
   }
 
-  places(v: unknown, where: string): RailPlaces {
-    if (v === undefined) return { count: 1 };
+  /** `at`, for the sockets in `match`. */
+  places(v: unknown, where: string, match: Uint8Array): CompiledPlaces {
+    const { table } = this;
+    const base = { list: [], where: `${this.node}: ${where}` };
+    if (v === undefined) return { ...base, mode: COUNT, x: 1, y: 1 };
     if (Array.isArray(v)) {
       if (v.length === 0) throw this.fail(where, "is an empty list, which places nothing");
-      return v.map((p, i) => this.number(p, `${where}[${i}]`, 0));
+      const faces = match.some((m, j) => m === 1 && table.socketSize[j * 2 + 1] > 0);
+      const rails = match.some((m, j) => m === 1 && table.socketWide[j] === 1 && table.socketSize[j * 2 + 1] === 0);
+      const list = v.flatMap((p, i) => {
+        if (Array.isArray(p) && p.length === 2) {
+          if (rails) throw this.fail(`${where}[${i}]`, `is [x, y], a place on a face, and the rule also answers for rails, whose places are plain metres; give each its own rule`);
+          return p.map((c, k) => this.number(c, `${where}[${i}][${k}]`, 0));
+        }
+        if (faces) throw this.fail(`${where}[${i}]`, `must be [x, y], metres from the corner of the face, got ${JSON.stringify(p)}; a plain number is a place on a rail`);
+        return [this.number(p, `${where}[${i}]`, 0), 0];
+      });
+      return { ...base, mode: LIST, x: 0, y: 0, list };
     }
-    const o = this.object(v, where, ["every", "count", "random"]);
-    if (Object.keys(o).length !== 1) throw this.fail(where, 'must set exactly one of "every", "count" and "random"');
-    if (o.every !== undefined) return { every: this.number(o.every, `${where}.every`, 0.001) };
-    if (o.count !== undefined) return { count: this.whole(o.count, `${where}.count`, 1, 65536) };
-    return { random: this.whole(o.random, `${where}.random`, 1, 65536) };
+    const o = this.object(v, where, ["every", "cells", "count", "random"]);
+    if (Object.values(o).filter((n) => n !== undefined).length !== 1) throw this.fail(where, 'must set exactly one of "every", "cells", "count" and "random"');
+    const ways = (key: string, read: (n: unknown, at: string) => number): { x: number; y: number } => {
+      const at = `${where}.${key}`;
+      const n = o[key];
+      if (!Array.isArray(n)) return { x: read(n, at), y: read(n, at) };
+      if (n.length !== 2) throw this.fail(at, `must be a number, or [along +X, along +Y], got ${JSON.stringify(n)}`);
+      return { x: read(n[0], `${at}[0]`), y: read(n[1], `${at}[1]`) };
+    };
+    const metres = (n: unknown, at: string): number => this.number(n, at, 0.001);
+    const whole = (n: unknown, at: string): number => this.whole(n, at, 1, 65536);
+    if (o.every !== undefined) return { ...base, mode: EVERY, ...ways("every", metres) };
+    if (o.cells !== undefined) return { ...base, mode: CELLS, ...ways("cells", metres) };
+    if (o.count !== undefined) return { ...base, mode: COUNT, ...ways("count", whole) };
+    return { ...base, mode: RANDOM, x: whole(o.random, `${where}.random`), y: 1 };
   }
+}
+
+/** The corners of a type's box, joined by `socket` at a turn, along the open socket's +X and +Y: least and most of each. */
+function spanOf(t: KitTable, type: number, socket: number, sin: number, cos: number): number[] {
+  const span = [Infinity, -Infinity, Infinity, -Infinity];
+  const S = t.socketRows;
+  const s = socket * 9;
+  for (let q = 0; q < 8; q++) {
+    const d = [0, 1, 2].map((k) => t.bounds[type * 6 + ((q >> k) & 1) * 3 + k] - t.socketAt[socket * 3 + k]);
+    // Along the piece's own socket, which looks back at the open one, its up turned from the open one's.
+    const x = d[0] * S[s] + d[1] * S[s + 1] + d[2] * S[s + 2];
+    const y = d[0] * S[s + 3] + d[1] * S[s + 4] + d[2] * S[s + 5];
+    const at = [-cos * x - sin * y, cos * y - sin * x];
+    for (let a = 0; a < 2; a++) {
+      span[a * 2] = Math.min(span[a * 2], at[a]);
+      span[a * 2 + 1] = Math.max(span[a * 2 + 1], at[a]);
+    }
+  }
+  return span;
 }
 
 const RULE_KEYS = ["name", "from", "place", "else", "at", "chance", "priority", "maxDepth", "retreat", "pick", "must", "shareClearance", "sweep"];
@@ -391,7 +470,7 @@ export function compileRules(
     if (o.name !== undefined && typeof o.name !== "string") throw read.fail(`${where}.name`, "must be a string");
     const must = [...sharedMust, ...read.musts(o.must, `${where}.must`)];
     // Cheapest first; a refusal is a refusal whichever test gives it.
-    const cost = [0, 2, 2, 3, 4, 3, 1];
+    const cost = [0, 2, 2, 3, 4, 3, 1, 0];
     must.sort((x, y) => cost[x.code] - cost[y.code]);
     if (o.priority !== undefined && !(typeof o.priority === "number" && Number.isFinite(o.priority))) {
       throw read.fail(`${where}.priority`, `must be a number, got ${JSON.stringify(o.priority)}`);
@@ -413,12 +492,13 @@ export function compileRules(
       candSin: Float64Array.from(cands, (c) => sinCosDeg(c.turn).sin),
       candCos: Float64Array.from(cands, (c) => sinCosDeg(c.turn).cos),
       candOption: Int32Array.from(cands, (c) => c.option),
+      candSpan: Float64Array.from(cands.flatMap((c) => spanOf(table, c.type, c.socket, sinCosDeg(c.turn).sin, sinCosDeg(c.turn).cos))),
       count,
       hasElse: other !== undefined,
       weights: options.map((op) => op.weight),
       shares: Float64Array.from(options, (op) => op.turns.length),
       weightWhere: options.map((_, i) => `${where}.place[${i}].weight`),
-      at: read.places(o.at, `${where}.at`),
+      at: read.places(o.at, `${where}.at`, match),
       must,
       hasRegion: must.some((m) => m.code === INSIDE || m.code === OUTSIDE),
     };

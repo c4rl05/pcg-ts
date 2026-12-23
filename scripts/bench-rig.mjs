@@ -92,6 +92,53 @@ const SWING_KIT = {
   ],
 };
 
+const FACES = [
+  ["px", [1, 0, 0], UP], ["nx", [-1, 0, 0], UP], ["pz", [0, 0, 1], UP], ["nz", [0, 0, -1], UP], ["py", UP, [0, 0, 1]], ["ny", [0, -1, 0], [0, 0, 1]],
+];
+/** A block with a face socket on each side, cornered at its lower left seen from outside. */
+function block(id, size) {
+  const along = (a) => Math.abs(a[0] * size[0] + a[1] * size[1] + a[2] * size[2]);
+  const sockets = FACES.map(([name, out, up]) => {
+    const x = [up[1] * out[2] - up[2] * out[1], up[2] * out[0] - up[0] * out[2], up[0] * out[1] - up[1] * out[0]];
+    return socket(name, "face", "face", [0, 1, 2].map((k) => ((out[k] - up[k] - x[k]) * size[k]) / 2), out, up, { size: [along(x), along(up)] });
+  });
+  return { id, tags: ["block"], solid: [{ center: [0, 0, 0], size }], sockets };
+}
+/** A panel some half-metre cells across, joined at the middle of its lower left one. `at` moves it off that, `more` goes on its socket. */
+const panel = (id, nx, ny, more) => ({
+  id,
+  tags: ["panel"],
+  solid: [{ center: [(nx - 1) / 4, (ny - 1) / 4, 0.03], size: [nx / 2, ny / 2, 0.04] }],
+  sockets: [socket("back", "point", "back", [0, 0, 0], [0, 0, -1], UP, more)],
+});
+const CLAD_KIT = {
+  name: "bench-clad",
+  pieces: [
+    block("block", [6, 4, 6]),
+    block("slab", [60, 30, 1]),
+    panel("one", 1, 1),
+    panel("two", 2, 1),
+    panel("four", 2, 2),
+    // Hinged a hand off its upper edge, and swinging out from the wall.
+    {
+      id: "hatch",
+      tags: ["panel"],
+      solid: [{ center: [0, -0.24, 0.03], size: [0.46, 0.46, 0.04] }],
+      sockets: [socket("back", "point", "back", [0, 0, 0], [0, 0, -1], UP, { joint: { type: "hinge", axis: [1, 0, 0], min: 0, max: 60, keepOut: 0.05 } })],
+    },
+  ],
+};
+const TURNS = [0, 90, 180, 270];
+const COVER = (from) => [
+  {
+    from,
+    at: { cells: 0.5 },
+    place: [{ piece: "one", socket: "back" }, { piece: "two", socket: "back", turns: TURNS, weight: 3 }, { piece: "four", socket: "back", turns: TURNS, weight: 3 }],
+    must: [{ rule: "overhang" }],
+  },
+];
+const HATCHES = [{ from: { socket: ["px", "nx", "pz", "nz"] }, at: { every: 0.5 }, place: [{ piece: "hatch", socket: "back" }], must: [{ rule: "overhang" }] }];
+
 const grow = (pass, maxDepth) => [
   {
     from: { tag: "end", ...(pass && { pass }) },
@@ -166,6 +213,12 @@ const swing = (rig) => run(rigAttach, { kit: SWING_KIT, rules: LAMPS, pass: "lam
 const tie = (rig, tag, more) =>
   run(rigLink, { kit: SWING_KIT, rules: [{ from: { tag }, to: { socket: ["front", "back"] }, toAt: { every: 0.6 }, distance: [0.6, 5], slack: [0.25, 0.6], perPiece: 2, ...more }] }, rig);
 
+/** Panels over every face of what stands: the count is of the panels alone. */
+const clad = (rules, starts) => {
+  const out = run(rigAttach, { kit: CLAD_KIT, rules }, starts);
+  return pieces(out) - pieces(starts);
+};
+
 /** A host's frame: every joint set, every matrix and cable worked out. The time runs on, so no two are alike. */
 let clock = 0;
 function frame(motion) {
@@ -192,16 +245,19 @@ const CASES = [
   { name: "one long line, a noise weight", run: () => line(NOISE) },
   { name: "cables over the finite rig", run: () => links(linked5k) },
   { name: "cables over the block", run: () => links(linkedBlock) },
+  { name: "panels over 12 blocks", run: () => clad(COVER({ tag: "face" }), roots(12, 8, "block")) },
+  { name: "panels over one wall", run: () => clad(COVER({ socket: "pz" }), roots(1, 8, "slab")) },
 ];
 /** Timed after the others and not among them: what they leave to collect would be charged to the smallest case above. */
 const MOVING = [
   { name: "500 bodies hung under the rig", run: () => pieces(swing(bare5k)) - pieces(bare5k) },
+  { name: "hatches over a block", run: () => clad(HATCHES, roots(1, 8, "block")) },
   { name: "cables to what swings", run: () => tie(swung5k, "tip").rig[0].geo.primitiveCount },
   { name: "a frame: 500 bodies, 500 cables", target: 0.5, run: () => frame(motion) },
 ];
 
 const WARM = 10;
-const ROUNDS = 60;
+const ROUNDS = 40;
 for (const group of [CASES, MOVING]) {
   for (const c of group) c.ms = [];
   for (let i = 0; i < WARM + ROUNDS; i++) {

@@ -4064,13 +4064,18 @@ rotates the new piece about the join by that many degrees.
 along the frame's +X. It takes any number of pieces unless `capacity` says
 otherwise, and `spacing` keeps them that far apart. In the kit above, `under`
 has `out` down and `up` along -X, so its +X is the section's length.
+`kind: "face"` is a rectangle of `size: [width, height]` metres. Here `at` is
+its lower left corner seen from outside: the width runs along the frame's +X
+and the height along its `up`. It holds any number of pieces too, and
+`capacity` and `spacing` mean what they do on a rail. See
+[Covering faces](#covering-faces).
 
 Two pieces that join may touch but not enter each other. If they should, as a
 spigot enters a tube, give the sockets a `contact` depth in metres. The depths
 of the two sockets add up.
 
 A socket's `joint` lets what joins there move, see [Moving parts](#moving-parts).
-`stretch`, `size` and `kind: "face"` are refused as not supported yet.
+`stretch` is refused as not supported yet.
 
 ### Where the kit lives
 
@@ -4118,7 +4123,7 @@ first rule that matches a socket has it; later ones are not tried.
 | `from` | which sockets: `tag`, `socket`, `piece`, `pieceTag`, `pass`, each a name or a list. All that are given must match. |
 | `place` | the options: `{ piece, socket, turns?, weight? }`. `socket` is the new piece's own point socket. One that fits is drawn by weight. |
 | `else` | one option to use when nothing in `place` fits, such as an end cap. |
-| `at` | on a rail, where to try: `{ "every": metres }`, `{ "count": n }`, `{ "random": n }`, or a list of metres. The default is the middle. |
+| `at` | on a rail or a face, where to try, below. The default is the middle. |
 | `chance` | 0 to 1, how likely a place is used at all. |
 | `priority` | higher goes first within a wave. |
 | `maxDepth` | the most joins from the root. |
@@ -4130,8 +4135,30 @@ first rule that matches a socket has it; later ones are not tried.
 | `name` | what `rejects` calls the rule. |
 
 `weight` and `chance` also take a field in its JSON form, read at the open
-socket. It can read `P`, `rot`, `seed`, `depth`, `along` and `socketAt`, but
-not a graph param.
+socket. It can read `P`, `rot`, `seed`, `depth`, `along`, `socketAt` and
+`socketSize`, but not a graph param. The last two are two numbers each: where on
+the rail or face the place is, and how large that is. The second is 0 on a rail.
+Pick one with `component`:
+
+```json
+{ "fn": "component", "index": 0, "args": [{ "fn": "attribute", "name": "socketAt", "tupleSize": 2 }] }
+```
+
+`at` takes one of these:
+
+| `at` | Tries |
+| --- | --- |
+| `{ "every": 0.5 }` | places that far apart, from one end to the other, centred, the ends included when they fall on one |
+| `{ "cells": 0.5 }` | the middle of each whole cell of a grid of that size, centred |
+| `{ "count": 3 }` | that many, spread evenly |
+| `{ "random": 20 }` | that many, drawn anywhere |
+| `[0.2, 0.7]` | the places listed: metres from the start of a rail. On a face each is a pair from its corner, `[[0.2, 0.5], [0.7, 0.5]]`. |
+
+On a face `every`, `cells` and `count` go both ways. Give a pair for a different
+number each way, along its width first: `{ "cells": [1.2, 0.6] }`. A face smaller
+than one cell has no places. One socket may have up to 1,048,576, and two within
+a millimetre of each other count as one. `rigLink` tries each place against every
+other in reach, so give it far fewer than that.
 
 ### Conditions and limits
 
@@ -4151,12 +4178,90 @@ each other.
 | `{ "rule": "clearOfPath", "radius": 2 }` | it keeps that far from the polylines on the `avoid` pin. `width` and `height` in place of `radius` keep a rectangular section clear. |
 | `{ "rule": "minDistance", "tag": "lamp", "distance": 1 }` | its origin is at least that far from the origin of every piece with the tag. |
 | `{ "rule": "maxRun", "tag": "support", "metres": 8 }` | there is no more than that much structure since the last piece with the tag, or the root. |
+| `{ "rule": "overhang", "metres": 0 }` | its box reaches no further than that past the ends of the rail, or the edges of the face, that it joins. The default is 0. At a point socket it always holds. |
 
 `limits` are budgets for the node: `{ "tag": "truss", "max": 60 }`, or with
 `"by": "cost"` for the sum of the pieces' costs. They count what is already in
 the rig as well.
 
 Boxes to keep clear go on the `volumes` pin. `rigReserve` makes them.
+
+### Covering faces
+
+Cladding uses the same nodes. A wall is a piece with a face socket, and a panel
+is a piece that joins it. This covers a wall of 6 by 3 m, less a doorway:
+
+```json
+{
+  "formatVersion": 1,
+  "seed": 3,
+  "nodes": [
+    { "id": "start", "type": "pointList", "params": { "positions": [0, 0, 0] } },
+    { "id": "piece", "type": "setAttribute",
+      "params": { "name": "pieceType", "type": "string", "stringValue": "wall" } },
+    { "id": "door", "type": "pointList", "params": { "positions": [1.5, 1, 0.25] } },
+    { "id": "doorway", "type": "setBounds",
+      "params": { "boundsMin": [-0.5, -1, -0.5], "boundsMax": [0.5, 1, 0.5] } },
+    { "id": "keep", "type": "rigReserve", "params": {} },
+    { "id": "panels", "type": "rigAttach",
+      "params": {
+        "kit": { "name": "cladding", "pieces": [
+          { "id": "wall", "tags": ["wall"],
+            "solid": [{ "center": [0, 1.5, 0], "size": [6, 3, 0.4] }],
+            "sockets": [
+              { "id": "front", "kind": "face", "tag": "face", "size": [6, 3],
+                "frame": { "at": [-3, 0, 0.2], "out": [0, 0, 1], "up": [0, 1, 0] } } ] },
+          { "id": "wide", "tags": ["panel"],
+            "solid": [{ "center": [0.25, 0, 0.03], "size": [0.98, 0.48, 0.05] }],
+            "sockets": [
+              { "id": "back", "kind": "point", "tag": "back",
+                "frame": { "at": [0, 0, 0], "out": [0, 0, -1], "up": [0, 1, 0] } } ] },
+          { "id": "tile", "tags": ["panel"],
+            "solid": [{ "center": [0, 0, 0.03], "size": [0.48, 0.48, 0.05] }],
+            "sockets": [
+              { "id": "back", "kind": "point", "tag": "back",
+                "frame": { "at": [0, 0, 0], "out": [0, 0, -1], "up": [0, 1, 0] } } ] } ] },
+        "rules": [
+          { "from": { "tag": "face" }, "at": { "cells": 0.5 },
+            "place": [
+              { "piece": "wide", "socket": "back", "turns": [0, 90, 180, 270], "weight": 4 },
+              { "piece": "tile", "socket": "back" } ],
+            "must": [{ "rule": "overhang" }] } ] } },
+    { "id": "draw", "type": "spawnInstances", "params": { "assetAttr": "pieceType" } }
+  ],
+  "connections": [
+    { "from": ["start", "out"], "to": ["piece", "in"] },
+    { "from": ["door", "out"], "to": ["doorway", "in"] },
+    { "from": ["piece", "out"], "to": ["keep", "rig"] },
+    { "from": ["doorway", "out"], "to": ["keep", "in"] },
+    { "from": ["keep", "rig"], "to": ["panels", "rig"] },
+    { "from": ["keep", "volumes"], "to": ["panels", "volumes"] },
+    { "from": ["panels", "rig"], "to": ["draw", "in"] }
+  ],
+  "outputs": [
+    { "id": "panels", "pin": "rig", "name": "rig" },
+    { "id": "draw", "pin": "instances", "name": "instances" }
+  ]
+}
+```
+
+What makes the panels meet and leave no hole:
+
+- `at` is `cells`, and every panel is a whole number of cells across. Drawn a
+  little smaller, as here, they leave a joint between them.
+- A panel's socket is in the middle of one of its cells, not of the panel. It
+  then stays on the grid whichever way it is turned.
+- `overhang` in `must` keeps panels inside the edges.
+- A panel of one cell is among them. It fits wherever a cell is still free.
+
+A panel does not stretch. A face that is not a whole number of cells across is
+left with an even margin all round. Where two walls meet at an inner angle, the
+panels of one take the room of the last cells of the other. Offer a narrower
+panel for those, in a pass after.
+
+Nothing has to say which walls are hidden: against another block, a panel does
+not fit. A panel may itself have a face or a joint, so a hatch is a panel whose
+door hangs on a hinge. [The cladding demo](../demos/cladding/) has both.
 
 ### Links: cables, braces and closures
 
@@ -4208,7 +4313,7 @@ after it if the cables should find their way between the lamps.
 | Key | Meaning |
 | --- | --- |
 | `from`, `to` | the sockets a link may start at and end on, picked as in the other rules. `to` is the same as `from` unless given. Only open sockets are used, and a place holds one link. |
-| `at`, `toAt` | on rails, the places to try, as above. `toAt` is the same as `at` unless given. |
+| `at`, `toAt` | on rails and faces, the places to try, as above. `toAt` is the same as `at` unless given. |
 | `distance` | `[least, most]` metres between the two ends. Required, but for a closure, where it is `[0, 0.01]`. |
 | `kind` | `"cable"`, `"brace"` or `"closure"`. |
 | `type` | a name of yours, written to `linkType`. The default is the kind. |
@@ -4408,7 +4513,8 @@ every joint above it, and the pieces placed after it keep out of that room.
   sweep into each other.
 - A piece that turns at its join usually cuts into what carries it. Give the
   joint a `keepOut` a little larger than that corner. If nothing hangs from a
-  joint and `rejects` says `sweep`, look there first.
+  joint and `rejects` says `sweep`, look there first. A hatch that only turns
+  away from the wall it lies on needs none.
 - The room is made of boxes that hold every position, so it is a little larger
   than the true one. Under a chain of joints it grows fast: keep the limits
   narrow. A ball takes the most, so use a hinge where one will do.

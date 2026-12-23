@@ -12,6 +12,13 @@
  * A turn is cut into steps, and each step's box is the box itself, turned to
  * the step's middle and let out by exactly what the rest of the step needs.
  * Everything is `+ - * /` and `sqrt`, as every decision in the solver is.
+ *
+ * A step's box is roomy: a hatch lying on a wall turns away from it, and the
+ * box round its first 15 degrees reaches into the wall. So where one hinge is
+ * all that moves the two, a step that meets something is looked at again
+ * ({@link Sweeps.closer}): first whether every corner stays on the outer side
+ * of one face of the thing met, which is exact and is what a wall needs, then
+ * by halves of the step, and halves of those, before the answer is that they meet.
  */
 import { type OrientedBoxes, OVERLAP, boxesMeet } from "../nodes/boxTable.js";
 import type { Bodies } from "./bodies.js";
@@ -24,6 +31,13 @@ import { Boxes, extent } from "./boxes.js";
 const STEP = 15;
 /** The most boxes one box's sweep is made of. Past it the steps are wider, and hold more room than is used. */
 const MOST = 48;
+
+/** Degrees a turn is halved down to before what it still meets counts as met. A metre from the hinge that is a millimetre. */
+const FINEST = STEP / 128;
+/** The same where both turn, and there is far more to look through. */
+const FINEST_PAIR = STEP / 16;
+/** The most halves looked at. Past it the answer is that they meet, which is always safe. */
+const MOST_LOOKS = 256;
 
 /** What each corner of box `i` of `from` reaches along the box's own axes, for a turn of up to a half angle either way. */
 function turned(from: OrientedBoxes, i: number, pivot: ArrayLike<number>, p: number, axis: ArrayLike<number>, w: number, sin: number, cos: number): void {
@@ -289,6 +303,10 @@ export class Sweeps {
   first = new Int32Array(64);
   private ends = new Int32Array(512);
   private used = 0;
+  /** Each entry's box at rest, then what its joint's `keepOut` leaves of it, from `rest[e]` up to `restEnd[e]`. */
+  private readonly still = new Boxes(64);
+  private rest = new Int32Array(64);
+  private restEnd = new Int32Array(64);
   /** The extent of the last run, that the world sees, 6 per entry: least then most. */
   span = new Float64Array(64 * 6);
   private readonly cut = new Boxes(8);
@@ -297,6 +315,7 @@ export class Sweeps {
     this.count = 0;
     this.used = 0;
     this.rows.count = 0;
+    this.still.count = 0;
   }
 
   private entry(body: number, bodyB: number, kind: number, owner: number, runs: number): number {
@@ -326,14 +345,21 @@ export class Sweeps {
       this.ends[this.used++] = b1;
     }
     this.measure(e, b0, b1);
+    const { still } = this;
+    this.rest[e] = still.count;
+    still.copy(from, i, still.push());
     const keepOut = bodies.limits[body * 4 + 3];
     if (keepOut > 0) {
       cut.count = 0;
       // What a slide moves leaves the ball, so nothing of it is let off.
       if (bodies.type[body] === SLIDE) cut.copy(from, i, cut.push());
       else cutBall(from, i, bodies.P, body * 3, keepOut, cut);
-      for (let c = 0; c < cut.count; c++) sweepJoint(cut, c, c + 1, bodies, body, rows, step, most);
+      for (let c = 0; c < cut.count; c++) {
+        still.copy(cut, c, still.push());
+        sweepJoint(cut, c, c + 1, bodies, body, rows, step, most);
+      }
     }
+    this.restEnd[e] = still.count;
     this.ends[this.used++] = rows.count;
     return e;
   }
@@ -377,9 +403,163 @@ export class Sweeps {
     run.from = this.ends[f + r];
     run.to = this.ends[f + r + 1];
   }
+
+  /**
+   * Whether entry `e`, which has met some of `run` of `other` as the body it
+   * is jointed to sees it, still does when looked at closely. Anything but a
+   * hinge is taken at its word. `near`: with its keepOut cut away.
+   */
+  closer(bodies: Bodies, e: number, near: boolean, other: Boxes, run: Run): boolean {
+    const j = this.body[e];
+    if (this.loose[e] === 1 || bodies.type[j] !== HINGE) return true;
+    const cut = near && bodies.limits[j * 4 + 3] > 0;
+    const [from, to] = cut ? [this.rest[e] + 1, this.restEnd[e]] : [this.rest[e], this.rest[e] + 1];
+    for (let i = from; i < to; i++) {
+      TURN_A.begin(this.still, i, bodies, j);
+      LOOKS.length = 0;
+      LOOKS.push(TURN_A.min, 0);
+      for (let looks = 0; LOOKS.length > 0; looks++) {
+        if (looks === MOST_LOOKS) return true;
+        const level = LOOKS.pop()!;
+        const min = LOOKS.pop()!;
+        const box = TURN_A.hold(min, level);
+        let meets = false;
+        for (let q = run.from; q < run.to && !meets; q++) meets = boxesMeet(OVERLAP, box, box.half, 0, other, q) && !TURN_A.staysOutside(min, level, other, q);
+        if (!meets) continue;
+        const width = TURN_A.width(level);
+        if (width <= FINEST) return true;
+        const mid = min + width / 2;
+        // The half nearer rest last, so it is looked at first: what rests close is what meets.
+        if (mid > 0) LOOKS.push(mid, level + 1, min, level + 1);
+        else LOOKS.push(min, level + 1, mid, level + 1);
+      }
+    }
+    return false;
+  }
+
+  /** The same for two that are jointed to one body and both turn. */
+  closerPair(bodies: Bodies, e: number, other: Sweeps, y: number): boolean {
+    const [a, b] = [this.body[e], other.body[y]];
+    if (this.loose[e] === 1 || other.loose[y] === 1 || bodies.type[a] !== HINGE || bodies.type[b] !== HINGE) return true;
+    TURN_A.begin(this.still, this.rest[e], bodies, a);
+    TURN_B.begin(other.still, other.rest[y], bodies, b);
+    LOOKS.length = 0;
+    LOOKS.push(TURN_A.min, 0, TURN_B.min, 0);
+    for (let looks = 0; LOOKS.length > 0; looks++) {
+      if (looks === MOST_LOOKS) return true;
+      const levelB = LOOKS.pop()!;
+      const minB = LOOKS.pop()!;
+      const levelA = LOOKS.pop()!;
+      const minA = LOOKS.pop()!;
+      const box = TURN_A.hold(minA, levelA);
+      if (!boxesMeet(OVERLAP, box, box.half, 0, TURN_B.hold(minB, levelB), 0)) continue;
+      const [wide, high] = [TURN_A.width(levelA), TURN_B.width(levelB)];
+      if (Math.max(wide, high) <= FINEST_PAIR) return true;
+      if (wide >= high) LOOKS.push(minA, levelA + 1, minB, levelB, minA + wide / 2, levelA + 1, minB, levelB);
+      else LOOKS.push(minA, levelA, minB, levelB + 1, minA, levelA, minB + high / 2, levelB + 1);
+    }
+    return false;
+  }
 }
 
-const SWEEP_COLUMNS = ["body", "bodyB", "loose", "kind", "owner", "first", "span"] as const;
+/** One box carried round by one hinge, a part of its turn at a time: level 0 is all of it, and each level halves the one before. */
+class Turn {
+  min = 0;
+  private range = 0;
+  private from!: Boxes;
+  private i = 0;
+  private bodies!: Bodies;
+  private joint = 0;
+  private levels = 0;
+  /** What the box is let out to at each level, 6 numbers each. It is the same wherever in the turn the part is. */
+  private readonly out = new Float64Array(6 * 32);
+  private readonly box = new Boxes(1);
+
+  begin(from: Boxes, i: number, bodies: Bodies, joint: number): void {
+    this.from = from;
+    this.i = i;
+    this.bodies = bodies;
+    this.joint = joint;
+    this.min = bodies.limits[joint * 4];
+    this.range = bodies.limits[joint * 4 + 1] - this.min;
+    this.levels = 0;
+  }
+
+  width(level: number): number {
+    return this.range / 2 ** level;
+  }
+
+  /**
+   * Whether one face of box `q` of `other` has it on the outer side all through
+   * a part of the turn. A corner's distance from a plane goes as A cos + B sin,
+   * so the least of it is known and nothing is let out.
+   */
+  staysOutside(min: number, level: number, other: OrientedBoxes, q: number): boolean {
+    const width = this.width(level);
+    // A half circle or less has at most one lowest point inside it.
+    if (width > 180) return false;
+    const { from, i, bodies } = this;
+    const { P, world } = bodies;
+    const p = this.joint * 3;
+    const a = sinCosDeg(min);
+    const b = sinCosDeg(min + width);
+    for (let k = 0; k < 3; k++) {
+      const o = q * 9 + k * 3;
+      const [x, y, z] = [other.axes[o], other.axes[o + 1], other.axes[o + 2]];
+      const nw = x * world[p] + y * world[p + 1] + z * world[p + 2];
+      // From the plane through the pivot to the middle of the box.
+      const mid = x * (other.centre[q * 3] - P[p]) + y * (other.centre[q * 3 + 1] - P[p + 1]) + z * (other.centre[q * 3 + 2] - P[p + 2]);
+      let over = Infinity;
+      let under = -Infinity;
+      for (let c = 0; c < 8; c++) {
+        corner(from.centre, from.axes, from.half, i, c, P, p);
+        const along = V[0] * world[p] + V[1] * world[p + 1] + V[2] * world[p + 2];
+        const A = V[0] * x + V[1] * y + V[2] * z - along * nw;
+        const B =
+          (world[p + 1] * V[2] - world[p + 2] * V[1]) * x + (world[p + 2] * V[0] - world[p] * V[2]) * y + (world[p] * V[1] - world[p + 1] * V[0]) * z;
+        const [first, last] = [A * a.cos + B * a.sin, A * b.cos + B * b.sin];
+        const [rise, fall] = [B * a.cos - A * a.sin, B * b.cos - A * b.sin];
+        const r = Math.sqrt(A * A + B * B);
+        over = Math.min(over, along * nw + (rise <= 0 && fall >= 0 ? -r : Math.min(first, last)));
+        under = Math.max(under, along * nw + (rise >= 0 && fall <= 0 ? r : Math.max(first, last)));
+      }
+      const h = other.half[q * 3 + k];
+      const tol = ROUNDING * (Math.abs(P[p]) + Math.abs(P[p + 1]) + Math.abs(P[p + 2]) + Math.abs(mid) + h + Math.abs(over) + Math.abs(under));
+      if (over >= mid + h - tol || under <= mid - h + tol) return true;
+    }
+    return false;
+  }
+
+  /** The box that holds it through the part of the turn that starts at `min` degrees. */
+  hold(min: number, level: number): Boxes {
+    const { from, i, bodies, out, box } = this;
+    const p = this.joint * 3;
+    for (; this.levels <= level; this.levels++) {
+      const half = sinCosDeg(this.width(this.levels) / 2);
+      turned(from, i, bodies.P, p, bodies.world, p, half.sin, half.cos);
+      out.set(LO, this.levels * 6);
+      out.set(HI, this.levels * 6 + 3);
+    }
+    for (let k = 0; k < 3; k++) {
+      LO[k] = out[level * 6 + k];
+      HI[k] = out[level * 6 + 3 + k];
+    }
+    const at = sinCosDeg(min + this.width(level) / 2);
+    box.count = 0;
+    pushTurned(box, from, i, bodies.P, p, bodies.world, p, at.sin, at.cos);
+    return box;
+  }
+}
+
+/** What sums of numbers this large may be out by, as a share of them: things that touch do not meet. */
+const ROUNDING = 1e-12;
+
+const TURN_A = new Turn();
+const TURN_B = new Turn();
+/** What is left to look at: where each part of a turn starts, and its level. */
+const LOOKS: number[] = [];
+
+const SWEEP_COLUMNS = ["body", "bodyB", "loose", "kind", "owner", "first", "span", "rest", "restEnd"] as const;
 
 /** Rows `from` up to `to` of some boxes. */
 export interface Run {

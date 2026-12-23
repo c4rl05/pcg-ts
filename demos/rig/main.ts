@@ -47,9 +47,10 @@ import { createFpsMeter } from "../../shared/fps.js";
 import { type GraphPanelHandle, attachGraphPanel } from "../../shared/graph/panel.js";
 import { createOverlay } from "../../shared/overlay.js";
 import { makeRecooker } from "../../shared/recook.js";
+import { BODY_GLSL, bodies, riding, ridingDepth } from "../../shared/rigBodies.js";
 import { attachWordmark } from "../../shared/wordmark.js";
 import { CHANNELS, OUTPUTS, PASSES, type RigOptions, buildRigGraph, flightPath } from "./graph.js";
-import { BODY_GLSL, Moving, bodies, hanging, riding, ridingDepth } from "./moving.js";
+import { Moving, hanging } from "./moving.js";
 import { beamGeometry, lensGeometry, pieceGeometries, screenGeometry } from "./pieces.js";
 
 const query = new URLSearchParams(location.search);

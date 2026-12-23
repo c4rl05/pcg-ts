@@ -30,7 +30,7 @@ const RIG_TYPE_SURFACE = [
   // What a kit is made of.
   "Joint", "Kit", "KitBox", "KitRef", "PieceType", "RegisteredKit", "Socket", "SocketFrame", "Vec3",
   // What the nodes' json params hold: `rules`, `must` and `limits`.
-  "RailPlaces", "RigLimit", "RigMust", "RigOption", "RigRule", "RigSelector", "RuleNumber",
+  "PerWay", "RigLimit", "RigMust", "RigOption", "RigPlaces", "RigRule", "RigSelector", "RuleNumber",
   "RigLinkMust", "RigLinkRule", "RigReserveRule",
   // The nodes' params, with those types in place.
   "RigAttachParams", "RigGrowParams", "RigLinkParams", "RigReserveParams",

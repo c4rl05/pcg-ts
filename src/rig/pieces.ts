@@ -74,7 +74,9 @@ export class Pieces {
   /** The piece's own table socket that is taken by its join, or -1 for a root. */
   ownSocket = new Int32Array(256);
   slot = new Int32Array(256);
+  /** Where on its parent's socket, along that one's +X and +Y. */
   at = new Float32Array(256);
+  atY = new Float32Array(256);
   depth = new Int32Array(256);
   along = new Float32Array(256);
   alive = new Uint8Array(256);
@@ -124,6 +126,6 @@ export class Pieces {
 
 const PIECE_COLUMNS = [
   "type", "P", "quat", "rows", "idHi", "idLo", "parentHi", "parentLo", "body", "sweeps", "parent", "parentSocket",
-  "ownSocket", "slot", "at", "depth", "along", "alive", "firstChild", "nextSibling", "place", "choice", "firstBox", "firstSweep",
+  "ownSocket", "slot", "at", "atY", "depth", "along", "alive", "firstChild", "nextSibling", "place", "choice", "firstBox", "firstSweep",
   "firstPlace", "placeCount", "originBox",
 ] as const;

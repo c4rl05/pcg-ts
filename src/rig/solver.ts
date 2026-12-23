@@ -39,26 +39,33 @@ import type { AvoidPaths } from "./paths.js";
 import { NO_HIT, type Pieces } from "./pieces.js";
 import { mulRows, storeRotation } from "./pose.js";
 import {
+  CELLS,
+  COUNT,
   type CompiledLimit,
   type CompiledMust,
+  type CompiledPlaces,
   type CompiledRule,
   INSIDE,
+  LIST,
   MAX_RUN,
   MIN_DISTANCE,
   OUTSIDE,
+  OVERHANG,
   PATH_RADIUS,
   PATH_SECTION,
-  type RailPlaces,
+  RANDOM,
   UPRIGHT,
 } from "./rules.js";
 import { type Mover, Standing, type Volumes } from "./standing.js";
 import { type Run, Sweeps, cutBall, runsMeet } from "./sweep.js";
 
-/** Positions along a rail are whole multiples of this many metres, so the number hashed into an id is the number placed. */
+/** An id hashes a position on a rail or a face in whole steps of this many metres, so two places in one step are one place. */
 export const AT_STEP = 1 / 1024;
 
 /** How far off `upright` may be and still count: f32 rotations are this far off at most. */
 const UPRIGHT_EPS = 1e-6;
+/** How far past an edge still counts as on it: what adding up a kit's own decimals leaves. */
+const OVERHANG_EPS = 1e-6;
 
 export const PURPOSE_CHANCE = hashString("rig/chance");
 const PURPOSE_PICK = hashString("rig/pick");
@@ -92,13 +99,15 @@ export function rootId(bx: number, by: number, bz: number, seed: number): { hi: 
   return { hi, lo: hi === 0 && lo === 0 ? 1 : lo };
 }
 
-/** Places something could be put: one per point-socket slot or position on a rail, for sockets a rule answers for. */
+/** Places something could be put: one per point-socket slot or position on a rail or a face, for sockets a rule answers for. */
 export class Places {
   count = 0;
   piece = new Int32Array(1024);
   socket = new Int32Array(1024);
   slot = new Int32Array(1024);
-  at = new Float32Array(1024);
+  /** Where on the socket, along its +X and +Y. */
+  at = new Float64Array(1024);
+  atY = new Float64Array(1024);
   rule = new Int32Array(1024);
   hi = new Uint32Array(1024);
   lo = new Uint32Array(1024);
@@ -116,7 +125,7 @@ export class Places {
   }
 }
 
-const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "rule", "hi", "lo", "branch", "retreats", "empty"] as const;
+const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "atY", "rule", "hi", "lo", "branch", "retreats", "empty"] as const;
 
 /** Why a candidate was refused, one entry per refusal, for the `rejects` output. */
 export interface Rejects {
@@ -125,6 +134,7 @@ export interface Rejects {
   readonly type: number[];
   readonly parent: number[];
   readonly socket: number[];
+  /** Along +X and +Y, two a refusal. */
   readonly at: number[];
   readonly rule: number[];
   readonly reason: string[];
@@ -302,52 +312,60 @@ export class Solver {
         break;
       }
       if (rule < 0) continue;
-      if (t.socketRail[j] === 0) {
+      if (t.socketWide[j] === 0) {
         for (let slot = 0; slot < t.socketCapacity[j]; slot++) {
-          if (!slotTaken(s, p, j, slot)) this.addPlace(p, j, slot, 0, rule, branch);
+          if (!slotTaken(s, p, j, slot)) this.addPlace(p, j, slot, 0, 0, rule, branch);
         }
         continue;
       }
-      railStops(STOPS, o.rules[rule].at, t.socketLength[j], o.seed, s.idHi[p], s.idLo[p], t.socketHash[j]);
-      for (const at of STOPS) this.addPlace(p, j, 0, at, rule, branch);
+      stretchPlaces(PLACES, o.rules[rule].at, t.socketSize, j * 2, o.seed, s.idHi[p], s.idLo[p], t.socketHash[j]);
+      for (let i = 0; i < PLACES.length; i += 2) this.addPlace(p, j, 0, PLACES[i], PLACES[i + 1], rule, branch);
     }
     s.placeCount[p] = places.count - s.firstPlace[p];
   }
 
-  private addPlace(p: number, socket: number, slot: number, at: number, rule: number, branch: number): void {
+  private addPlace(p: number, socket: number, slot: number, at: number, atY: number, rule: number, branch: number): void {
     const { s, o, places } = this;
-    const step = Math.floor(at / AT_STEP + 0.5);
+    const step = placeStep(at);
+    // A socket has slots or a height, never both, so one word tells either.
+    const word = slot + placeStep(atY);
     const k = places.push();
     places.piece[k] = p;
     places.socket[k] = socket;
     places.slot[k] = slot;
-    places.at[k] = step * AT_STEP;
+    places.at[k] = at;
+    places.atY[k] = atY;
     places.rule[k] = rule;
     places.retreats[k] = 0;
     places.empty[k] = 0;
     places.branch[k] = branch < 0 ? k : branch;
     const name = o.table.socketHash[socket];
-    const hi = placeHash(ID_HI, o.seed, s.idHi[p], s.idLo[p], name, slot, step);
-    const lo = placeHash(ID_LO, o.seed, s.idHi[p], s.idLo[p], name, slot, step);
+    const hi = placeHash(ID_HI, o.seed, s.idHi[p], s.idLo[p], name, word, step);
+    const lo = placeHash(ID_LO, o.seed, s.idHi[p], s.idLo[p], name, word, step);
     places.hi[k] = hi;
     // 0,0 means "no parent", so no piece may have it.
     places.lo[k] = hi === 0 && lo === 0 ? 1 : lo;
     this.next.push(k);
   }
 
-  /** Why a rail has no room at a place, or undefined when it has. */
+  /** Why a rail or a face has no room at a place, or undefined when it has. */
   private crowded(place: number): "spacing" | "capacity" | undefined {
     const { s, places } = this;
     const t = this.o.table;
     const j = places.socket[place];
-    if (t.socketRail[j] === 0) return undefined;
-    // Two positions a spacing apart may each have been rounded by half a step.
-    const gap = Math.max(t.socketSpacing[j] - AT_STEP, AT_STEP / 2);
+    if (t.socketWide[j] === 0) return undefined;
+    const held = s.byId.get(places.hi[place], places.lo[place]);
+    if (held >= 0 && s.alive[held] === 1) return "spacing";
+    // Children already in the rig are where f32 columns say, so "that far apart" is but for their rounding.
+    const spacing = t.socketSpacing[j];
+    if (spacing === 0 && t.socketCapacity[j] === 0) return undefined;
+    const gap = spacing - 1e-6 - 2.5e-7 * (places.at[place] + places.atY[place]);
     let n = 0;
     for (let c = s.firstChild[places.piece[place]]; c >= 0; c = s.nextSibling[c]) {
       if (s.parentSocket[c] !== j) continue;
       n++;
-      if (Math.abs(s.at[c] - places.at[place]) < gap - 1e-9) return "spacing";
+      const [dx, dy] = [s.at[c] - places.at[place], s.atY[c] - places.atY[place]];
+      if (Math.sqrt(dx * dx + dy * dy) < gap) return "spacing";
     }
     return t.socketCapacity[j] > 0 && n >= t.socketCapacity[j] ? "capacity" : undefined;
   }
@@ -439,13 +457,14 @@ export class Solver {
       const p = places.piece[k];
       const j = places.socket[k];
       const at = places.at[k];
+      const atY = places.atY[k];
       mulRows(this.frameR, w * 9, t.socketRows, j * 9, s.rows, p * 9);
       const x = t.socketAt[j * 3];
       const y = t.socketAt[j * 3 + 1];
       const z = t.socketAt[j * 3 + 2];
       for (let a = 0; a < 3; a++) {
         this.frameP[w * 3 + a] =
-          s.P[p * 3 + a] + x * s.rows[p * 9 + a] + y * s.rows[p * 9 + 3 + a] + z * s.rows[p * 9 + 6 + a] + at * this.frameR[w * 9 + a];
+          s.P[p * 3 + a] + x * s.rows[p * 9 + a] + y * s.rows[p * 9 + 3 + a] + z * s.rows[p * 9 + 6 + a] + at * this.frameR[w * 9 + a] + atY * this.frameR[w * 9 + 3 + a];
       }
     }
     if (weights > this.weight.length) this.weight = new Float64Array(Math.max(weights, this.weight.length * 2));
@@ -462,10 +481,10 @@ export class Solver {
         }
       }
       if (mine.length === 0) continue;
-      const geo = this.sites.fill(mine, wave, places, s, this.frameP, this.frameR, (p, socket, at) => s.along[p] + across(o.table, s, p, socket, at));
+      const geo = this.sites.fill(mine, wave, places, s, t, this.frameP, this.frameR);
       const read = (field: Field, where: string): ArrayLike<number> => {
         const col = resolveOn(geo, "point", field, o.seed, o.node, where);
-        if (col.tupleSize !== 1) throw new Error(`${o.node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one`);
+        if (col.tupleSize !== 1) throw new Error(`${o.node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one, which \`component\` picks out of several`);
         return col.data;
       };
       if (isField(rule.chance)) {
@@ -786,8 +805,11 @@ export class Solver {
         case UPRIGHT:
           ok = this.upright(must);
           break;
+        case OVERHANG:
+          ok = this.withinSocket(k, rule, c, must.a);
+          break;
         case MAX_RUN:
-          ok = this.runTo(parent, places.socket[k], places.at[k], must.tag) + (this.tagged(type, must.tag) ? 0 : t.socketReach[rule.candSocket[c]]) <= must.a + 1e-6;
+          ok = this.runTo(parent, places.socket[k], places.at[k], places.atY[k], must.tag) + (this.tagged(type, must.tag) ? 0 : t.socketReach[rule.candSocket[c]]) <= must.a + 1e-6;
           break;
         case INSIDE:
         case OUTSIDE:
@@ -834,10 +856,25 @@ export class Solver {
     return t.typeTag[type * t.tags.length + tag] === 1;
   }
 
+  /** Whether the candidate's box reaches no more than `past` metres beyond the ends of a rail, or the edges of a face. */
+  private withinSocket(k: number, rule: CompiledRule, c: number, past: number): boolean {
+    const { places } = this;
+    const { socketSize: size } = this.o.table;
+    const span = rule.candSpan;
+    const most = past + OVERHANG_EPS;
+    for (let a = 0; a < 2; a++) {
+      const reach = size[places.socket[k] * 2 + a];
+      if (reach === 0) continue;
+      const at = a === 0 ? places.at[k] : places.atY[k];
+      if (at + span[c * 4 + a * 2] < -most || at + span[c * 4 + a * 2 + 1] > reach + most) return false;
+    }
+    return true;
+  }
+
   /** Metres of structure from the nearest piece with `tag` above the join (or the root) to the join itself. */
-  private runTo(parent: number, socket: number, at: number, tag: number): number {
+  private runTo(parent: number, socket: number, at: number, atY: number, tag: number): number {
     const { s } = this;
-    const here = s.along[parent] + across(this.o.table, s, parent, socket, at);
+    const here = s.along[parent] + across(this.o.table, s, parent, socket, at, atY);
     let p = parent;
     while (s.parent[p] >= 0 && !this.tagged(s.type[p], tag)) p = s.parent[p];
     return here - s.along[p];
@@ -1007,7 +1044,7 @@ export class Solver {
         else drawn.copy(pair, 1, drawn.push());
         theirs.from = 0;
         theirs.to = drawn.count;
-        if (runsMeet(drawnSweeps.rows, mine, drawn, theirs)) return true;
+        if (runsMeet(drawnSweeps.rows, mine, drawn, theirs) && drawnSweeps.closer(bodies, 0, true, drawn, theirs)) return true;
       }
     }
     return false;
@@ -1035,8 +1072,9 @@ export class Solver {
     s.ownSocket[p] = rule.candSocket[c];
     s.slot[p] = places.slot[k];
     s.at[p] = places.at[k];
+    s.atY[p] = places.atY[k];
     s.depth[p] = s.depth[parent] + 1;
-    s.along[p] = s.along[parent] + across(this.o.table, s, parent, places.socket[k], places.at[k]);
+    s.along[p] = s.along[parent] + across(this.o.table, s, parent, places.socket[k], places.at[k], places.atY[k]);
     s.place[p] = k;
     s.choice[p] = c;
     const held = s.byId.get(s.idHi[p], s.idLo[p]);
@@ -1144,7 +1182,7 @@ export class Solver {
     out.type.push(type);
     out.parent.push(p);
     out.socket.push(places.socket[k]);
-    out.at.push(places.at[k]);
+    out.at.push(places.at[k], places.atY[k]);
     out.rule.push(places.rule[k]);
     out.reason.push(reason);
     out.hit.push(hit);
@@ -1152,27 +1190,48 @@ export class Solver {
   }
 }
 
-const STOPS: number[] = [];
+const PLACES: number[] = [];
 
-/** Where along a rail `at` says to try, in metres from its start, into `out`. */
-export function railStops(out: number[], at: RailPlaces, length: number, seed: number, hi: number, lo: number, socket: number): void {
+/** The most places one rule may try on one rail or face. */
+const MOST_PLACES = 1 << 20;
+
+/** The whole number of {@link AT_STEP}s nearest to a position, which is what an id hashes. */
+export const placeStep = (at: number): number => Math.floor(at / AT_STEP + 0.5);
+
+/**
+ * Where on a rail or a face `at` says to try, into `out`: metres along the
+ * socket's +X and +Y, two numbers a place. `size` holds the socket's own at
+ * `o`; a rail has no height, so all its places are at 0.
+ */
+export function stretchPlaces(out: number[], at: CompiledPlaces, size: ArrayLike<number>, o: number, seed: number, hi: number, lo: number, socket: number): void {
   out.length = 0;
-  if (isList(at)) {
-    for (const v of at) if (v <= length) out.push(v);
-  } else if ("every" in at) {
-    // As many as fit a full step apart, centred on the rail.
-    const n = Math.floor(length / at.every + 1e-9) + 1;
-    const start = (length - (n - 1) * at.every) / 2;
-    for (let k = 0; k < n; k++) out.push(start + k * at.every);
-  } else if ("count" in at) {
-    for (let k = 0; k < at.count; k++) out.push(((k + 0.5) / at.count) * length);
-  } else {
-    for (let k = 0; k < at.random; k++) out.push(hashFloat(placeHash(PURPOSE_AT, seed, hi, lo, socket, k, 0)) * length);
+  const [width, height] = [size[o], size[o + 1]];
+  if (at.mode === LIST) {
+    for (let i = 0; i < at.list.length; i += 2) if (at.list[i] <= width && at.list[i + 1] <= height) out.push(at.list[i], at.list[i + 1]);
+    return;
   }
+  if (at.mode === RANDOM) {
+    for (let k = 0; k < at.x; k++) {
+      out.push(hashFloat(placeHash(PURPOSE_AT, seed, hi, lo, socket, k, 0)) * width, hashFloat(placeHash(PURPOSE_AT, seed, hi, lo, socket, k, 1)) * height);
+    }
+    return;
+  }
+  const across = placesAlong(at.mode, at.x, width);
+  const up = placesAlong(at.mode, at.y, height);
+  if (across.n * up.n > MOST_PLACES) {
+    throw new Error(`${at.where} makes ${across.n * up.n} places on a socket ${width} by ${height} m; the most is ${MOST_PLACES}. Set ${at.mode === COUNT ? "a lower count" : "them farther apart"}`);
+  }
+  for (let v = 0; v < up.n; v++) for (let u = 0; u < across.n; u++) out.push(across.first + u * across.step, up.first + v * up.step);
 }
 
-function isList(at: RailPlaces): at is readonly number[] {
-  return Array.isArray(at);
+/** How many places fit one way, where the first is and how far apart they are. */
+function placesAlong(mode: CompiledPlaces["mode"], by: number, size: number): { n: number; first: number; step: number } {
+  if (size === 0) return { n: 1, first: 0, step: 0 };
+  if (mode === COUNT) return { n: by, first: size / by / 2, step: size / by };
+  // As many whole steps as fit, centred: a place at both ends of each, or in the middle of it.
+  const whole = Math.floor(size / by + 1e-9);
+  const first = Math.max(0, (size - whole * by) / 2);
+  return mode === CELLS ? { n: whole, first: first + by / 2, step: by } : { n: whole + 1, first, step: by };
 }
 
 /**
@@ -1207,11 +1266,11 @@ export function slotTaken(s: Pieces, p: number, socket: number, slot: number): b
 }
 
 /** Metres through piece `p`, from its own join (or its origin, for a root) to a place on it. */
-export function across(t: KitTable, s: Pieces, p: number, socket: number, at: number): number {
+export function across(t: KitTable, s: Pieces, p: number, socket: number, at: number, atY: number): number {
   const own = s.ownSocket[p];
   let sum = 0;
   for (let a = 0; a < 3; a++) {
-    const d = t.socketAt[socket * 3 + a] + at * t.socketRows[socket * 9 + a] - (own < 0 ? 0 : t.socketAt[own * 3 + a]);
+    const d = t.socketAt[socket * 3 + a] + at * t.socketRows[socket * 9 + a] + atY * t.socketRows[socket * 9 + 3 + a] - (own < 0 ? 0 : t.socketAt[own * 3 + a]);
     sum += d * d;
   }
   return Math.sqrt(sum);
@@ -1228,7 +1287,8 @@ export class SiteGeometry {
     pts.add("seed", "u32", 1);
     pts.add("depth", "i32", 1);
     pts.add("along", "f32", 1);
-    pts.add("socketAt", "f32", 1);
+    pts.add("socketAt", "f32", 2);
+    pts.add("socketSize", "f32", 2);
   }
 
   fill(
@@ -1236,9 +1296,9 @@ export class SiteGeometry {
     wave: readonly number[],
     places: Places,
     s: Pieces,
+    t: KitTable,
     P: Float64Array,
     R: Float64Array,
-    alongTo: (piece: number, socket: number, at: number) => number,
   ): Geometry {
     const pts = this.geo.attrs.point;
     pts.resize(mine.length);
@@ -1248,6 +1308,7 @@ export class SiteGeometry {
     const depth = pts.require("depth").writable();
     const along = pts.require("along").writable();
     const at = pts.require("socketAt").writable();
+    const size = pts.require("socketSize").writable();
     for (let m = 0; m < mine.length; m++) {
       const w = mine[m];
       const k = wave[w];
@@ -1257,8 +1318,10 @@ export class SiteGeometry {
       storeRotation(SITE_R, 0, rot, m * 4);
       seed[m] = places.lo[k];
       depth[m] = s.depth[p] + 1;
-      along[m] = alongTo(p, places.socket[k], places.at[k]);
-      at[m] = places.at[k];
+      along[m] = s.along[p] + across(t, s, p, places.socket[k], places.at[k], places.atY[k]);
+      at[m * 2] = places.at[k];
+      at[m * 2 + 1] = places.atY[k];
+      for (let a = 0; a < 2; a++) size[m * 2 + a] = t.socketSize[places.socket[k] * 2 + a];
     }
     return this.geo;
   }

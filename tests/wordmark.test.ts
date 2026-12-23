@@ -71,6 +71,7 @@ describe("the wordmark", () => {
       "brick-build",
       "cave",
       "city",
+      "cladding",
       "eiffel",
       "galaxy",
       "gpu-world",

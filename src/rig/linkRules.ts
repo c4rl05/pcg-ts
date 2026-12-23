@@ -4,7 +4,7 @@ import type { KitTable } from "./kitTable.js";
 import { FARTHEST as WORLD } from "./kit.js";
 import { BRACE, CABLE, CLOSURE, LINK_KINDS, type LinkCode } from "./links.js";
 import { sinCosDeg } from "./pose.js";
-import { type CompiledMust, type CompiledSelector, INSIDE, OUTSIDE, PATH_RADIUS, PATH_SECTION, type RailPlaces, Reader, type RigMust, type RigSelector, type RuleNumber } from "./rules.js";
+import { type CompiledMust, type CompiledSelector, INSIDE, OUTSIDE, PATH_RADIUS, PATH_SECTION, type CompiledPlaces, type RigPlaces, Reader, type RigMust, type RigSelector, type RuleNumber } from "./rules.js";
 
 /** One way to join pieces that already stand. */
 export type RigLinkRule = {
@@ -18,10 +18,10 @@ export type RigLinkRule = {
   readonly from?: RigSelector;
   /** Sockets it may end on. Default: the ones it starts from. */
   readonly to?: RigSelector;
-  /** Rails only: where along one a link may be tied. Default { count: 1 }, the middle. */
-  readonly at?: RailPlaces;
+  /** Rails and faces only: where on one a link may be tied. Default { count: 1 }, the middle. */
+  readonly at?: RigPlaces;
   /** The same for `to`. Default: `at`. */
-  readonly toAt?: RailPlaces;
+  readonly toAt?: RigPlaces;
   /** Least and most metres between the two ends. Required but for a closure, whose default is [0, 0.01]. */
   readonly distance?: readonly [number, number];
   /** The straight line between the ends leaves each socket within this many degrees of its `out`. */
@@ -69,8 +69,8 @@ export interface CompiledLinkRule {
   readonly from: CompiledSelector;
   /** Undefined: the same places as `from`. */
   readonly to: CompiledSelector | undefined;
-  readonly at: RailPlaces;
-  readonly toAt: RailPlaces;
+  readonly at: CompiledPlaces;
+  readonly toAt: CompiledPlaces;
   readonly least: number;
   readonly most: number;
   /** Cosine of `facing`, or -2 for no condition. */
@@ -148,16 +148,18 @@ export function compileLinkRules(node: string, rules: unknown, shared: unknown, 
     if (o.name !== undefined && typeof o.name !== "string") throw read.fail(`${where}.name`, "must be a string");
     const pick = o.pick === undefined ? NEAREST : ["nearest", "farthest", "random"].indexOf(o.pick as string);
     if (pick < 0) throw read.fail(`${where}.pick`, `must be "nearest", "farthest" or "random", got ${JSON.stringify(o.pick)}`);
-    const at = read.places(o.at, `${where}.at`);
+    const from = read.selector(o.from, `${where}.from`);
+    const to = o.to === undefined ? undefined : read.selector(o.to, `${where}.to`);
+    const at = read.places(o.at, `${where}.at`, from.match);
     return {
       name: (o.name as string | undefined) ?? `rule ${r}`,
       where,
       kind,
       type: (o.type as string | undefined) ?? LINK_KINDS[kind],
-      from: read.selector(o.from, `${where}.from`),
-      to: o.to === undefined ? undefined : read.selector(o.to, `${where}.to`),
+      from,
+      to,
       at,
-      toAt: o.toAt === undefined ? at : read.places(o.toAt, `${where}.toAt`),
+      toAt: o.toAt === undefined && to === undefined ? at : read.places(o.toAt ?? o.at, `${where}.${o.toAt === undefined ? "at" : "toAt"}`, (to ?? from).match),
       least,
       most,
       facing: o.facing === undefined ? -2 : sinCosDeg(read.number(o.facing, `${where}.facing`, 0, 180)).cos,

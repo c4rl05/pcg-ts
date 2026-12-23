@@ -370,6 +370,7 @@ export function readRig(node: string, geo: Geometry, given: Geometry | undefined
     pieces.parentHi[p] = parentId === undefined ? 0 : parentId[i * 2];
     pieces.parentLo[p] = parentId === undefined ? 0 : parentId[i * 2 + 1];
     pieces.at[p] = at === undefined ? 0 : at[i * 2];
+    pieces.atY[p] = at === undefined ? 0 : at[i * 2 + 1];
     pieces.slot[p] = slot === undefined ? 0 : slot[i];
     pieces.depth[p] = depth === undefined ? 0 : depth[i];
     pieces.along[p] = along === undefined ? 0 : along[i];
@@ -448,7 +449,7 @@ function closeSockets(links: Links, l: number, table: KitTable, s: Pieces): void
     for (let j = table.socketStart[t]; j < table.socketStart[t + 1]; j++) {
       let off = 0;
       for (let k = 0; k < 3; k++) off = Math.max(off, Math.abs(links.anchor[l * 6 + e * 3 + k] - table.socketAt[j * 3 + k]));
-      if (table.socketRail[j] === 0 && off < 1e-5 && j !== s.ownSocket[p] && !links.closes(p, j)) found.push(j);
+      if (table.socketWide[j] === 0 && off < 1e-5 && j !== s.ownSocket[p] && !links.closes(p, j)) found.push(j);
     }
     return found;
   });
@@ -689,6 +690,7 @@ export function writeRig(
     parentSocket[i] = parentSocketCode[s.parentSocket[p]];
     ownSocket[i] = ownSocketCode[s.ownSocket[p]];
     socketAt[i * 2] = s.at[p];
+    socketAt[i * 2 + 1] = s.atY[p];
     socketSlot[i] = s.slot[p];
     body[i * 2] = bodies.hi[s.body[p]];
     body[i * 2 + 1] = bodies.lo[s.body[p]];
@@ -707,7 +709,7 @@ export function writeRig(
 /**
  * STRETCHES: pieces joined end to end in one straight line, whichever way each
  * is turned and wherever the line was begun. Returns whether two pieces are on
- * one. What hangs from a rail is not on its parent's, and a piece where lines
+ * one. What hangs from a rail or a face is not on its parent's, and a piece where lines
  * cross is on each of them. A moving joint ends one.
  */
 export function straightStretches(s: Pieces, t: KitTable): (a: number, b: number) => boolean {
@@ -721,7 +723,7 @@ export function straightStretches(s: Pieces, t: KitTable): (a: number, b: number
     }
     return q;
   };
-  const joins = (c: number): boolean => s.parent[c] >= 0 && s.body[s.parent[c]] === s.body[c] && t.socketRail[s.parentSocket[c]] === 0 && t.socketRail[s.ownSocket[c]] === 0;
+  const joins = (c: number): boolean => s.parent[c] >= 0 && s.body[s.parent[c]] === s.body[c] && t.socketWide[s.parentSocket[c]] === 0 && t.socketWide[s.ownSocket[c]] === 0;
   const { socketAt: at, socketRows: rows } = t;
   const opposite = (i: number, j: number): boolean => {
     const [x, y, z] = [rows[i * 9 + 6], rows[i * 9 + 7], rows[i * 9 + 8]];
@@ -791,7 +793,8 @@ function straightRuns(s: Pieces): { same: (a: number, b: number) => boolean; run
 /**
  * Rows, for a host that addresses pieces by number. Grown pieces that continue a run share
  * its group; pieces attached to a run share one group per side of it, so the
- * lamps under one stretch are a row. `groupIndex` counts along the row.
+ * lamps under one stretch are a row. `groupIndex` counts along the row, and
+ * over a face row by row from its lower edge.
  */
 function writeGroups(rig: ReadRig, inputs: number, grown: readonly number[], group: Uint8Array | ArrayLike<number>, index: Uint8Array | ArrayLike<number>): void {
   const { pieces: s, table: t } = rig;
@@ -805,9 +808,9 @@ function writeGroups(rig: ReadRig, inputs: number, grown: readonly number[], gro
     const j = s.parentSocket[p];
     // A piece that opens further places continues a run; one at the end of
     // the line hangs from its parent's, on the side it was put.
-    const continues = same(p, parent) && t.socketRail[j] === 0;
+    const continues = same(p, parent) && t.socketWide[j] === 0;
     const run = runOf(continues ? p : parent);
-    const key = continues || t.socketRail[j] === 0 ? `${runOf(p)}` : `${run}/${t.socketId[j]}`;
+    const key = continues || t.socketWide[j] === 0 ? `${runOf(p)}` : `${run}/${t.socketId[j]}`;
     const row = rows.get(key);
     if (row === undefined) rows.set(key, [g]);
     else row.push(g);
@@ -819,17 +822,42 @@ function writeGroups(rig: ReadRig, inputs: number, grown: readonly number[], gro
     const first = grown[row[0]];
     const parent = s.parent[first];
     const j = s.parentSocket[first];
-    // Along the rail for a row on one, along the join for a run.
-    const o = j * 9 + (t.socketRail[j] === 1 ? 0 : 6);
-    const d = [0, 1, 2].map((a) => t.socketRows[o] * s.rows[parent * 9 + a] + t.socketRows[o + 1] * s.rows[parent * 9 + 3 + a] + t.socketRows[o + 2] * s.rows[parent * 9 + 6 + a]);
-    const along = Float64Array.from(row, (g) => s.P[grown[g] * 3] * d[0] + s.P[grown[g] * 3 + 1] * d[1] + s.P[grown[g] * 3 + 2] * d[2]);
-    const byAlong = row.map((_, i) => i).sort((a, b) => along[a] - along[b] || a - b);
-    byAlong.forEach((r, i) => {
+    /** How far the join of each of the row is along one of the socket's axes, in the world. */
+    const measure = (axis: 0 | 1 | 2): Float64Array => {
+      const o = j * 9 + axis * 3;
+      const d = [0, 1, 2].map((a) => t.socketRows[o] * s.rows[parent * 9 + a] + t.socketRows[o + 1] * s.rows[parent * 9 + 3 + a] + t.socketRows[o + 2] * s.rows[parent * 9 + 6 + a]);
+      return Float64Array.from(row, (g) => {
+        const p = grown[g];
+        const own = s.ownSocket[p] * 3;
+        let sum = 0;
+        for (let a = 0; a < 3; a++) {
+          const join = s.P[p * 3 + a] + t.socketAt[own] * s.rows[p * 9 + a] + t.socketAt[own + 1] * s.rows[p * 9 + 3 + a] + t.socketAt[own + 2] * s.rows[p * 9 + 6 + a];
+          sum += join * d[a];
+        }
+        return sum;
+      });
+    };
+    // Along the rail or the face for a row on one, along the join for a run.
+    const along = measure(t.socketWide[j] === 1 ? 0 : 2);
+    const line = t.socketSize[j * 2 + 1] > 0 ? linesOf(measure(1)) : new Float64Array(row.length);
+    const inOrder = row.map((_, i) => i).sort((a, b) => line[a] - line[b] || along[a] - along[b] || a - b);
+    inOrder.forEach((r, i) => {
       groups[inputs + row[r]] = next;
       indices[inputs + row[r]] = i;
     });
     next++;
   }
+}
+
+/** Two pieces on a face this many metres apart up it, or less, are in one line. */
+const ONE_LINE = 1e-3;
+
+/** Which line from the bottom each height is in. */
+function linesOf(up: Float64Array): Float64Array {
+  const lines = new Float64Array(up.length);
+  const order = Array.from(up, (_, i) => i).sort((a, b) => up[a] - up[b]);
+  order.forEach((i, k) => (lines[i] = k === 0 ? 0 : lines[order[k - 1]] + (up[i] - up[order[k - 1]] > ONE_LINE ? 1 : 0)));
+  return lines;
 }
 
 /** The `rejects` output of `rigLink`: one point per refused pair, halfway between its ends. */
@@ -944,7 +972,7 @@ export function writeRejects(r: Rejects, rig: ReadRig, volumes: Volumes, rules: 
     const p = r.parent[i];
     pts.require("parentId").setTuple(i, [s.idHi[p], s.idLo[p]]);
     pts.require("parentSocket").setString(i, t.socketId[r.socket[i]]);
-    pts.require("socketAt").setTuple(i, [r.at[i], 0]);
+    pts.require("socketAt").setTuple(i, [r.at[i * 2], r.at[i * 2 + 1]]);
     pts.require("rule").setString(i, rules[r.rule[i]].name);
     pts.require("reason").setString(i, r.reason[i]);
     pts.require("wave").set(i, r.wave[i]);

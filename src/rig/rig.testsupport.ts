@@ -274,6 +274,7 @@ export interface Piece {
   readonly parentSocket: string;
   readonly ownSocket: string;
   readonly at: number;
+  readonly atY: number;
   readonly slot: number;
   readonly depth: number;
   readonly along: number;
@@ -304,6 +305,7 @@ export function readPieces(geo: Geometry, kit: Kit): Piece[] {
       parentSocket: str("parentSocket", i),
       ownSocket: str("ownSocket", i),
       at: at[i * 2],
+      atY: at[i * 2 + 1],
       slot: num("socketSlot")[i],
       depth: num("depth")[i],
       along: num("along")[i],
@@ -342,12 +344,12 @@ export function columnsOf(geo: Geometry, count = geo.pointCount): string {
 
 export const socketOf = (type: PieceType, id: string): Socket => type.sockets.find((s) => s.id === id)!;
 
-/** A socket in the world: where it is, its out, its up and the way a rail runs. */
-export function worldSocket(m: Pose, s: Socket, at = 0): { at: Vec3; out: Vec3; up: Vec3; x: Vec3 } {
+/** A socket in the world: where it is, its out, its up and the way a rail runs. `at` and `atY` are how far along it and up it. */
+export function worldSocket(m: Pose, s: Socket, at = 0, atY = 0): { at: Vec3; out: Vec3; up: Vec3; x: Vec3 } {
   const out = unit(dirIn(m, s.frame.out));
   const up = unit(dirIn(m, s.frame.up));
   const x = cross(up, out);
-  return { at: add(pointIn(m, s.frame.at), x, at), out, up, x };
+  return { at: add(add(pointIn(m, s.frame.at), x, at), up, atY), out, up, x };
 }
 
 /** The pose of a piece joined by `own` to an open socket, worked out from the design and not from the solver. */
@@ -496,7 +498,8 @@ export function conflicts(
 
 const point = (id: string, tag: string, at: Vec3, out: Vec3, up: Vec3, extra: Partial<Socket> = {}): Socket => ({ id, kind: "point", tag, frame: { at, out, up }, ...extra });
 const rail = (id: string, tag: string, at: Vec3, out: Vec3, up: Vec3, length: number, extra: Partial<Socket> = {}): Socket => ({ id, kind: "rail", tag, frame: { at, out, up }, length, ...extra });
-export const kitSocket = { point, rail };
+const face = (id: string, tag: string, at: Vec3, out: Vec3, up: Vec3, size: readonly [number, number], extra: Partial<Socket> = {}): Socket => ({ id, kind: "face", tag, frame: { at, out, up }, size, ...extra });
+export const kitSocket = { point, rail, face };
 
 const W = 0.4;
 /** Pipes that run along +X: a straight, a bend, a tee, an angled bend, a branch, a cap and a lamp with room to swing. */

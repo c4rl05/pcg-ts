@@ -527,6 +527,12 @@ const DEMOS = [
     path: "demos/rig/?still",
     ready: () => document.body.dataset.ready === "1",
   },
+  {
+    id: "cladding",
+    // `t` is a moment with the wave of hatches part way across.
+    path: "demos/cladding/?still&t=3",
+    ready: () => document.body.dataset.ready === "1",
+  },
 ];
 
 // Stats that change every frame or every 500 ms and therefore can never be

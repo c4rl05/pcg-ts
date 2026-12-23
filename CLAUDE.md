@@ -92,7 +92,8 @@ Subpath exports (each its own entry in `tsup.config.ts` and
   from a kit into one structure and refuse any that would overlap, `rigLink`,
   which runs cables and braces between them, and `rigReserve`, which keeps room
   free, plus the kit registry, `linkCurve`, and `RigMotion`, which moves a
-  finished rig's joints in the host. A kit's sockets may have joints, and the
+  finished rig's joints in the host. A socket is a point, a rail or a face, and
+  cladding is only pieces on faces. A kit's sockets may have joints, and the
   solver keeps clear of the whole way each allows. Timed by `npm run bench:rig`.
   Importing it REGISTERS all four nodes, so it is not in the root
   import either; the CLI, the worker host, the editor and every generator and
@@ -137,7 +138,7 @@ a parent — these are three different kinds of thing and the old single
   made it read as the first demo
 - `demos/` — `infinite-world`, `galaxy`, `gpu-world`, `racetrack`,
   `road`, `lanterns`, `cave`, `eiffel`, `brick-build`, `city`, `terrain`,
-  `planet`, `rig`. Unnumbered on purpose: they encode no order. Each exists because what it shows needs a host — a
+  `planet`, `rig`, `cladding`. Unnumbered on purpose: they encode no order. Each exists because what it shows needs a host — a
   streamed world, a device-resident renderer, a spline the page was handed
   rather than made, a material to read a per-instance channel with, a sun
   to judge a structure by, a clock to play a build on. `brick-build` is
@@ -154,6 +155,10 @@ a parent — these are three different kinds of thing and the old single
   the camera down it. Its lamps read `group` and `groupIndex`, the rows the
   solver numbers. The bars hang on joints: `moving.ts` turns `RigMotion`'s
   matrices and cable shapes into what the shaders read each frame.
+  `cladding` is the same nodes on walls: five passes grow blocks on the faces of
+  blocks, then cover them with hatches and panels, and the page's clock opens the
+  hatches. Both pages move their instances with the shader patch in
+  `shared/rigBodies.ts`.
   `lanterns` is the material: a `u32` `seed`
   channel drives hue, pulse phase and rate through a `ShaderMaterial`, so
   the graph settles structure while the host owns the clock — which no

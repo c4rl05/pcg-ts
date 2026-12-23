@@ -286,6 +286,7 @@ describe("the demos are wired to it", () => {
     "brick-build",
     "cave",
     "city",
+    "cladding",
     "eiffel",
     "galaxy",
     "gpu-world",

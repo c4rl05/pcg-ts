@@ -64,6 +64,7 @@ export class Standing {
   private readonly cutB = new Boxes(8);
   private readonly a: Run = { from: 0, to: 0 };
   private readonly b: Run = { from: 0, to: 0 };
+  private readonly one: Run = { from: 0, to: 0 };
 
   /** Starts with the volumes; pieces join one at a time, links once every piece they hang from has. */
   constructor(
@@ -178,7 +179,8 @@ export class Standing {
           if ((!loose && by === x.body) || (by !== body && s.sweeps[owner] === 1)) continue;
           const joint = loose || by !== body ? -1 : bodies.under(by, x.body);
           sweeps.seen(bodies, x.entry, by, joint === x.body, a);
-          if (!this.meetsCut(sweeps.rows, a, boxes, q, joint)) continue;
+          // Its own joint is all there is between them.
+          if (!this.meetsCut(sweeps, x.entry, a, !loose && bodies.parent[x.body] === by, boxes, q, joint)) continue;
         }
         if (!all) return owner;
         hit = this.lower(s, links, hit, owner);
@@ -210,11 +212,12 @@ export class Standing {
         other.seen(bodies, y, by, false, b);
         sweeps.seen(bodies, x.entry, by, false, a);
         meet = runsMeet(sweeps.rows, a, other.rows, b);
+        if (meet && !loose && bodies.parent[x.body] === by && bodies.parent[body] === by) meet = sweeps.closerPair(bodies, x.entry, other, y);
       } else {
         // x stands still for the one that moves, and may be what carries its joint.
         const joint = by === x.body && other.loose[y] === 0 ? bodies.under(by, body) : -1;
         other.seen(bodies, y, by, joint === body, b);
-        meet = this.meetsCut(other.rows, b, x.rest, x.row, joint);
+        meet = this.meetsCut(other, y, b, bodies.parent[body] === by, x.rest, x.row, joint);
       }
       if (!meet) continue;
       if (!all) return owner;
@@ -237,16 +240,30 @@ export class Standing {
     }
   }
 
-  /** Whether a run meets box `q`, less what lies within the keepOut of the joint that carries the run, when there is one. */
-  private meetsCut(rows: Boxes, run: Run, still: Boxes, q: number, joint: number): boolean {
-    const { bodies, cutB } = this;
-    const radius = joint < 0 ? 0 : bodies.limits[joint * 4 + 3];
-    if (!(radius > 0)) return meetsRow(rows, run, still, q);
+  /**
+   * Whether a run of entry `e` meets box `q`, less what lies within the
+   * keepOut of the joint that carries the run, when there is one. `alone`:
+   * the entry's own joint is all that moves the two, so it can be looked at closely.
+   */
+  private meetsCut(sweeps: Sweeps, e: number, run: Run, alone: boolean, still: Boxes, q: number, joint: number): boolean {
+    const { bodies, cutB, one } = this;
+    const { rows } = sweeps;
     if (!meetsRow(rows, run, still, q)) return false;
+    const radius = joint < 0 ? 0 : bodies.limits[joint * 4 + 3];
+    const near = joint === sweeps.body[e];
+    if (!(radius > 0)) {
+      one.from = q;
+      one.to = q + 1;
+      return !alone || sweeps.closer(bodies, e, near, still, one);
+    }
     cutB.count = 0;
     cutBall(still, q, bodies.P, joint * 3, radius, cutB);
-    for (let c = 0; c < cutB.count; c++) if (meetsRow(rows, run, cutB, c)) return true;
-    return false;
+    // Those that do not meet the roomy boxes cannot meet the close ones.
+    let n = 0;
+    for (let c = 0; c < cutB.count; c++) if (meetsRow(rows, run, cutB, c)) cutB.copy(cutB, c, n++);
+    one.from = 0;
+    one.to = n;
+    return n > 0 && (!alone || sweeps.closer(bodies, e, near, cutB, one));
   }
 
   /** The moving thing of least hit that the chain of link `l`, at rest, meets as it moves, or NO_HIT. */
