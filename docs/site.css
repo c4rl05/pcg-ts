@@ -760,6 +760,8 @@
   @media (max-width: 900px) {
     .top { grid-template-columns: 1fr; padding-top: 16px; }
     .examples { grid-template-columns: repeat(2, 1fr); }
+    /* An odd card out takes the whole of the last row. */
+    .examples > .example:last-child:nth-child(odd) { grid-column: 1 / -1; }
     .strip { grid-template-columns: repeat(3, 1fr); }
   }
   @media (max-width: 560px) {

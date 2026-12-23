@@ -89,16 +89,15 @@ All of this runs in a browser. Nothing to check out, nothing to build.
   through the mental model, the JSON format, the field grammar, errors as
   an API, and a full agent loop.
 
-And twelve demos, each one something a single graph cannot be on its own:
+And fifteen demos, each one something a single graph cannot be on its own:
 
 <table>
 <tr>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/infinite-world/"><img alt="The infinite world demo, shown small: a dark plain seen from just above it, strewn with thousands of pale low-poly pebbles thinning toward the horizon, with a handful of large dark boulders standing among them as landmarks. A faint blue grid marks the streaming cells. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/infinite-world.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/galaxy/"><img alt="The galaxy demo, shown small: tens of thousands of coloured stars wrapped in loose spiral arms around a soft glowing bulge, on black. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/galaxy.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/gpu-world/"><img alt="The gpu-world demo, shown small: a dense field of tall teal blades tipped with small pale seed heads, receding to the horizon on a dark ground. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/gpu-world.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/racetrack/"><img alt="The racetrack demo, shown small: a circuit drawn as a pale ribbon seen from above, its whole lap lined on both verges with hundreds of small green wireframe boxes and spanned overhead in places, with the driven view of the road running away beneath it. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/racetrack.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/road/"><img alt="The road demo, shown small: the same circuit as the racetrack thumbnail, but with one evenly spaced row of identical small boxes along each verge instead of varied art. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/road.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/lanterns/"><img alt="The lanterns demo, shown small: a few thousand small glowing octahedra of many different hues hanging in a drifting sheet over a dark ground grid. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/lanterns.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/infinite-world/"><img alt="The infinite world demo, shown small: a dark plain seen from just above it, strewn with thousands of pale low-poly pebbles thinning toward the horizon, with a handful of large dark boulders standing among them as landmarks. A faint blue grid marks the streaming cells. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/infinite-world.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/galaxy/"><img alt="The galaxy demo, shown small: tens of thousands of coloured stars wrapped in loose spiral arms around a soft glowing bulge, on black. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/galaxy.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/gpu-world/"><img alt="The gpu-world demo, shown small: a dense field of tall teal blades tipped with small pale seed heads, receding to the horizon on a dark ground. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/gpu-world.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/racetrack/"><img alt="The racetrack demo, shown small: a circuit drawn as a pale ribbon seen from above, its whole lap lined on both verges with hundreds of small green wireframe boxes and spanned overhead in places, with the driven view of the road running away beneath it. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/racetrack.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/road/"><img alt="The road demo, shown small: the same circuit as the racetrack thumbnail, but with one evenly spaced row of identical small boxes along each verge instead of varied art. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/road.jpg" width="100%"></a></td>
 </tr>
 <tr>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/infinite-world/">infinite world</a></b><br>A world streamed around a flying camera, coarse to fine. Drag the cell size and watch the rocks not move.</td>
@@ -106,23 +105,34 @@ And twelve demos, each one something a single graph cannot be on its own:
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/gpu-world/">gpu world</a></b><br>The same streaming, with every instance matrix composed on the GPU and drawn without ever being read back.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/racetrack/">racetrack</a></b><br>Roadside art placed along a spline the page was handed, to legibility rules run to a bounded fixed point. Every repair says how much it had to do.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/road/">road</a></b><br>A handed spline swept into a road with no placement rules — one evenly spaced row per side.</td>
+</tr>
+<tr>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/lanterns/"><img alt="The lanterns demo, shown small: a few thousand small glowing octahedra of many different hues hanging in a drifting sheet over a dark ground grid. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/lanterns.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/eiffel/"><img alt="The eiffel demo, shown small: a brown iron lattice tower on four pale stone pedestals under a pale grey-blue sky, seen three-quarters on, its shadow thrown back and to the right across sand-coloured ground. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/eiffel.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/cave/"><img alt="The cave demo, shown small: a warm-lit rock interior of smooth bulging walls and dark openings receding into shadow, lit from the camera. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/cave.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/brick-build/"><img alt="The brick build demo, shown small: a short terrace of brick houses in pale yellow and cream, half built on a green baseplate, with one red stepped roof and its chimney on and the courses above the cream block still to come. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/brick-build.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/city/"><img alt="The city demo, shown small: a dense downtown of lit towers at dusk beside a square park, with brick blocks running to the horizon. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/city.jpg" width="100%"></a></td>
+</tr>
+<tr>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/lanterns/">lanterns</a></b><br>One u32 per instance, drawn. The graph settles where each lantern hangs and the seed it carries; the shader makes colour, pulse and bob out of that integer.</td>
-</tr>
-<tr>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/eiffel/"><img alt="The eiffel demo, shown small: a brown iron lattice tower on four pale stone pedestals under a pale grey-blue sky, seen three-quarters on, its shadow thrown back and to the right across sand-coloured ground. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/eiffel.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/cave/"><img alt="The cave demo, shown small: a warm-lit rock interior of smooth bulging walls and dark openings receding into shadow, lit from the camera. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/cave.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/brick-build/"><img alt="The brick build demo, shown small: a short terrace of brick houses in pale yellow and cream, half built on a green baseplate, with one red stepped roof and its chimney on and the courses above the cream block still to come. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/brick-build.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/city/"><img alt="The city demo, shown small: a dense downtown of lit towers at dusk beside a square park, with brick blocks running to the horizon. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/city.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/terrain/"><img alt="The terrain demo, shown small: green headlands and pale terraced cliffs around a blue-green bay with rock stacks standing in it. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/terrain.jpg" width="100%"></a></td>
-<td width="16%"><a href="https://c4rl05.github.io/pcg-ts/demos/planet/"><img alt="The planet demo, shown small: a globe of green continents and blue sea under white cloud, its night side dotted with town lights. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/planet.jpg" width="100%"></a></td>
-</tr>
-<tr>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/eiffel/">eiffel</a></b><br>The tower as built in 1889: Eiffel's own plates for the large structure, rules for everything smaller. Three depths — skeleton, laced, riveted — each a different graph.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/cave/">cave</a></b><br>One node with no inputs makes the whole world: a noise contoured into triangles, cell by cubic cell, with no seam between neighbours.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/brick-build/">brick build</a></b><br>A house packed into bricks and given a build order, played back course by course. Cooked once; scrubbing runs on the page's own clock.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/city/">city</a></b><br>An endless city cut from rules: districts, blocks, lots, towers and windows, each level reading the one above.</td>
+</tr>
+<tr>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/terrain/"><img alt="The terrain demo, shown small: green headlands and pale terraced cliffs around a blue-green bay with rock stacks standing in it. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/terrain.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/planet/"><img alt="The planet demo, shown small: a globe of green continents and blue sea under white cloud, its night side dotted with town lights. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/planet.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/rig/"><img alt="The rig demo, shown small: three tiers of silver stage truss standing on lattice towers over a dark floor, seen from above, hung with rows of lamps in blue and amber, with a lit video screen among them. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/rig.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/cladding/"><img alt="The cladding demo, shown small: a building of stacked blocks under a grey sky, covered in cream and blue panels and orange hatches, some of the hatches standing open. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/cladding.jpg" width="100%"></a></td>
+<td width="20%"><a href="https://c4rl05.github.io/pcg-ts/demos/trusses/"><img alt="The endless trusses demo, shown small: a lattice of silver stage truss filling the frame and fading into the dark, with rows of blue and amber lamps. A controls-and-readout panel fills the left edge, too small at this size to read." src="./docs/thumbs/trusses.jpg" width="100%"></a></td>
+</tr>
+<tr>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/terrain/">terrain</a></b><br>One density field makes the whole coast, overhangs and caves included. Workers contour it and a GPU device helps dress it.</td>
 <td><b><a href="https://c4rl05.github.io/pcg-ts/demos/planet/">planet</a></b><br>One fall from orbit to the rooftops of a town, through five levels that agree about where everything is.</td>
+<td><b><a href="https://c4rl05.github.io/pcg-ts/demos/rig/">rig</a></b><br>Trusses, lamps, swinging bars and cables placed round a camera path the page hands over. Nothing may enter the path, so the camera can fly down it.</td>
+<td><b><a href="https://c4rl05.github.io/pcg-ts/demos/cladding/">cladding</a></b><br>Blocks grown on the faces of blocks, then covered with panels and hatches. Each hatch was given room to open, and the page's clock opens them.</td>
+<td><b><a href="https://c4rl05.github.io/pcg-ts/demos/trusses/">endless trusses</a></b><br>Stage truss with no end, streamed in blocks. A worker solves each block alone, and the trusses still meet at the borders.</td>
 </tr>
 </table>
 
@@ -1143,7 +1153,7 @@ only its terminal.
 
 ## Examples
 
-`demos/` holds the twelve vite pages [pictured at the
+`demos/` holds the fifteen vite pages [pictured at the
 top](#in-the-browser), each one something a serialized graph cannot be on
 its own, because what it shows needs a running page around the graph:
 an infinite streaming world
@@ -1172,7 +1182,14 @@ on three streamed levels
 overhangs and sea caves contoured from one density field on a worker
 pool ([live](https://c4rl05.github.io/pcg-ts/demos/terrain/)); a planet
 you fall into, from orbit to the rooftops of one town
-([live](https://c4rl05.github.io/pcg-ts/demos/planet/));
+([live](https://c4rl05.github.io/pcg-ts/demos/planet/)); a stage rig
+of trusses, swinging bars, lamps and cables that keeps clear of the
+camera's path
+([live](https://c4rl05.github.io/pcg-ts/demos/rig/)); blocks grown on
+blocks and covered with panels and hatches, which the page's clock opens
+([live](https://c4rl05.github.io/pcg-ts/demos/cladding/)); trusses with
+no end, solved a block at a time on a worker
+([live](https://c4rl05.github.io/pcg-ts/demos/trusses/));
 and the Eiffel tower as built in 1889, its large structure from Eiffel's
 own plates and everything smaller placed by rule
 ([live](https://c4rl05.github.io/pcg-ts/demos/eiffel/)).

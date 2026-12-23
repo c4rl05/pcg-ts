@@ -298,6 +298,39 @@ const SHOTS = [
     ready: () => document.body.dataset.ready === "1",
   },
   {
+    // From the floor just outside one corner, looking in at the screen: the page
+    // opens above the rig, where the lamps' beams are thin and the hanging cables
+    // are lost against the floor. `?still` stops the turntable and the chase. The
+    // lattice needs the city's budget to stay sharp.
+    ...TILE,
+    maxKB: 190,
+    id: "rig",
+    path: "demos/rig/?still&cam=-9,2,15,0,5.2,0",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
+    // The side the page does not open on, where the tower's overhang and the
+    // second stack both show. At `t=3` the wave of hatches is crossing the walls
+    // that face the camera, so some are open and some shut.
+    ...TILE,
+    id: "cladding",
+    path: "demos/cladding/?still&t=3&cam=-20,12.4,31,-0.5,9.1,0",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
+    // The camera's own place 277 m along its way, turned from straight ahead to
+    // face a corner a few metres off: down the lane every truss is far away and
+    // the frame is an even net of thin lines. With `?orbit`, `cam` is measured
+    // from that place, which the graph keeps clear. This much lattice does
+    // not fit the usual 120 KB (143 KB at quality 0.5 from `at=100`), so it has the
+    // city's budget.
+    ...TILE,
+    maxKB: 190,
+    id: "trusses",
+    path: "demos/trusses/?still&orbit&at=277&cam=0,0,0,-4,2,11",
+    ready: () => document.body.dataset.ready === "1",
+  },
+  {
     // The riveted depth, close enough that the legs and both floors fill the
     // height, which costs the top of the tower; shot whole, the tower is a thin
     // upright in a wide frame and two thirds of the tile is paper. The sun is

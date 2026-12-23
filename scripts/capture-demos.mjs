@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * capture-demos.mjs — regenerate docs/manual-assets/*.jpg and docs/thumbs/*.jpg
- * from the editor (`editor/`) and the nine hosted demos under `demos/`.
+ * from the editor (`editor/`) and the fifteen hosted demos under `demos/`.
  * (Spelling that second path as a glob would end this comment early — the
  * star-slash closes it — and the file stops parsing. It did once.)
  *
@@ -141,6 +141,8 @@ const SIZES = {
   terrain: { css: [1454, 783], out: [1454, 783] },
   planet: { css: [1454, 783], out: [1454, 783] },
   rig: { css: [1454, 783], out: [1454, 783] },
+  cladding: { css: [1454, 783], out: [1454, 783] },
+  trusses: { css: [1454, 783], out: [1454, 783] },
 };
 
 /**
