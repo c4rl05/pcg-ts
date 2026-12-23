@@ -2,9 +2,10 @@
  * What a rule decides: the draw, its order, the conditions a piece must meet
  * and the budgets, each against a count or a measurement made here.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Geometry } from "../data/index.js";
 import type { Kit, Vec3 } from "./kit.js";
+import { SampleGeometry } from "./places.js";
 import type { RigMust, RigRule } from "./rules.js";
 import {
   type Piece,
@@ -313,6 +314,37 @@ describe("conditions a piece must meet", () => {
       seen[turn === 250 ? "else" : "place"]++;
     }
     expect(Math.min(seen.place, seen.else, seen.none)).toBeGreaterThan(0);
+  });
+
+  it("a wave far larger than one reading of the regions keeps exactly the places inside", async () => {
+    // Two pegs in three hold a piece: x runs 0 to 5999, and cos(2 pi x / 3) is 1, -0.5, -0.5.
+    const wave = { fn: "cos", args: [{ fn: "mul", args: [X, (2 * Math.PI) / 3] }] };
+    const got = await attach({ kit: PEGS, rules: [{ from: open, place: [{ piece: "a", socket: "m" }], must: [{ rule: "outside", region: wave }] }], maxPieces: 9000 }, pegs(6000));
+    const at = readPieces(got.rig, PEGS).filter((p) => p.type.id === "a").map((p) => Math.round(p.pose.p[0])).sort((x, y) => x - y);
+    expect(at).toEqual(Array.from({ length: 6000 }, (_, i) => i).filter((i) => i % 3 !== 0));
+  });
+
+  it("regions are read as the wave reaches its places, not for all a full budget leaves", async () => {
+    const add = vi.spyOn(SampleGeometry.prototype, "add");
+    try {
+      const go = async (max: number): Promise<number> => {
+        add.mockClear();
+        const got = await attach({ kit: PEGS, limits: [{ tag: "a", max }], rules: [{ from: open, place: [{ piece: "a", socket: "m" }], must: [{ rule: "inside", region: 1 }] }] }, pegs(6000));
+        expect(tally(got.rig)).toEqual(max === 0 ? {} : { a: max });
+        return add.mock.calls.length;
+      };
+      expect(await go(0)).toBe(0);
+      expect(await go(20)).toBeLessThan(600);
+    } finally {
+      add.mockRestore();
+    }
+  });
+
+  it("a region that cannot be read is an error even when no place gets as far as reading it", async () => {
+    const go = (region: unknown): Promise<unknown> =>
+      attach({ kit: PEGS, limits: [{ tag: "a", max: 0 }], rules: [{ from: open, place: [{ piece: "a", socket: "m" }], must: [{ rule: "inside", region }] as RigMust[] }] }, pegs(3));
+    await expect(go({ fn: "attribute", name: "nope" })).rejects.toThrow(/nope/);
+    await expect(go({ fn: "position" })).rejects.toThrow(/region/);
   });
 
   it("each region refusal names the region that refused it", async () => {

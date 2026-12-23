@@ -4,7 +4,9 @@
  *
  * Growth runs in WAVES. A wave is every open place when it starts; what a
  * wave opens waits for the next. Waves exist so fields can be evaluated once
- * per wave over every place in it, instead of once per candidate.
+ * per wave over every place in it, instead of once per candidate. Regions,
+ * which cost nine points a candidate or more, are read a batch of places at a
+ * time as the wave comes to them.
  *
  * Within a wave the places are taken one at a time, by the rule's priority
  * and then by id. An id is a hash of where the place is (parent, socket,
@@ -188,10 +190,15 @@ export class Solver {
   // Scratch for one wave, by position in the wave.
   private frameP = new Float64Array(3 * 256);
   private frameR = new Float64Array(9 * 256);
+  /** Each place's first draw that stands the right way up, or -1; {@link UNKNOWN} until its rule's regions are read there. */
   private first = new Int32Array(256);
   private chance = new Float64Array(256);
   private weight = new Float64Array(256);
   private weightAt = new Int32Array(256);
+  private proposed: readonly number[] = [];
+  /** How many places the next reading of each rule's regions takes in. */
+  private readonly batch: Int32Array;
+  private readonly regionsTried: boolean[] = [];
   private regionFirst = new Uint16Array(256);
   private readonly sites = new SiteGeometry();
   private readonly samples = new SampleGeometry();
@@ -215,6 +222,7 @@ export class Solver {
     for (const r of o.rules) most = Math.max(most, r.candType.length);
     this.live = new Float64Array(most);
     this.regionAll = new Uint16Array(most);
+    this.batch = new Int32Array(o.rules.length);
     this.used = new Float64Array(o.limits.length);
     this.origins = o.rules.some((r) => r.must.some((m) => m.code === MIN_DISTANCE)) ? new BoxIndex() : undefined;
   }
@@ -404,8 +412,9 @@ export class Solver {
     }
   }
 
-  /** The wave's fields, in as few evaluations as it has rules, and every place's world frame. */
+  /** The wave's chances and weights, in as few evaluations as it has rules, and every place's world frame. */
   private propose(wave: readonly number[]): void {
+    this.proposed = wave;
     const { s, o, places } = this;
     const t = o.table;
     const n = wave.length;
@@ -443,13 +452,22 @@ export class Solver {
       const rule = o.rules[r];
       const fields = readsFields(rule);
       const mine: number[] = [];
+      let any = false;
       for (let w = 0; w < n; w++) {
         if (places.rule[wave[w]] !== r) continue;
+        any = true;
         if (fields) mine.push(w);
         for (let i = 0; i < rule.weights.length; i++) {
           const v = rule.weights[i];
           if (typeof v === "number") this.weight[this.weightAt[w] + i] = v;
         }
+      }
+      if (any && rule.hasRegion && !this.regionsTried[r]) {
+        // Over no points, for its errors: a region that can never be read is
+        // said to be wrong even when a full budget leaves it unread.
+        this.regionsTried[r] = true;
+        this.samples.begin();
+        this.inRegions(rule, 0);
       }
       if (mine.length === 0) continue;
       const sites = this.sites.fill(mine, wave, places, s, t, this.frameP, this.frameR);
@@ -466,31 +484,41 @@ export class Solver {
         for (let m = 0; m < mine.length; m++) this.weight[this.weightAt[mine[m]] + i] = Math.max(0, col[m]);
       }
     }
-    // Regions, over every place's first draw at once: most places take it, so
-    // most waves need no second evaluation.
-    if (!o.rules.some((r) => r.hasRegion)) return;
-    for (let r = 0; r < o.rules.length; r++) {
-      const rule = o.rules[r];
-      if (!rule.hasRegion) continue;
-      this.samples.begin();
-      const mine: number[] = [];
-      for (let w = 0; w < n; w++) {
-        if (places.rule[wave[w]] !== r) continue;
-        const c = this.drawFirst(w, wave[w], rule);
-        this.first[w] = c;
-        if (c < 0) continue;
-        this.sampleRegion(w, wave[w], rule, c);
-        mine.push(w);
-      }
-      const ok = this.inRegions(rule, mine.length);
-      for (let m = 0; m < mine.length; m++) this.regionFirst[mine[m]] = ok[m];
+    this.first.fill(UNKNOWN, 0, n);
+    this.batch.fill(LEAST_BATCH);
+  }
+
+  /**
+   * What the regions say of the first draw of place `from` and of those after
+   * it that answer to the same rule. Many at once, as most waves take them all,
+   * but not all of a large one: a wave may hold a million places and be done
+   * after a hundred. Uses the scratch, `live` apart.
+   */
+  private readRegions(wave: readonly number[], from: number): void {
+    const { s, places } = this;
+    const r = places.rule[wave[from]];
+    const rule = this.o.rules[r];
+    const live = this.live.slice();
+    const mine: number[] = [];
+    this.samples.begin();
+    for (let w = from; w < wave.length && mine.length < this.batch[r]; w++) {
+      const k = wave[w];
+      if (places.rule[k] !== r || s.alive[places.piece[k]] === 0) continue;
+      const c = this.drawFirst(w, k, rule);
+      this.first[w] = c;
+      if (c < 0) continue;
+      this.sampleRegion(w, k, rule, c);
+      mine.push(w);
     }
+    this.batch[r] = Math.min(MOST_BATCH, this.batch[r] * 4);
+    const ok = this.inRegions(rule, mine.length);
+    for (let m = 0; m < mine.length; m++) this.regionFirst[mine[m]] = ok[m];
+    this.live.set(live);
   }
 
   /** For each box in `samples`: 0 where every region rule is met, or one past the index of the first that is not. */
   private inRegions(rule: CompiledRule, n: number): Uint16Array {
     const failed = new Uint16Array(n);
-    if (n === 0) return failed;
     const geo = this.samples.geometry();
     for (let r = 0; r < rule.must.length; r++) {
       const m = rule.must[r];
@@ -602,11 +630,15 @@ export class Solver {
   }
 
   /**
-   * What `inRegions` says of candidate `c`. The wave's one
-   * evaluation answers for a place's first draw; past that, one more answers
-   * for all the place has left.
+   * What `inRegions` says of candidate `c`. {@link readRegions} answers for a
+   * place's first draw; past that, one more evaluation answers for all the
+   * place has left.
    */
   private inRegion(w: number, k: number, rule: CompiledRule, c: number): number {
+    if (this.first[w] === UNKNOWN) {
+      this.readRegions(this.proposed, w);
+      this.pose(w, rule, c);
+    }
     if (c === this.first[w]) return this.regionFirst[w];
     if (!this.regionsKnown) {
       this.regionsKnown = true;
@@ -1188,3 +1220,8 @@ export class Solver {
 const PLACES: number[] = [];
 
 const FRAME = new Float64Array(9);
+
+/** A place whose regions are not read yet. */
+const UNKNOWN = -2;
+const LEAST_BATCH = 256;
+const MOST_BATCH = 4096;
