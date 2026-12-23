@@ -1,3 +1,157 @@
+# Upgrading from 0.19.0 to 0.20.0
+
+Coming from 0.18.0? Do
+[0.18.0 to 0.19.0](#upgrading-from-0180-to-0190) first.
+
+Every break below was reproduced by running the same input on the published
+`pcg-ts@0.19.0` and on the 0.20.0 code.
+
+Most projects need no change. All 110 graphs shipped in 0.19.0, each cooked at
+three seeds, give the same geometry, decoded attribute values and instances.
+
+No node type, param or export was removed. The 81 node types of 0.19.0 have the
+same pins, params and defaults, the 37 shipped primitives have the same content
+hashes, and the format version is still 1.
+
+## Start here
+
+1. Run `tsc`: break 1.
+2. Search your code for node types of your own whose names start with `rig`:
+   break 2.
+3. Run `npx pcg agents --write` if your project has the PCG-TS block in
+   `AGENTS.md`: break 3.
+
+## Breaks
+
+### 1. TypeScript: `ParamType` and `ParamValue` are wider
+
+There is a new param type, `"json"`, for structured data such as the rules of
+`rigGrow`. A `ParamValue` can now also be `null` or a plain object.
+
+**Who:** code that handles every `ParamType`, such as an editor that picks a
+widget per param, or that narrows a `ParamValue` or a `ParamSchema`'s
+`default`.
+
+**How it shows:**
+
+```
+error TS2366: Function lacks ending return statement and return type does not include 'undefined'.
+error TS2322: Type '"json"' is not assignable to type 'never'.
+error TS2741: Property 'json' is missing in type '{ f32: string; ... }' but required in type 'Record<ParamType, string>'.
+error TS18047: 'v' is possibly 'null'.
+```
+
+In plain JavaScript there is no error, only a param type your code does not
+know. You meet it once `pcg-ts/rig` is imported, and always in
+`pcg nodes --json` and `docs/nodes.json`, which now list the seven rig nodes.
+
+**Before**
+
+```ts
+function label(v: ParamValue): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return v.toString();
+  return `${v.length} items`;
+}
+```
+
+**After**
+
+```ts
+function label(v: ParamValue): string {
+  if (Array.isArray(v)) return `${v.length} items`;
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+```
+
+Add a case for `"json"` to a `ParamType` switch or table.
+
+### 2. A custom node type may now share a name with a rig node
+
+**Who:** anyone who registered their own `rigAttach`, `rigGrow`, `rigLink`,
+`rigPorts`, `rigPrune`, `rigReserve` or `rigSockets`, and either imports
+`pcg-ts/rig` or registers that type in a cook worker. The library's workers now
+register the rig nodes themselves, so a worker fails even if your code never
+imports `pcg-ts/rig`. On the main thread, without that import, your type still
+works.
+
+**How it shows:** in a worker, the cook is rejected:
+
+```
+cook worker crashed mid-cook: standardNode "rigGrow": a node type with this name is already registered; the pool keeps running on its remaining workers
+```
+
+On the main thread, the import throws:
+
+```
+standardNode "rigGrow": a node type with this name is already registered
+```
+
+**Before:** `standardNode({ type: "rigGrow", ... })`
+
+**After:** `standardNode({ type: "myRigGrow", ... })`, and the same name in the
+saved graphs that use it.
+
+### 3. `pcg agents --check` fails until the block is rewritten
+
+**Who:** projects that run it in CI. This happens on every upgrade.
+
+**How it shows:** exit 1:
+
+```
+agents: AGENTS.md carries a PCG-TS agent-rules block that differs from the one PCG-TS 0.20.0 renders (an upgrade, or an edit inside the markers); run "npx pcg agents --write" and commit the result
+```
+
+**Fix:** `npx pcg agents --write`, then commit. Tested with the version set to
+0.20.0 in a scratch copy.
+
+### 4. Graphs with a rig node do not load in 0.19.0
+
+**Who:** teams or services running both versions.
+
+**How it shows:** `pcg validate` in 0.19.0 exits 3:
+
+```
+node "beams": unknown node type "rigGrow"; registered types: applyRules, arcTile, ...
+```
+
+**Fix:** upgrade every reader before you save a graph that uses a rig node.
+Other graphs are not affected: 0.20.0 saves the 110 graphs of 0.19.0 exactly as
+0.19.0 does.
+
+### 5. `pcg render` to PNG skips primitives that have a `linkKind`
+
+**Who:** graphs that write their own string attribute called `linkKind` on
+primitives. `rigLink` uses that name for the straight lines that record its
+cables, and the PNG renderer now leaves those lines out.
+
+**How it shows:** there is no error. Those lines and faces are missing from the
+picture, and the report counts them as not drawn:
+
+```
+3 of 3 points, 0 of 0 primitives (0 triangles, 0 segments), 0 of 0 instances as pyramid proxies
+```
+
+0.19.0 drew the same path as `1 of 1 primitives (0 triangles, 2 segments)`. SVG
+output and cooked data are the same.
+
+**Before:** `"name": "linkKind"`
+
+**After:** any other name, such as `"name": "roadKind"`.
+
+## Not reproduced
+
+- **Box tests.** `boxContact` and `pruneBoxes` now measure lengths with
+  `Math.sqrt` in place of `Math.hypot`, so that every browser decides alike. A
+  last-bit difference is possible in principle. Random boxes, 12,000 to a cloud
+  and turned at many angles, gave identical output for all six seeds tried in
+  Node 22.
+- **GPU results.** The GPU code did not change, and nothing was cooked on a GPU
+  device.
+- **Browser workers.** Break 2 was reproduced with Node workers. The browser
+  worker loads the same code but was not run.
+
 # Upgrading from 0.18.0 to 0.19.0
 
 Breaks 1 to 11 were reproduced by running the same input on the published

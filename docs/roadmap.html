@@ -50,7 +50,7 @@
       <a href="./editor/">Tool</a>
     </nav>
     <div class="sitehdr-meta">
-      <span class="sitehdr-ver">v0.19.0</span>
+      <span class="sitehdr-ver">v0.20.0</span>
       <a href="https://www.npmjs.com/package/pcg-ts">npm</a>
       <a href="https://github.com/C4RL05/pcg-ts" aria-label="Source on GitHub"><svg class="sitehdr-gh" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
     </div>
@@ -294,6 +294,18 @@
         </div>
       </li>
       <li>
+        <div class="rm-ver">v0.20.0 <small>2026-12-23</small></div>
+        <div class="rm-body">
+          <span class="chip shipped">shipped</span>
+          <p>Structures that grow. <code>pcg-ts/rig</code> is a new import with seven nodes that build one structure out of a kit of pieces: trusses, pipes, scaffolds, cladding, and the lamps and cables that hang from them. A kit says where each piece has its boxes and its sockets. <code>rigGrow</code> offers pieces to every open socket by rules and goes on until nothing more fits, <code>rigAttach</code> does one round of the same, and both refuse a piece that would overlap another. A socket is a point, a rail or a whole face, so panels over a wall are placed as lamps along a truss are. A rig of 4,868 pieces solves in about 25&nbsp;ms on a desktop machine.</p>
+          <p><code>rigLink</code> hangs cables and fits braces and closures that pass through nothing, each cable tested along the curve it hangs in. <code>rigReserve</code> keeps room free, <code>rigSockets</code> lists the open sockets as points for ordinary nodes to filter or weight, and <code>rigPrune</code> takes pieces out again with everything that depended on them. A refused piece can be read back from the <code>rejects</code> output, with the reason and what it hit.</p>
+          <p>Moving parts. A socket may have a joint: a hinge, a slide or a ball, with limits. The solver keeps clear of the whole way each one allows, and refuses a cable that would be pulled taut. <code>RigMotion</code> then plays the finished rig in the host, joint values in and one matrix per body out.</p>
+          <p>Endless rigs. <code>rigPorts</code> begins one block of a rig without end. Neighbouring blocks work out the same crossings from the face they share, so each cooks alone, in any order, on any worker, and they still meet. A level of them needs no halo.</p>
+          <p><code>PooledInstances</code> in <code>pcg-ts/three</code> draws every cell's instances of an asset in one call, however many cells there are, on WebGL and WebGPU. Three new demos: a <a href="./demos/rig/">truss rig</a> round a camera path, <a href="./demos/cladding/">cladding</a> with hatches that open, and <a href="./demos/trusses/">endless trusses</a>, where the pools took 947 draws to 26. There is also a guide to the city demo, <a href="./guides/city.html">A city cut from boxes</a>. Node types 81 &rarr; 88; the corpus grows from 110 graphs to 114.</p>
+          <p><b>Breaking:</b> no node, param or export was removed, the format version is still 1, and all 110 graphs that shipped with 0.19.0 cook the same. In TypeScript, <code>ParamType</code> gains <code>"json"</code>, and <code>ParamValue</code> can be <code>null</code> or an object. A custom node type that shares a name with one of the seven rig nodes no longer registers beside them, nor in a cook worker. A graph with a rig node does not load in 0.19.0. <code>pcg render --out x.png</code> leaves out primitives that carry a string <code>linkKind</code>. The steps for each are in <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/upgrading.md">upgrading</a>. 10,496 tests.</p>
+        </div>
+      </li>
+      <li>
         <div class="rm-ver">next <small>unscheduled</small></div>
         <div class="rm-body">
           <span class="chip next">exploring</span>
@@ -317,7 +329,7 @@
 
 <footer>
   <div class="wrap" style="display:flex; flex-wrap:wrap; gap:8px 28px;">
-    <span>PCG-TS <!--pcg:version-->v0.19.0<!--/pcg:version--></span>
+    <span>PCG-TS <!--pcg:version-->v0.20.0<!--/pcg:version--></span>
     <span>MIT license</span>
     <a href="./manual.html">user manual</a>
     <a href="./architecture.html">architecture</a>
