@@ -27,6 +27,7 @@
  * Plain numbers in typed arrays throughout, so the core could move to
  * WebAssembly if it ever has to.
  */
+import type { Geometry } from "../data/index.js";
 import { type Field, isField } from "../fields/index.js";
 import { OVERLAP, boxesMeet } from "../nodes/boxTable.js";
 import { hashFloat, hashString } from "../random/hash.js";
@@ -35,7 +36,7 @@ import { leaves, pieceReachesOut } from "./block.js";
 import { BoxIndex, grow } from "./boxIndex.js";
 import { Boxes, drawBack, extent, placeBoxes } from "./boxes.js";
 import { CLEARANCE, FIXED, type KitTable, RESERVED, SOLID, SWEEP } from "./kitTable.js";
-import type { Links } from "./links.js";
+import { CLOSURE, type Links } from "./links.js";
 import type { AvoidPaths } from "./paths.js";
 import { NO_HIT, type Pieces } from "./pieces.js";
 import {
@@ -52,6 +53,7 @@ import {
   hash4,
   joinedBy,
   placeHash,
+  placeId,
   placeStep,
   slotTaken,
   stretchPlaces,
@@ -118,6 +120,8 @@ export interface SolveOptions {
   readonly sockets: ListedSockets | undefined;
   /** False: one generation, and what is placed opens nothing. */
   readonly grows: boolean;
+  /** 1 per table socket whose open ends may meet, as `compileJoins` gives it. */
+  readonly joins: Uint8Array | undefined;
   readonly maxPieces: number;
   readonly maxWaves: number;
   readonly maxRetreats: number;
@@ -201,10 +205,22 @@ export class Solver {
   private readonly regionsTried: boolean[] = [];
   private regionFirst = new Uint16Array(256);
   private readonly sites = new SiteGeometry();
-  private readonly samples = new SampleGeometry();
+  /** The points regions are read at: a set for each region of the rule that has the most. */
+  private readonly samples: SampleGeometry[] = [];
+  /** Where the open ends that may meet stand, when they may. Id -> place in `endPlace`. */
+  private readonly ends: BoxIndex | undefined;
+  private endPlace = new Int32Array(256);
+  private readonly endAt = new Float64Array(6);
+  private readonly near: number[] = [];
+  /** The ends of the input pieces, until all are known. */
+  private inputEnds: number[] | undefined = [];
+  /** Ends whose other half a retreat is taking away. */
+  private readonly parted: number[] = [];
   private live: Float64Array;
   private regionAll: Uint16Array;
   private regionsKnown = false;
+  /** Weights put by until those that would meet an open end are tried. */
+  private held: Float64Array | undefined;
   /** Whether everything the last place refused was refused for a budget. */
   private onlyBudget = false;
 
@@ -220,6 +236,9 @@ export class Solver {
     this.mover = { body: 0, kind: SOLID, rest: this.cand, row: 0, entry: -1, sweeps: this.swept, share: false, except: NO_HIT, exceptB: NO_HIT };
     let most = 1;
     for (const r of o.rules) most = Math.max(most, r.candType.length);
+    const sets = o.rules.reduce((n, r) => Math.max(n, r.must.length), 0);
+    for (let i = 0; i < sets; i++) this.samples.push(new SampleGeometry());
+    this.ends = o.joins !== undefined ? new BoxIndex(o.rules.reduce((m, r) => Math.max(m, r.reach), 0)) : undefined;
     this.live = new Float64Array(most);
     this.regionAll = new Uint16Array(most);
     this.batch = new Int32Array(o.rules.length);
@@ -238,8 +257,9 @@ export class Solver {
     this.standing.addLinks(s, o.links);
     if (o.sockets === undefined) for (let p = 0; p < inputs; p++) this.open(p, -1);
     else this.openListed(o.sockets);
+    this.meetInputs();
     let waves = 0;
-    while (this.next.length > 0) {
+    while (this.waiting()) {
       if (this.grown >= o.maxPieces || (o.grows && waves >= o.maxWaves)) {
         this.converged = false;
         for (const k of this.next) this.places.empty[k] = 1;
@@ -251,6 +271,7 @@ export class Solver {
       waves++;
     }
     // Counted last: a place on a piece that was undone is nowhere.
+    if (this.ends !== undefined) this.writeJoins();
     let open = 0;
     for (let k = 0; k < this.places.count; k++) if (this.places.empty[k] === 1 && s.alive[this.places.piece[k]] === 1) open++;
     return { waves, open, converged: this.converged };
@@ -267,7 +288,8 @@ export class Solver {
     for (let j = t.socketStart[type]; j < t.socketStart[type + 1]; j++) {
       if (joinedBy(o.table, s, p, j) || o.links.closes(p, j)) continue;
       const rule = this.ruleFor(p, j);
-      if (rule < 0) continue;
+      // An end no rule answers for may still be met.
+      if (rule < 0 && o.joins?.[j] !== 1) continue;
       if (t.socketWide[j] === 0) {
         for (let slot = 0; slot < t.socketCapacity[j]; slot++) {
           if (!slotTaken(s, p, j, slot)) this.addPlace(p, j, slot, 0, 0, rule, branch);
@@ -309,7 +331,7 @@ export class Solver {
       if (seen.has(spot)) continue;
       seen.add(spot);
       const rule = this.ruleFor(p, j);
-      if (rule >= 0) this.addPlace(p, j, slot, l.at[i], l.atY[i], rule, -1, i);
+      if (rule >= 0 || o.joins?.[j] === 1) this.addPlace(p, j, slot, l.at[i], l.atY[i], rule, -1, i);
     }
   }
 
@@ -335,7 +357,151 @@ export class Solver {
     places.hi[k] = hi;
     // 0,0 means "no parent", so no piece may have it.
     places.lo[k] = hi === 0 && lo === 0 ? 1 : lo;
+    places.meets[k] = 0;
+    places.end[k] = 0;
+    places.waits[k] = 1;
+    if (rule >= 0) this.next.push(k);
+    if (o.joins?.[socket] !== 1) return;
+    if (this.inputEnds !== undefined) this.inputEnds.push(k);
+    else this.addEnd(k);
+  }
+
+  // ---- open ends that meet
+
+  /** Put the ends of the input pieces together, by id: of three at one spot, which two meet is not for the order of the input to say. */
+  private meetInputs(): void {
+    const { hi, lo } = this.places;
+    const ends = this.inputEnds!;
+    this.inputEnds = undefined;
+    ends.sort((a, b) => hi[a] - hi[b] || lo[a] - lo[b]);
+    for (const k of ends) this.addEnd(k);
+  }
+
+  /** Whether any place is left to decide. Those that have met an end since they were queued are not. */
+  private waiting(): boolean {
+    const { places } = this;
+    if (this.ends !== undefined) {
+      this.next = this.next.filter((k) => {
+        if (places.meets[k] !== 0) places.waits[k] = 0;
+        return places.meets[k] === 0;
+      });
+    }
+    return this.next.length > 0;
+  }
+
+  /** Socket `j` of a piece standing at `P`, turned by `R`: where it is and its out, into `endAt`. */
+  private endOf(j: number, P: ArrayLike<number>, p: number, R: ArrayLike<number>, r: number): void {
+    const { socketAt: at, socketRows: S } = this.o.table;
+    for (let a = 0; a < 3; a++) {
+      this.endAt[a] = P[p + a] + at[j * 3] * R[r + a] + at[j * 3 + 1] * R[r + 3 + a] + at[j * 3 + 2] * R[r + 6 + a];
+      this.endAt[3 + a] = S[j * 9 + 6] * R[r + a] + S[j * 9 + 7] * R[r + 3 + a] + S[j * 9 + 8] * R[r + 6 + a];
+    }
+  }
+
+  /** The open end of least id that the one in `endAt` meets face to face, or -1. Not on `piece`, nor at place `not`. */
+  private meeting(body: number, piece: number, not: number): number {
+    const { s, o, places, endAt: e, near } = this;
+    this.ends!.query(e[0] - MEET, e[1] - MEET, e[2] - MEET, e[0] + MEET, e[1] + MEET, e[2] + MEET, near);
+    let first = -1;
+    for (const h of near) {
+      const q = this.endPlace[h];
+      const p = places.piece[q];
+      const i = places.socket[q];
+      if (p === piece || q === not || s.body[p] !== body) continue;
+      const S = o.table.socketRows;
+      let dot = 0;
+      for (let a = 0; a < 3; a++) dot += e[3 + a] * (S[i * 9 + 6] * s.rows[p * 9 + a] + S[i * 9 + 7] * s.rows[p * 9 + 3 + a] + S[i * 9 + 8] * s.rows[p * 9 + 6 + a]);
+      if (dot > -FACING) continue;
+      if (first < 0 || places.hi[q] < places.hi[first] || (places.hi[q] === places.hi[first] && places.lo[q] < places.lo[first])) first = q;
+    }
+    return first;
+  }
+
+  /** Hold place `k` as an open end, or join it to the one it meets. */
+  private addEnd(k: number): void {
+    const { s, places } = this;
+    const p = places.piece[k];
+    this.endOf(places.socket[k], s.P, p * 3, s.rows, p * 9);
+    const q = this.meeting(s.body[p], p, k);
+    if (q < 0) {
+      this.holdEnd(k);
+      return;
+    }
+    places.meets[k] = q + 1;
+    places.meets[q] = k + 1;
+    places.empty[q] = 0;
+    this.dropEnd(q);
+  }
+
+  /** Hold the end in `endAt` as open. */
+  private holdEnd(k: number): void {
+    const [x, y, z] = this.endAt;
+    const id = this.ends!.add(x, y, z, x, y, z);
+    if (id === this.endPlace.length) this.endPlace = grow(this.endPlace);
+    this.endPlace[id] = k;
+    this.places.end[k] = id + 1;
+  }
+
+  private dropEnd(k: number): void {
+    if (this.places.end[k] === 0) return;
+    this.ends!.remove(this.places.end[k] - 1);
+    this.places.end[k] = 0;
+  }
+
+  /** Whether candidate `c`, whose pose is in the scratch, would meet an open end with a socket of its own. */
+  private wouldMeet(k: number, rule: CompiledRule, c: number): boolean {
+    const t = this.o.table;
+    const type = rule.candType[c];
+    const own = rule.candSocket[c];
+    if (t.socketJoint[own] !== FIXED || t.socketJoint[this.places.socket[k]] !== FIXED) return false;
+    const parent = this.places.piece[k];
+    for (let j = t.socketStart[type]; j < t.socketStart[type + 1]; j++) {
+      if (j === own || this.o.joins![j] === 0) continue;
+      this.endOf(j, this.cP, 0, this.cR, 0);
+      if (this.meeting(this.s.body[parent], -1, k) >= 0) return true;
+    }
+    return false;
+  }
+
+  /** Place `k` was joined to an end that is gone: it is open again, and gets another turn. */
+  private reopen(k: number): void {
+    const { places } = this;
+    places.meets[k] = 0;
+    this.addEnd(k);
+    if (places.rule[k] < 0 || places.waits[k] === 1 || places.meets[k] !== 0) return;
+    places.waits[k] = 1;
     this.next.push(k);
+  }
+
+  /** The ends that met, as closures, in the order of their ids. */
+  private writeJoins(): void {
+    const { s, places } = this;
+    const { links, table: t, seed } = this.o;
+    const found: { hi: number; lo: number; a: number; b: number }[] = [];
+    for (let k = 0; k < places.count; k++) {
+      const q = places.meets[k] - 1;
+      if (q < k || s.alive[places.piece[k]] === 0) continue;
+      const [a, b] = places.hi[k] < places.hi[q] || (places.hi[k] === places.hi[q] && places.lo[k] < places.lo[q]) ? [k, q] : [q, k];
+      found.push({ ...placeId(seed, places.hi[a], places.lo[a], places.hi[b], places.lo[b], 0), a, b });
+    }
+    found.sort((x, y) => x.hi - y.hi || x.lo - y.lo);
+    for (const { hi, lo, a, b } of found) {
+      const l = links.push();
+      links.idHi[l] = hi;
+      links.idLo[l] = lo;
+      links.kind[l] = CLOSURE;
+      links.type.push("");
+      links.radius[l] = 0;
+      links.rest[l] = 0;
+      links.sweep[l] = 0;
+      [a, b].forEach((k, e) => {
+        const p = places.piece[k];
+        const j = places.socket[k];
+        (e === 0 ? links.a : links.b)[l] = p;
+        for (let i = 0; i < 3; i++) links.anchor[l * 6 + e * 3 + i] = t.socketAt[j * 3 + i];
+        links.close(p, j);
+      });
+    }
   }
 
   /** Why a rail or a face has no room at a place, or undefined when it has. */
@@ -360,8 +526,9 @@ export class Solver {
       if ((w & 63) === 0) o.checkCancelled();
       const k = wave[w];
       const p = places.piece[k];
-      // Its piece went in a retreat since the wave began.
-      if (s.alive[p] === 0) continue;
+      places.waits[k] = 0;
+      // Its piece went in a retreat since the wave began, or it has met another end.
+      if (s.alive[p] === 0 || places.meets[k] !== 0) continue;
       const rule = o.rules[places.rule[k]];
       if (this.chance[w] < 1 && !(hashFloat(hash4(PURPOSE_CHANCE, places.hi[k], places.lo[k], 0)) < this.chance[w])) continue;
       places.empty[k] = 1;
@@ -466,7 +633,7 @@ export class Solver {
         // Over no points, for its errors: a region that can never be read is
         // said to be wrong even when a full budget leaves it unread.
         this.regionsTried[r] = true;
-        this.samples.begin();
+        this.beginSamples(rule);
         this.inRegions(rule, 0);
       }
       if (mine.length === 0) continue;
@@ -500,10 +667,10 @@ export class Solver {
     const rule = this.o.rules[r];
     const live = this.live.slice();
     const mine: number[] = [];
-    this.samples.begin();
+    this.beginSamples(rule);
     for (let w = from; w < wave.length && mine.length < this.batch[r]; w++) {
       const k = wave[w];
-      if (places.rule[k] !== r || s.alive[places.piece[k]] === 0) continue;
+      if (places.rule[k] !== r || s.alive[places.piece[k]] === 0 || places.meets[k] !== 0) continue;
       const c = this.drawFirst(w, k, rule);
       this.first[w] = c;
       if (c < 0) continue;
@@ -519,16 +686,19 @@ export class Solver {
   /** For each box in `samples`: 0 where every region rule is met, or one past the index of the first that is not. */
   private inRegions(rule: CompiledRule, n: number): Uint16Array {
     const failed = new Uint16Array(n);
-    const geo = this.samples.geometry();
+    const read: (Geometry | undefined)[] = [];
     for (let r = 0; r < rule.must.length; r++) {
       const m = rule.must[r];
       if (m.code !== INSIDE && m.code !== OUTSIDE) continue;
       const inside = m.code === INSIDE;
+      const set = sampleSet(rule, r);
+      const samples = this.samples[set];
+      const geo = (read[set] ??= samples.geometry());
       const plain = typeof m.region === "number" ? m.region : undefined;
       const col = plain === undefined ? resolveNumber(geo, m.region, this.o.seed, this.o.node, `${m.where}.region`, "point") : undefined;
       for (let i = 0; i < n; i++) {
         if (failed[i] !== 0) continue;
-        for (let q = this.samples.first[i]; q < this.samples.first[i + 1]; q++) {
+        for (let q = samples.first[i]; q < samples.first[i + 1]; q++) {
           const v = col === undefined ? plain! : col[q];
           if (v > 0 !== inside) {
             failed[i] = r + 1;
@@ -613,8 +783,15 @@ export class Solver {
     this.loadWeights(w, k, rule);
     this.regionsKnown = false;
     this.onlyBudget = false;
+    this.held = this.ends === undefined ? undefined : this.meetersFirst(w, k, rule);
     for (let turn = 0; ; turn++) {
       let c = this.draw(k, rule, turn);
+      if (c < 0 && this.held !== undefined) {
+        // None of those that would meet an end fits: now the rest.
+        this.live.set(this.held);
+        this.held = undefined;
+        c = this.draw(k, rule, turn);
+      }
       const last = c < 0;
       if (last) {
         if (!rule.hasElse || this.bars.get(k)?.includes(rule.count) === true) return -1;
@@ -627,6 +804,25 @@ export class Solver {
       if (last) return -1;
       this.live[c] = 0;
     }
+  }
+
+  /** Leave only the candidates that would meet an open end in `live`, and return the rest; undefined, and all left, when there are none or no others. */
+  private meetersFirst(w: number, k: number, rule: CompiledRule): Float64Array | undefined {
+    const [x, y, z] = [this.frameP[w * 3], this.frameP[w * 3 + 1], this.frameP[w * 3 + 2]];
+    const reach = rule.reach + MEET;
+    this.ends!.query(x - reach, y - reach, z - reach, x + reach, y + reach, z + reach, this.near);
+    if (this.near.length === (this.places.end[k] === 0 ? 0 : 1)) return undefined;
+    let rest: Float64Array | undefined;
+    let any = false;
+    for (let c = 0; c < rule.count; c++) {
+      if (!(this.live[c] > 0)) continue;
+      this.pose(w, rule, c);
+      if (this.wouldMeet(k, rule, c)) any = true;
+      else (rest ??= new Float64Array(this.live.length))[c] = this.live[c];
+    }
+    if (!any || rest === undefined) return undefined;
+    for (let c = 0; c < rule.count; c++) if (rest[c] > 0) this.live[c] = 0;
+    return rest;
   }
 
   /**
@@ -642,10 +838,10 @@ export class Solver {
     if (c === this.first[w]) return this.regionFirst[w];
     if (!this.regionsKnown) {
       this.regionsKnown = true;
-      this.samples.begin();
+      this.beginSamples(rule);
       const asked: number[] = [];
       for (let q = 0; q < rule.candType.length; q++) {
-        if (q < rule.count && !(this.live[q] > 0)) continue;
+        if (q < rule.count && !(this.live[q] > 0) && !(this.held !== undefined && this.held[q] > 0)) continue;
         this.pose(w, rule, q);
         if (!this.stands(rule)) continue;
         this.sampleRegion(w, k, rule, q);
@@ -744,13 +940,26 @@ export class Solver {
     return swept;
   }
 
-  /** Add the points the regions are read at for candidate `c`, whose pose is in the scratch: its box's, or for one that moves those of all the room it takes. */
+  /** Add the points the regions are read at for candidate `c`, whose pose is in the scratch: those a region lists, or its box's, or for one that moves those of all the room it takes. */
   private sampleRegion(w: number, k: number, rule: CompiledRule, c: number): void {
-    const { bounds } = this.o.table;
-    const { samples, bound, cP, cR } = this;
-    const b = rule.candType[c] * 6;
-    samples.next();
     this.ride(w, k, rule, c);
+    for (let r = 0; r < rule.must.length; r++) {
+      if (!readsAt(rule, r)) continue;
+      const samples = this.samples[r];
+      samples.next();
+      if (rule.must[r].at.length > 0) samples.addPoints(this.cP, this.cR, rule.must[r].at);
+      else this.sampleBox(samples, rule, c);
+    }
+  }
+
+  private beginSamples(rule: CompiledRule): void {
+    for (let r = 0; r < rule.must.length; r++) if (readsAt(rule, r)) this.samples[r].begin();
+  }
+
+  private sampleBox(samples: SampleGeometry, rule: CompiledRule, c: number): void {
+    const { bounds } = this.o.table;
+    const { bound, cP, cR } = this;
+    const b = rule.candType[c] * 6;
     if (!this.moves(rule)) {
       samples.add(cP, cR, bounds, b);
       return;
@@ -1109,6 +1318,7 @@ export class Solver {
       );
     }
     s.link(p, parent);
+    this.dropEnd(k);
     this.crowd?.add(p);
     // Places read from points are tested with smaller boxes than stand there.
     this.settle(p, this.isSwept && this.o.sockets === undefined ? this.swept : undefined);
@@ -1167,6 +1377,15 @@ export class Solver {
     this.crowd?.remove(top);
     s.unlink(top);
     this.removeTree(top);
+    if (this.ends !== undefined) {
+      for (const k of this.parted) if (s.alive[places.piece[k]] === 1) this.reopen(k);
+      this.parted.length = 0;
+      if (o.joins![places.socket[reopened]] === 1) {
+        this.reopen(reopened);
+        return;
+      }
+    }
+    places.waits[reopened] = 1;
     this.next.push(reopened);
   }
 
@@ -1184,7 +1403,14 @@ export class Solver {
       const body = s.body[p];
       if (body !== 0 && o.bodies.hi[body] === s.idHi[p] && o.bodies.lo[body] === s.idLo[p]) o.bodies.alive[body] = 0;
       this.origins?.remove(s.originBox[p]);
-      for (let q = 0; q < s.placeCount[p]; q++) this.bars.delete(s.firstPlace[p] + q);
+      for (let q = 0; q < s.placeCount[p]; q++) {
+        const k = s.firstPlace[p] + q;
+        this.bars.delete(k);
+        if (this.ends === undefined) continue;
+        this.dropEnd(k);
+        if (this.places.meets[k] !== 0) this.parted.push(this.places.meets[k] - 1);
+        this.places.meets[k] = 0;
+      }
       for (let l = 0; l < o.limits.length; l++) {
         if (o.limits[l].counts[type] === 1) this.used[l] -= o.limits[l].byCost ? t.typeCost[type] : 1;
       }
@@ -1216,6 +1442,16 @@ export class Solver {
     out.wave.push(wave);
   }
 }
+
+/** Whether must `r` of a rule is a region with points of its own; one with the same points as an earlier region reads those. */
+const readsAt = (rule: CompiledRule, r: number): boolean => (rule.must[r].code === INSIDE || rule.must[r].code === OUTSIDE) && sampleSet(rule, r) === r;
+
+/** The first region of the rule read at the same points as must `r`. */
+const sampleSet = (rule: CompiledRule, r: number): number => rule.must[r].set;
+
+/** How near two sockets are, and how nearly face to face, that meet: what a closure of rigLink takes. */
+const MEET = 0.01;
+const FACING = 0.99984;
 
 const PLACES: number[] = [];
 

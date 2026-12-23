@@ -73,6 +73,12 @@ export class Places {
   retreats = new Int32Array(1024);
   /** 1 where the place was decided and nothing was put there. */
   empty = new Uint8Array(1024);
+  /** 1 while it waits for a wave. */
+  waits = new Uint8Array(1024);
+  /** The place it meets, plus one; 0 for none. */
+  meets = new Int32Array(1024);
+  /** Its box in the index of open ends, plus one; 0 for none. */
+  end = new Int32Array(1024);
 
   push(): number {
     if (this.count === this.piece.length) {
@@ -82,7 +88,7 @@ export class Places {
   }
 }
 
-const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "atY", "rule", "hi", "lo", "branch", "row", "retreats", "empty"] as const;
+const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "atY", "rule", "hi", "lo", "branch", "row", "retreats", "empty", "waits", "meets", "end"] as const;
 
 /** The most places one rule may try on one rail or face. */
 const MOST_PLACES = 1 << 20;
@@ -375,6 +381,15 @@ export class SampleGeometry {
       const z = mid ? (bounds[b + 2] + bounds[b + 5]) / 2 : bounds[b + 2 + ((q & 4) === 0 ? 0 : 3)];
       for (let a = 0; a < 3; a++) this.P[this.n * 3 + a] = P[a] + x * R[a] + y * R[3 + a] + z * R[6 + a];
       this.n++;
+    }
+    this.first[this.first.length - 1] = this.n;
+  }
+
+  /** Points of the piece's own space, three numbers each. */
+  addPoints(P: Float32Array, R: Float64Array, at: readonly number[]): void {
+    while (this.n * 3 + at.length > this.P.length) this.P = grow(this.P);
+    for (let i = 0; i < at.length; i += 3, this.n++) {
+      for (let a = 0; a < 3; a++) this.P[this.n * 3 + a] = P[a] + at[i] * R[a] + at[i + 1] * R[3 + a] + at[i + 2] * R[6 + a];
     }
     this.first[this.first.length - 1] = this.n;
   }

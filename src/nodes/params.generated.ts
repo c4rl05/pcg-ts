@@ -5559,10 +5559,12 @@ export interface RigAttachParams {
   /**
    * Conditions a piece must meet, as objects: { rule: "upright", within: degrees (default
    * 5), axis: the piece's own up (default [0, 1, 0]) }; { rule: "inside" or "outside",
-   * region: a number or a serialized field of P }, inside being above 0, sampled at the 8
-   * corners and the centre of the piece's box, so something thinner than a piece can slip
-   * between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from
-   * the polylines on the `avoid` pin; both this and the regions hold through all of a moving
+   * region: a number or a serialized field of P, at? }, inside being above 0, sampled at the
+   * 8 corners and the centre of the piece's box, so something thinner than a piece can slip
+   * between, or only at the points `at` lists, [[x, y, z], ...] in the piece's own space and
+   * where it rests, which on a grid is the middle of its cell and costs far less; { rule:
+   * "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from the polylines on
+   * the `avoid` pin; both this and a region with no `at` hold through all of a moving
    * piece's way; { rule: "minDistance", tag, distance } from every piece with the tag,
    * origin to origin; { rule: "maxRun", tag, metres } of structure since the last piece with
    * the tag, or the root; { rule: "overhang", metres } (default 0), the most its box may
@@ -5662,10 +5664,12 @@ export interface RigGrowParams {
   /**
    * Conditions a piece must meet, as objects: { rule: "upright", within: degrees (default
    * 5), axis: the piece's own up (default [0, 1, 0]) }; { rule: "inside" or "outside",
-   * region: a number or a serialized field of P }, inside being above 0, sampled at the 8
-   * corners and the centre of the piece's box, so something thinner than a piece can slip
-   * between; { rule: "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from
-   * the polylines on the `avoid` pin; both this and the regions hold through all of a moving
+   * region: a number or a serialized field of P, at? }, inside being above 0, sampled at the
+   * 8 corners and the centre of the piece's box, so something thinner than a piece can slip
+   * between, or only at the points `at` lists, [[x, y, z], ...] in the piece's own space and
+   * where it rests, which on a grid is the middle of its cell and costs far less; { rule:
+   * "clearOfPath", radius } or { rule: "clearOfPath", width, height }, from the polylines on
+   * the `avoid` pin; both this and a region with no `at` hold through all of a moving
    * piece's way; { rule: "minDistance", tag, distance } from every piece with the tag,
    * origin to origin; { rule: "maxRun", tag, metres } of structure since the last piece with
    * the tag, or the root; { rule: "overhang", metres } (default 0), the most its box may
@@ -5730,6 +5734,18 @@ export interface RigGrowParams {
    * @defaultValue `10000`
    */
   maxRetreatsTotal: number;
+  /**
+   * Tags of sockets whose open ends may meet, so that runs join up instead of stopping at
+   * each other. Where two such point sockets, each holding one piece and on one body, come
+   * face to face, they are recorded as a closure, as rigLink makes them, and nothing more is
+   * offered to either; a piece that would reach another's open end is tried before one that
+   * would not, whatever the weights. One whose solids would enter the piece it reaches, by
+   * the depth a socket's `contact` allows, still counts as overlapping. A retreat that takes
+   * one of the two away opens the other again. Default none.
+   *
+   * @defaultValue `[]`
+   */
+  joins: readonly string[];
   /**
    * What the pieces placed here carry in their `pass` column, so later rules (`from.pass`),
    * filters and the host can tell one pass from another.

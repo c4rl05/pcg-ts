@@ -588,12 +588,12 @@ function adopt(rig: ReadRig, out: Geometry, inputs: number): void {
   }
 }
 
-/** The input rig with the links from `first` on added to it. */
-export function writeLinks(node: string, src: Geometry, rig: ReadRig, first: number): Geometry {
+/** The input rig with the links from `first` on added to it. `row` says which point each piece became, when a pass has just written them. */
+export function writeLinks(node: string, src: Geometry, rig: ReadRig, first: number, row?: ArrayLike<number>): Geometry {
   const { links } = rig;
   const out = deriveGeometry(src);
   ensureColumns(node, out);
-  adopt(rig, out, src.pointCount);
+  if (row === undefined) adopt(rig, out, src.pointCount);
   const added = links.count - first;
   if (added === 0) return out;
   const [nv, np] = [src.vertexCount, src.primitiveCount];
@@ -604,8 +604,9 @@ export function writeLinks(node: string, src: Geometry, rig: ReadRig, first: num
   start.set(src.primVertexStart);
   count.set(src.primVertexCount);
   for (let l = 0; l < added; l++) {
-    points[nv + l * 2] = links.a[first + l];
-    points[nv + l * 2 + 1] = links.b[first + l];
+    const [a, b] = [links.a[first + l], links.b[first + l]];
+    points[nv + l * 2] = row === undefined ? a : row[a];
+    points[nv + l * 2 + 1] = row === undefined ? b : row[b];
     start[np + l] = nv + l * 2;
   }
   out.setTopology(points, start, count);
@@ -676,11 +677,12 @@ export function writeRig(
   inputs: number,
   known: number,
   pass: string,
-): { rig: Geometry; bodies: Geometry | undefined } {
+): { rig: Geometry; bodies: Geometry | undefined; row: Int32Array } {
   const { pieces: s, table: t, bodies } = rig;
   const { bodies: bodiesOut, index } = writeBodies(node, given, bodies, known);
   const grown: number[] = [];
-  for (let p = inputs; p < s.count; p++) if (s.alive[p] === 1) grown.push(p);
+  const row = Int32Array.from({ length: s.count }, (_, p) => p);
+  for (let p = inputs; p < s.count; p++) if (s.alive[p] === 1) row[p] = inputs + grown.push(p) - 1;
   const out = deriveGeometry(src);
   ensureColumns(node, out);
   adopt(rig, out, inputs);
@@ -736,7 +738,7 @@ export function writeRig(
     seed[i] = hashCombine(s.idHi[p], s.idLo[p]);
   }
   writeGroups(rig, inputs, grown, w("group") as Int32Array, w("groupIndex") as Int32Array);
-  return { rig: out, bodies: bodiesOut };
+  return { rig: out, bodies: bodiesOut, row };
 }
 
 /**

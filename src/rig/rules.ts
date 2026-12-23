@@ -35,8 +35,11 @@ export type RigOption = {
 export type RigMust =
   /** The piece's own `axis` (default +Y) within `within` degrees of the world's up (default 5). */
   | { readonly rule: "upright"; readonly within?: number; readonly axis?: readonly [number, number, number] }
-  /** The field is above 0 (inside) or not above 0 (outside) at the 8 corners and the centre of the piece's box. */
-  | { readonly rule: "inside" | "outside"; readonly region: RuleNumber }
+  /**
+   * The field is above 0 (inside) or not above 0 (outside) at the 8 corners and the centre of the piece's box,
+   * or only at the points listed in `at`, in the piece's own space: one, the middle of its cell, does on a grid.
+   */
+  | { readonly rule: "inside" | "outside"; readonly region: RuleNumber; readonly at?: readonly (readonly [number, number, number])[] }
   /** No solid nearer than `radius` to the paths on the node's `avoid` pin, or inside a `width` by `height` section carried along them. */
   | { readonly rule: "clearOfPath"; readonly radius?: number; readonly width?: number; readonly height?: number }
   /** At least `distance` metres, origin to origin, from every piece with the tag. */
@@ -134,6 +137,10 @@ export interface CompiledMust {
   readonly halfH: number;
   readonly tag: number;
   readonly region: number | Field;
+  /** Where a region is read, three numbers a point in the piece's own space; none for its box. */
+  readonly at: readonly number[];
+  /** For a region in a rule: the first condition of the rule that reads the same points. */
+  readonly set: number;
 }
 
 export const LIST = 0;
@@ -186,6 +193,8 @@ export interface CompiledRule {
   /** Cheapest first. */
   readonly must: readonly CompiledMust[];
   readonly hasRegion: boolean;
+  /** The farthest any socket of a candidate is from the join. */
+  readonly reach: number;
 }
 
 export interface CompiledLimit {
@@ -332,7 +341,7 @@ export class Reader {
 
   must(v: unknown, where: string): CompiledMust {
     const rule = isObject(v) ? v.rule : undefined;
-    const base = { where, axis: [0, 1, 0], a: 0, halfW: 0, halfH: 0, tag: -1, region: 1 as number | Field };
+    const base = { where, axis: [0, 1, 0], a: 0, halfW: 0, halfH: 0, tag: -1, region: 1 as number | Field, at: [] as readonly number[], set: 0 };
     switch (rule) {
       case "upright": {
         const o = this.object(v, where, ["rule", "within", "axis"]);
@@ -344,8 +353,12 @@ export class Reader {
       }
       case "inside":
       case "outside": {
-        const o = this.object(v, where, ["rule", "region"]);
-        return { ...base, code: rule === "inside" ? INSIDE : OUTSIDE, label: rule, region: this.numeric(o.region, `${where}.region`, -Infinity) };
+        const o = this.object(v, where, ["rule", "region", "at"]);
+        const at = o.at === undefined ? [] : o.at;
+        if (!Array.isArray(at) || (o.at !== undefined && at.length === 0) || !at.every((p) => Array.isArray(p) && p.length === 3 && p.every((c) => typeof c === "number" && Number.isFinite(c)))) {
+          throw this.fail(`${where}.at`, `must be a list of points [x, y, z] in the piece's own space, such as [[0, 0, 0]]; got ${JSON.stringify(o.at)}`);
+        }
+        return { ...base, code: rule === "inside" ? INSIDE : OUTSIDE, label: rule, region: this.numeric(o.region, `${where}.region`, -Infinity), at: (at as number[][]).flat() };
       }
       case "clearOfPath": {
         const o = this.object(v, where, ["rule", "radius", "width", "height"]);
@@ -489,6 +502,7 @@ export function compileRules(
     // Cheapest first; a refusal is a refusal whichever test gives it.
     const cost = [0, 2, 2, 3, 4, 3, 1, 0];
     must.sort((x, y) => cost[x.code] - cost[y.code]);
+    const points = must.map((m) => (m.code === INSIDE || m.code === OUTSIDE ? `at ${m.at.join()}` : ""));
     if (o.priority !== undefined && !(typeof o.priority === "number" && Number.isFinite(o.priority))) {
       throw read.fail(`${where}.priority`, `must be a number, got ${JSON.stringify(o.priority)}`);
     }
@@ -517,7 +531,8 @@ export function compileRules(
       shares: Float64Array.from(options, (op) => op.turns.length),
       weightWhere: options.map((_, i) => `${where}.place[${i}].weight`),
       at: read.places(o.at, `${where}.at`, ...read.wide(match)),
-      must,
+      must: must.map((m, i) => ({ ...m, set: points.indexOf(points[i]) })),
+      reach: Math.max(0, ...cands.map((c) => table.socketReach[c.socket])),
       hasRegion: must.some((m) => m.code === INSIDE || m.code === OUTSIDE),
     };
   });
@@ -526,6 +541,13 @@ export function compileRules(
 /** Whether a rule's chance or a weight of it is a field, to be read at every place it answers for. */
 export function readsFields(rule: { readonly chance: number | Field; readonly weights: readonly (number | Field)[] }): boolean {
   return isField(rule.chance) || rule.weights.some((w) => isField(w));
+}
+
+/** 1 per table socket whose open ends may meet: point sockets that hold one piece, with one of these tags. Undefined for no tags. */
+export function compileJoins(node: string, joins: readonly string[], table: KitTable, kit: string): Uint8Array | undefined {
+  if (joins.length === 0) return undefined;
+  const tags = new Reader(node, table, kit).names(joins, 'param "joins"', table.socketTag)!;
+  return Uint8Array.from(table.socketTag, (tag, j) => (table.socketWide[j] === 0 && table.socketCapacity[j] === 1 && tags.includes(tag) ? 1 : 0));
 }
 
 /** Check and flatten a node's `limits`. */

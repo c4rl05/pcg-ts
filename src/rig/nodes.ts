@@ -50,7 +50,7 @@ import { AvoidPaths } from "./paths.js";
 import { type RigPortMust, type RigPortRule, compilePortRules, placePorts, standsInBlock } from "./ports.js";
 import { prune } from "./prune.js";
 import { type RigReserveRule, pickPieces, portVolumes, reserveByRule, reservePoints } from "./reserve.js";
-import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigPlaces, type RigRule, type RigSelector, Reader, compileLimits, compileRules, resolveNumber } from "./rules.js";
+import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigPlaces, type RigRule, type RigSelector, Reader, compileJoins, compileLimits, compileRules, resolveNumber } from "./rules.js";
 import { readSockets, writeSockets } from "./sockets.js";
 import { type Rejects, Solver } from "./solver.js";
 import type { Volumes } from "./standing.js";
@@ -65,8 +65,8 @@ const RULE_FORMAT =
 
 const MUST_FORMAT =
   "Conditions a piece must meet, as objects: { rule: \"upright\", within: degrees (default 5), axis: the piece's own up (default [0, 1, 0]) }; " +
-  "{ rule: \"inside\" or \"outside\", region: a number or a serialized field of P }, inside being above 0, sampled at the 8 corners and the centre of the piece's box, so something thinner than a piece can slip between; " +
-  "{ rule: \"clearOfPath\", radius } or { rule: \"clearOfPath\", width, height }, from the polylines on the `avoid` pin; both this and the regions hold through all of a moving piece's way; " +
+  "{ rule: \"inside\" or \"outside\", region: a number or a serialized field of P, at? }, inside being above 0, sampled at the 8 corners and the centre of the piece's box, so something thinner than a piece can slip between, or only at the points `at` lists, [[x, y, z], ...] in the piece's own space and where it rests, which on a grid is the middle of its cell and costs far less; " +
+  "{ rule: \"clearOfPath\", radius } or { rule: \"clearOfPath\", width, height }, from the polylines on the `avoid` pin; both this and a region with no `at` hold through all of a moving piece's way; " +
   "{ rule: \"minDistance\", tag, distance } from every piece with the tag, origin to origin; " +
   "{ rule: \"maxRun\", tag, metres } of structure since the last piece with the tag, or the root; " +
   "{ rule: \"overhang\", metres } (default 0), the most its box may reach past the ends of the rail or the edges of the face it joins. ";
@@ -133,6 +133,7 @@ const PIN_TEXT =
 interface Settings {
   readonly node: string;
   readonly grows: boolean;
+  readonly joins: readonly string[];
   readonly maxWaves: number;
   readonly maxRetreats: number;
   readonly maxRetreatsTotal: number;
@@ -272,6 +273,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     : undefined;
   const placed = rig.pieces.count;
   const known = rig.bodies.count;
+  const linked = rig.links.count;
   const result = new Solver(rig.pieces, {
     node,
     seed,
@@ -282,6 +284,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     bodies: rig.bodies,
     paths,
     links: rig.links,
+    joins: compileJoins(node, set.joins, rig.table, kitKey(kit)),
     sockets: listed === undefined ? undefined : readSockets(node, listed, rig),
     grows: set.grows,
     maxPieces: params.maxPieces,
@@ -295,7 +298,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
 
   const out = writeRig(node, src, given, rig, placed, known, params.pass);
   return {
-    rig: [makeGeometryItem(out.rig)],
+    rig: [makeGeometryItem(rig.links.count === linked ? out.rig : writeLinks(node, out.rig, rig, linked, out.row))],
     bodies: out.bodies === undefined ? through(inputs, "bodies", staticBodies) : [makeGeometryItem(out.bodies)],
     volumes: through(inputs, "volumes", noVolumes),
     rejects: rejects === undefined ? [] : [makeGeometryItem(writeRejects(rejects, rig, volumes, rules))],
@@ -359,6 +362,12 @@ export const rigGrow = standardNode<RigGrowParams, RigGrowInputs, RigGrowOutputs
       max: 1048576,
       description: "The most retreats of the whole cook, over every branch. Reaching it ends retreating, not growth, and `converged` reports 0.",
     },
+    joins: {
+      type: "stringList",
+      default: [],
+      description:
+        "Tags of sockets whose open ends may meet, so that runs join up instead of stopping at each other. Where two such point sockets, each holding one piece and on one body, come face to face, they are recorded as a closure, as rigLink makes them, and nothing more is offered to either; a piece that would reach another's open end is tried before one that would not, whatever the weights. One whose solids would enter the piece it reaches, by the depth a socket's `contact` allows, still counts as overlapping. A retreat that takes one of the two away opens the other again. Default none.",
+    },
     pass: pass("grow"),
   },
   cellBox: {
@@ -370,6 +379,7 @@ export const rigGrow = standardNode<RigGrowParams, RigGrowInputs, RigGrowOutputs
   execute: (args) =>
     solve(args, {
       node: "rigGrow",
+      joins: args.params.joins,
       grows: true,
       maxWaves: args.params.maxWaves,
       maxRetreats: args.params.maxRetreats,
@@ -417,7 +427,7 @@ export const rigAttach = standardNode<RigAttachParams, RigAttachInputs, RigAttac
       "places pieces one at a time, each clear of every piece before it and counted against limits that span the whole rig, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; " + unchained("pieces"),
   },
   execute: (args) => {
-    const { waves: _, ...out } = solve(args, { node: "rigAttach", grows: false, maxWaves: 1, maxRetreats: 0, maxRetreatsTotal: 0 });
+    const { waves: _, ...out } = solve(args, { node: "rigAttach", joins: [], grows: false, maxWaves: 1, maxRetreats: 0, maxRetreatsTotal: 0 });
     return out;
   },
 });

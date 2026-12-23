@@ -475,7 +475,10 @@ class Face {
       } else if (m.code === INSIDE || m.code === OUTSIDE) {
         samples.begin();
         samples.next();
-        for (const { P, rows } of poses) samples.add(P, rows, t.bounds, type * 6);
+        for (const { P, rows } of poses) {
+          if (m.at.length > 0) samples.addPoints(P, rows, m.at);
+          else samples.add(P, rows, t.bounds, type * 6);
+        }
         const geo = samples.geometry();
         const col = typeof m.region === "number" ? undefined : resolveNumber(geo, m.region, seed, node, `${m.where}.region`, "point");
         for (let i = 0; i < geo.pointCount; i++) if ((col === undefined ? (m.region as number) : col[i]) > 0 !== (m.code === INSIDE)) return false;

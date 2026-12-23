@@ -27,6 +27,7 @@ export interface RunParams {
   readonly maxWaves?: number;
   readonly maxRetreats?: number;
   readonly maxRetreatsTotal?: number;
+  readonly joins?: readonly string[];
   readonly pass?: string;
 }
 
