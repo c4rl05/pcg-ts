@@ -2,7 +2,7 @@
 
 Generated from the node registry metadata (`listNodeTypes()`) by `node scripts/gen-node-reference.mjs` — do not edit by hand. The same metadata, machine-readable, is in [nodes.json](./nodes.json). For the graph JSON format and field-expression grammar see [authoring.md](./authoring.md).
 
-86 node types, grouped by `category` (node sections below are alphabetical):
+88 node types, grouped by `category` (node sections below are alphabetical):
 
 **attribute**
 
@@ -82,7 +82,9 @@ Generated from the node registry metadata (`listNodeTypes()`) by `node scripts/g
 - [rigGrow](#riggrow) — Grows a structure out of the pieces on `rig`: each open socket is offered pieces by the rules, one that fits is joined there, and its own sockets open in turn, until nothing more fits.
 - [rigLink](#riglink) — Runs links between pairs of pieces of a rig: cables that sag, straight braces, and closures that record a loop.
 - [rigPorts](#rigports) — Begins ONE BLOCK of an endless rig.
+- [rigPrune](#rigprune) — Removes pieces from a rig together with everything that depended on them: what grew from them, the cables, braces and closures tied to anything removed, the bodies no piece is left on, and the volumes that moved with those.
 - [rigReserve](#rigreserve) — Reserves room that later rig passes keep clear of: a stage, a doorway, a screen, the space in front of each lamp.
+- [rigSockets](#rigsockets) — Lists the OPEN SOCKETS of a rig as points, one for each place something could still be joined, so that ordinary nodes can say where the next pass builds: keep the ones a noise picks, every third, the nearest to a target, or write a number on each.
 
 **sampler**
 
@@ -266,7 +268,7 @@ TURNS every cell's box into MESH FACES, built where the box is: the step from a 
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-split-box.json](../graphs/basics-split-box.json), [basics-claim-a-wall.json](../graphs/basics-claim-a-wall.json), [basics-rig-blocks.json](../graphs/basics-rig-blocks.json) — 7 total (`pcg graphs --node boxesToMesh`)
+**Examples:** [basics-split-box.json](../graphs/basics-split-box.json), [basics-claim-a-wall.json](../graphs/basics-claim-a-wall.json), [basics-rig-blocks.json](../graphs/basics-rig-blocks.json) — 9 total (`pcg graphs --node boxesToMesh`)
 
 **Params:**
 
@@ -507,7 +509,7 @@ Keeps points where a field-capable `predicate` evaluates to a non-zero number. T
 
 **Outputs:** `out` (geometry), `rest` (geometry)
 
-**Examples:** [basics-filter-by-expression.json](../graphs/basics-filter-by-expression.json), [basics-worley-cells.json](../graphs/basics-worley-cells.json), [basics-suspension-bridge.json](../graphs/basics-suspension-bridge.json) — 18 total (`pcg graphs --node filterByExpression`)
+**Examples:** [basics-filter-by-expression.json](../graphs/basics-filter-by-expression.json), [basics-worley-cells.json](../graphs/basics-worley-cells.json), [basics-suspension-bridge.json](../graphs/basics-suspension-bridge.json) — 19 total (`pcg graphs --node filterByExpression`)
 
 **Params:**
 
@@ -607,7 +609,7 @@ Concatenates the points of every connected geometry, in connection order, into o
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-merge-points.json](../graphs/basics-merge-points.json), [basics-curve-shaping.json](../graphs/basics-curve-shaping.json), [basics-field-shaping.json](../graphs/basics-field-shaping.json) — 18 total (`pcg graphs --node mergePoints`)
+**Examples:** [basics-merge-points.json](../graphs/basics-merge-points.json), [basics-curve-shaping.json](../graphs/basics-curve-shaping.json), [basics-field-shaping.json](../graphs/basics-field-shaping.json) — 19 total (`pcg graphs --node mergePoints`)
 
 **Params:** *(none)*
 
@@ -1085,7 +1087,7 @@ Creates one point per [x, y, z] triple in `positions`, in list order, and writes
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-a-table-of-points.json](../graphs/basics-a-table-of-points.json), [basics-pack-bricks.json](../graphs/basics-pack-bricks.json), [basics-cells-to-instances.json](../graphs/basics-cells-to-instances.json) — 5 total (`pcg graphs --node pointList`)
+**Examples:** [basics-a-table-of-points.json](../graphs/basics-a-table-of-points.json), [basics-pack-bricks.json](../graphs/basics-pack-bricks.json), [basics-cells-to-instances.json](../graphs/basics-cells-to-instances.json) — 7 total (`pcg graphs --node pointList`)
 
 **Params:**
 
@@ -1377,15 +1379,15 @@ Composite node that cooks an inner graph REPEATEDLY, feeding each round's output
 
 ## rigAttach
 
-Joins ONE generation of pieces to the open sockets of a rig: lamps under a truss, panels over a wall, caps on loose ends. What it places opens nothing in this node; for pieces that go on growing, use rigGrow, whose rules these are. THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr "pieceType" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. `bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. WHAT MOVES: a kit's socket may have a `joint` (hinge, slide or ball), and the piece that joins there begins a BODY, which everything grown on it is part of; `bodies` lists them, parents first, with their joints, and `bodyIndex` on a piece is its row there. The rig is placed at rest, joint value 0, and kept clear of itself through everything the joints allow: a piece refused for that has the reason "sweep", often because its joint has no `keepOut`, the metres round the pivot where it may meet what carries it. The host moves it afterwards, with RigMotion from pcg-ts/rig. AN ENDLESS RIG is solved a block at a time: rigPorts begins each, and puts the block itself on `volumes`. Every pass that reads it there keeps all it places inside, moving parts and cables included, and refuses the rest with the reason "block". Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. `group` numbers the rows it makes, on from the numbers already in the rig, a row being the pieces along one side of one straight stretch however many sections that is, and `groupIndex` counts along each, or line by line up a face. `open` counts the places a rule answered for that were left empty, those a neighbour covers included, and `converged` is 0 only when maxPieces stopped it. Each piece depends on those placed before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.
+Joins ONE generation of pieces to the open sockets of a rig: lamps under a truss, panels over a wall, caps on loose ends. What it places opens nothing in this node; for pieces that go on growing, use rigGrow, whose rules these are. THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr "pieceType" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. `bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. `sockets` takes points from rigSockets, thinned out or written on by any nodes in between: connected, they are the ONLY places on the incoming pieces this pass begins from, a cloud of 0 points meaning none (no geometry at all reads as unconnected), and `at` is not read for them. The rules still say what goes there, and their `chance` and `weight` fields can read every column added to those points, as can all that grows on from one. Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. WHAT MOVES: a kit's socket may have a `joint` (hinge, slide or ball), and the piece that joins there begins a BODY, which everything grown on it is part of; `bodies` lists them, parents first, with their joints, and `bodyIndex` on a piece is its row there. The rig is placed at rest, joint value 0, and kept clear of itself through everything the joints allow: a piece refused for that has the reason "sweep", often because its joint has no `keepOut`, the metres round the pivot where it may meet what carries it. The host moves it afterwards, with RigMotion from pcg-ts/rig. AN ENDLESS RIG is solved a block at a time: rigPorts begins each, and puts the block itself on `volumes`. Every pass that reads it there keeps all it places inside, moving parts and cables included, and refuses the rest with the reason "block". Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. `group` numbers the rows it makes, on from the numbers already in the rig, a row being the pieces along one side of one straight stretch however many sections that is, and `groupIndex` counts along each, or line by line up a face. `open` counts the places a rule answered for that were left empty, those a neighbour covers included, and `converged` is 0 only when maxPieces stopped it. Each piece depends on those placed before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.
 
 **Category:** rig
 
-**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional), `avoid` (geometry, optional)
+**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional), `avoid` (geometry, optional), `sockets` (geometry, optional)
 
 **Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry), `rejects` (geometry), `open` (value), `converged` (value)
 
-**Examples:** [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 1 total (`pcg graphs --node rigAttach`)
+**Examples:** [basics-rig-sockets.json](../graphs/basics-rig-sockets.json), [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 2 total (`pcg graphs --node rigAttach`)
 
 **Params:**
 
@@ -1401,15 +1403,15 @@ Joins ONE generation of pieces to the open sockets of a rig: lamps under a truss
 
 ## rigGrow
 
-Grows a structure out of the pieces on `rig`: each open socket is offered pieces by the rules, one that fits is joined there, and its own sockets open in turn, until nothing more fits. This is the node for pipes, trusses, scaffolds and branches; for one layer onto what exists (lamps along a truss), use rigAttach. Growth runs in WAVES: every socket open when a wave starts is decided in it, by priority and then by id, each seeing all that was placed before it; what a wave opens waits for the next. THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr "pieceType" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. `bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. WHAT MOVES: a kit's socket may have a `joint` (hinge, slide or ball), and the piece that joins there begins a BODY, which everything grown on it is part of; `bodies` lists them, parents first, with their joints, and `bodyIndex` on a piece is its row there. The rig is placed at rest, joint value 0, and kept clear of itself through everything the joints allow: a piece refused for that has the reason "sweep", often because its joint has no `keepOut`, the metres round the pivot where it may meet what carries it. The host moves it afterwards, with RigMotion from pcg-ts/rig. AN ENDLESS RIG is solved a block at a time: rigPorts begins each, and puts the block itself on `volumes`. Every pass that reads it there keeps all it places inside, moving parts and cables included, and refuses the rest with the reason "block". Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. WHEN NOTHING FITS a socket takes the rule's `else`, or stays open, or, with `retreat: n`, the last n pieces of that branch are undone and grown another way, which is how a pipe finds its way out of a corner. `converged` is 1 when growth ended by itself, and 0 when maxPieces, maxWaves or a retreat bound stopped it or a retreating branch ran out of ways; `open` counts the places a rule answered for that were left empty, `waves` the waves run. SPEED: a field in a rule is evaluated once a wave over the whole wave, so its cost is per wave and not per candidate, and one long line, whose waves hold a single socket, pays it once a piece. Growth depends on everything grown before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.
+Grows a structure out of the pieces on `rig`: each open socket is offered pieces by the rules, one that fits is joined there, and its own sockets open in turn, until nothing more fits. This is the node for pipes, trusses, scaffolds and branches; for one layer onto what exists (lamps along a truss), use rigAttach. Growth runs in WAVES: every socket open when a wave starts is decided in it, by priority and then by id, each seeing all that was placed before it; what a wave opens waits for the next. THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr "pieceType" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. `bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. `sockets` takes points from rigSockets, thinned out or written on by any nodes in between: connected, they are the ONLY places on the incoming pieces this pass begins from, a cloud of 0 points meaning none (no geometry at all reads as unconnected), and `at` is not read for them. The rules still say what goes there, and their `chance` and `weight` fields can read every column added to those points, as can all that grows on from one. Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. WHAT MOVES: a kit's socket may have a `joint` (hinge, slide or ball), and the piece that joins there begins a BODY, which everything grown on it is part of; `bodies` lists them, parents first, with their joints, and `bodyIndex` on a piece is its row there. The rig is placed at rest, joint value 0, and kept clear of itself through everything the joints allow: a piece refused for that has the reason "sweep", often because its joint has no `keepOut`, the metres round the pivot where it may meet what carries it. The host moves it afterwards, with RigMotion from pcg-ts/rig. AN ENDLESS RIG is solved a block at a time: rigPorts begins each, and puts the block itself on `volumes`. Every pass that reads it there keeps all it places inside, moving parts and cables included, and refuses the rest with the reason "block". Ids hash WHERE a piece is, not when it was placed, so the order of the input points changes no piece. `rejects`, built only when read, holds a point per refused candidate with its `rule`, the `reason` and the piece it hit: read it to learn why nothing grew somewhere. WHEN NOTHING FITS a socket takes the rule's `else`, or stays open, or, with `retreat: n`, the last n pieces of that branch are undone and grown another way, which is how a pipe finds its way out of a corner. `converged` is 1 when growth ended by itself, and 0 when maxPieces, maxWaves or a retreat bound stopped it or a retreating branch ran out of ways; `open` counts the places a rule answered for that were left empty, `waves` the waves run. SPEED: a field in a rule is evaluated once a wave over the whole wave, so its cost is per wave and not per candidate, and one long line, whose waves hold a single socket, pays it once a piece. Growth depends on everything grown before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.
 
 **Category:** rig
 
-**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional), `avoid` (geometry, optional)
+**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional), `avoid` (geometry, optional), `sockets` (geometry, optional)
 
 **Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry), `rejects` (geometry), `open` (value), `waves` (value), `converged` (value)
 
-**Examples:** [basics-rig-blocks.json](../graphs/basics-rig-blocks.json), [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 2 total (`pcg graphs --node rigGrow`)
+**Examples:** [basics-rig-blocks.json](../graphs/basics-rig-blocks.json), [basics-rig-sockets.json](../graphs/basics-rig-sockets.json), [basics-rig-prune.json](../graphs/basics-rig-prune.json) — 4 total (`pcg graphs --node rigGrow`)
 
 **Params:**
 
@@ -1436,7 +1438,7 @@ Runs links between pairs of pieces of a rig: cables that sag, straight braces, a
 
 **Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry), `curves` (geometry), `rejects` (geometry), `open` (value)
 
-**Examples:** [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 1 total (`pcg graphs --node rigLink`)
+**Examples:** [basics-rig-prune.json](../graphs/basics-rig-prune.json), [examples-truss-rig.json](../graphs/examples-truss-rig.json) — 2 total (`pcg graphs --node rigLink`)
 
 **Params:**
 
@@ -1471,6 +1473,26 @@ Begins ONE BLOCK of an endless rig. It decides where structures cross the six fa
 | `must` | json | `[]` |  |  |  | Conditions the pieces on BOTH sides of a port must meet, for every rule: { rule: "upright", within, axis }, { rule: "inside" or "outside", region } and { rule: "clearOfPath", radius or width and height }, as rigGrow takes them. Conditions about other pieces are refused, because the block across the border could not check them. |
 | `pass` | string | `"ports"` |  |  |  | What the pieces placed here carry in their `pass` column, so later rules (`from.pass`), filters and the host can tell one pass from another. |
 
+## rigPrune
+
+Removes pieces from a rig together with everything that depended on them: what grew from them, the cables, braces and closures tied to anything removed, the bodies no piece is left on, and the volumes that moved with those. Use this and not a point filter, which leaves pieces hanging from nothing and by default drops every link. WHAT A CLOSURE HOLDS STAYS. A part that is cut off, but that a closure joins to a part that stays, is kept whole and hangs from there: the closure becomes an ordinary join, and parentId, parentSocket, ownSocket, socketAt, socketSlot, depth and along are written again for that part. Every other piece keeps its columns, pieceId, group and groupIndex included, so numbering has gaps where pieces went; only bodyIndex is numbered again, to match `bodies`. The sockets the removed pieces were joined to are open again, so a later rigGrow or rigAttach can build there. A box that rigReserve fixed to a piece that does not move does not go with it: put rigPrune before rigReserve. In an endless rig, what a block prunes at a port the block across the border does not hear of: leave the pass that rigPorts writes alone, or both sides must choose alike.
+
+**Category:** rig
+
+**Inputs:** `rig` (geometry), `bodies` (geometry, optional), `volumes` (geometry, optional)
+
+**Outputs:** `rig` (geometry), `bodies` (geometry), `volumes` (geometry), `removed` (value)
+
+**Examples:** [basics-rig-prune.json](../graphs/basics-rig-prune.json) — 1 total (`pcg graphs --node rigPrune`)
+
+**Params:**
+
+| Param | Type | Default | Range | Enum | Field | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kit` | json | `""` |  |  |  | The kit the rules place pieces from: the name of one registered with registerKit, { "name", "hash" } to refuse any other version of it, or a whole kit written here, { "name", "pieces" }, which makes the graph self-contained. A name must be registered in every worker that cooks the graph too. Required. |
+| `from` | json | `{}` |  |  |  | Which pieces to remove, as rigReserve picks them: { piece?, pieceTag?, pass? }, each a name or a list meaning any of them, all of which must hold. Default every piece `where` allows. Example: { "piece": "lamp" }. |
+| `where` | f32 | `1` |  |  | yes | Of the pieces `from` picks, those to remove: where this is above 0. A field is read on the rig's points, so it can use P, along, depth, group or any column written upstream. Default 1, all of them; with neither param set nothing says what to remove, which is an error. |
+
 ## rigReserve
 
 Reserves room that later rig passes keep clear of: a stage, a doorway, a screen, the space in front of each lamp. The rig goes through unchanged, and the boxes join those on `volumes`, which has to be connected on to the next pass for them to count. Boxes come from two places. Each point on `in` reserves its own bounds, turned and scaled as the point is. Each of `rules` fixes a box to every piece it picks, in the piece's own space, and the box belongs to that piece's body. A later pass may not put a solid or a link in a reserved box unless its `claims` names the box's tag; clearances may enter one. What stands there already is left as it is. 
@@ -1490,6 +1512,26 @@ Reserves room that later rig passes keep clear of: a stage, a doorway, a screen,
 | `tag` | string | `"reserved"` |  |  |  | The tag of the boxes reserved here, which a later pass names in `claims` to build inside them. A rule's own `tag` replaces it. |
 | `rules` | json | `[]` |  |  |  | Boxes fixed to pieces, as a list of { from?, box, tag? }: `from` picks pieces by `piece`, `pieceTag` and `pass` (each a name or a list, all of which must hold; every piece when absent), and `box` is { center, size, out?, up? } in the piece's own space. Example, 2 m kept free in front of every lamp: [{ "from": { "pieceTag": "light" }, "box": { "center": [0, 0, 1], "size": [0.5, 0.5, 2] } }]. Needs `kit` and the `rig` pin. |
 | `kit` | json | `""` |  |  |  | The kit the pieces on `rig` are from, as the other rig nodes take it. Needed only when there are `rules`. |
+
+## rigSockets
+
+Lists the OPEN SOCKETS of a rig as points, one for each place something could still be joined, so that ordinary nodes can say where the next pass builds: keep the ones a noise picks, every third, the nearest to a target, or write a number on each. Connect what is left to the `sockets` pin of rigAttach or rigGrow, which then begins from those places only. Each point stands at the socket, its rot looking out along +Z with +Y up, and carries pieceId, pieceType, socket, socketTag, socketAt (metres along a rail or a face), socketSlot, socketSize, the piece's pass, group and groupIndex, and depth and along as a rule's fields read them there. `seed` differs from place to place and depends on nothing but where it is. TO WEIGHT rather than choose, write an attribute on the points and read it in the rule: `chance` or an option's `weight` as { "fn": "attribute", "name": "heat" }. pieceId, socket, socketAt and socketSlot are what names a place: keep them, and drop, reorder and merge the points as you like. Moving a point moves nothing. A place on a rail or a face that has no room left, by its spacing or capacity, is not listed; whether a piece would overlap something there is for the pass to find out.
+
+**Category:** rig
+
+**Inputs:** `rig` (geometry), `bodies` (geometry, optional)
+
+**Outputs:** `sockets` (geometry)
+
+**Examples:** [basics-rig-sockets.json](../graphs/basics-rig-sockets.json) — 1 total (`pcg graphs --node rigSockets`)
+
+**Params:**
+
+| Param | Type | Default | Range | Enum | Field | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kit` | json | `""` |  |  |  | The kit the rules place pieces from: the name of one registered with registerKit, { "name", "hash" } to refuse any other version of it, or a whole kit written here, { "name", "pieces" }, which makes the graph self-contained. A name must be registered in every worker that cooks the graph too. Required. |
+| `from` | json | `{}` |  |  |  | Which sockets, as a rule's `from` says it: { tag?, socket?, piece?, pieceTag?, pass? }, each a name or a list meaning any of them, all of which must hold. Default every open one. Example: { "tag": "chord", "pass": "mains" }. |
+| `at` | json | `{"count":1}` |  |  |  | Where on rails and faces, as a rule's `at` says it: { every: metres }, { cells: metres }, { count: n }, { random: n } or a list. Default { count: 1 }, the middle. A point socket has one place for each piece it can hold, and does not read this. |
 
 ## runFit
 
@@ -1598,7 +1640,7 @@ Creates or overwrites an attribute on the chosen domain. Numeric types fill from
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-attribute-from-noise.json](../graphs/basics-attribute-from-noise.json), [basics-mask-by-species.json](../graphs/basics-mask-by-species.json), [basics-attribute-remap.json](../graphs/basics-attribute-remap.json) — 75 total (`pcg graphs --node setAttribute`)
+**Examples:** [basics-attribute-from-noise.json](../graphs/basics-attribute-from-noise.json), [basics-mask-by-species.json](../graphs/basics-mask-by-species.json), [basics-attribute-remap.json](../graphs/basics-attribute-remap.json) — 77 total (`pcg graphs --node setAttribute`)
 
 **Params:**
 
@@ -1696,7 +1738,7 @@ Spawner terminal: converts the input point cloud into render-agnostic instance b
 
 **Outputs:** `instances` (instances), `points` (geometry)
 
-**Examples:** [basics-spawn-instances.json](../graphs/basics-spawn-instances.json), [basics-props-along-a-path.json](../graphs/basics-props-along-a-path.json), [basics-radial-on-curve.json](../graphs/basics-radial-on-curve.json) — 33 total (`pcg graphs --node spawnInstances`)
+**Examples:** [basics-spawn-instances.json](../graphs/basics-spawn-instances.json), [basics-props-along-a-path.json](../graphs/basics-props-along-a-path.json), [basics-radial-on-curve.json](../graphs/basics-radial-on-curve.json) — 35 total (`pcg graphs --node spawnInstances`)
 
 **Params:**
 
@@ -1950,7 +1992,7 @@ Transforms every point: P' = R * (scale * P) + translate, with R from rotateEule
 
 **Outputs:** `out` (geometry)
 
-**Examples:** [basics-transform-points.json](../graphs/basics-transform-points.json), [basics-inline-field-params.json](../graphs/basics-inline-field-params.json), [basics-reseed-a-noise.json](../graphs/basics-reseed-a-noise.json) — 34 total (`pcg graphs --node transformPoints`)
+**Examples:** [basics-transform-points.json](../graphs/basics-transform-points.json), [basics-inline-field-params.json](../graphs/basics-inline-field-params.json), [basics-reseed-a-noise.json](../graphs/basics-reseed-a-noise.json) — 35 total (`pcg graphs --node transformPoints`)
 
 **Params:**
 

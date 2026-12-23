@@ -54,6 +54,17 @@ export function reservePoints(node: string, geo: Geometry, tag: string): NewVolu
   });
 }
 
+/** What `from` picks among the pieces of a rig: `piece`, `pieceTag` and `pass`, all of which must hold. */
+export function pickPieces(read: Reader, v: unknown, where: string, rig: ReadRig): (p: number) => boolean {
+  const { table: t, pieces: s } = rig;
+  const from = v === undefined ? {} : read.object(v, where, ["piece", "pieceTag", "pass"]);
+  const piece = read.names(from.piece, `${where}.piece`, t.types.map((x) => x.id));
+  const pieceTag = read.names(from.pieceTag, `${where}.pieceTag`, t.tags);
+  const passes = read.names(from.pass, `${where}.pass`, undefined);
+  const types = t.types.map((x) => (piece === undefined || piece.includes(x.id)) && (pieceTag === undefined || pieceTag.some((g) => x.tags.includes(g))));
+  return (p) => types[s.type[p]] && (passes === undefined || passes.includes(rig.pass(p)));
+}
+
 /** The boxes `rules` fix to the pieces of a rig. */
 export function reserveByRule(node: string, rules: readonly unknown[], rig: ReadRig, kit: string, tag: string): NewVolume[] {
   const { table: t, pieces: s } = rig;
@@ -64,20 +75,16 @@ export function reserveByRule(node: string, rules: readonly unknown[], rig: Read
   rules.forEach((raw, r) => {
     const where = `rules[${r}]`;
     const o = read.object(raw, where, ["from", "box", "tag"]);
-    const from = o.from === undefined ? {} : read.object(o.from, `${where}.from`, ["piece", "pieceTag", "pass"]);
-    const piece = read.names(from.piece, `${where}.from.piece`, t.types.map((x) => x.id));
-    const pieceTag = read.names(from.pieceTag, `${where}.from.pieceTag`, t.tags);
-    const passes = read.names(from.pass, `${where}.from.pass`, undefined);
+    const picks = pickPieces(read, o.from, `${where}.from`, rig);
     if (o.tag !== undefined && typeof o.tag !== "string") throw read.fail(`${where}.tag`, `must be a string, got ${JSON.stringify(o.tag)}`);
     const b = checkBox(o.box, "box", (message) => read.fail(where, message));
     const z = b.out ?? [0, 0, 1];
     const y = b.up ?? [0, 1, 0];
     // Rows: +X = up x out, +Y, +Z, as a kit's boxes are read.
     box.set([y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0], ...y, ...z]);
-    const picks = t.types.map((x) => (piece === undefined || piece.includes(x.id)) && (pieceTag === undefined || pieceTag.some((g) => x.tags.includes(g))));
     const hi = b.size.map((v) => v / 2);
     for (let p = 0; p < s.count; p++) {
-      if (!picks[s.type[p]] || (passes !== undefined && !passes.includes(rig.pass(p)))) continue;
+      if (!picks(p)) continue;
       const rot = new Float32Array(4);
       mulRows(world, 0, box, 0, s.rows, p * 9);
       storeRotation(world, 0, rot, 0);

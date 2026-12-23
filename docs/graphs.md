@@ -4,7 +4,7 @@ Generated from the graphs in [`graphs`](../graphs) by `node scripts/gen-graphs.m
 
 Each file teaches ONE thing and cooks from JSON alone — no runtime-injected data, so `pcg cook <file>` on a clean install reproduces exactly what the corpus test asserts.
 
-112 examples, alphabetical by file:
+114 examples, alphabetical by file:
 
 - [basics-a-draw-that-survives-a-move.json](#basics-a-draw-that-survives-a-movejson) — Keep a random draw when the point moves
 - [basics-a-table-of-points.json](#basics-a-table-of-pointsjson) — Write a table of points into the graph
@@ -66,6 +66,8 @@ Each file teaches ONE thing and cooks from JSON alone — no runtime-injected da
 - [basics-report-to-the-host.json](#basics-report-to-the-hostjson) — What a graph hands back that is not geometry
 - [basics-reseed-a-noise.json](#basics-reseed-a-noisejson) — Make a saved noise re-roll with the graph seed
 - [basics-rig-blocks.json](#basics-rig-blocksjson) — Two blocks of an endless rig that fit
+- [basics-rig-prune.json](#basics-rig-prunejson) — Cut a hole in a rig, and what still holds stays
+- [basics-rig-sockets.json](#basics-rig-socketsjson) — Choose which sockets a rig builds on
 - [basics-runs-along-a-path.json](#basics-runs-along-a-pathjson) — Measure distance since the last gate, and to the next one, around a closed lap
 - [basics-scatter-along-a-path.json](#basics-scatter-along-a-pathjson) — Scatter a lap with as many markers as its own length asks for
 - [basics-scatter-in-bounds.json](#basics-scatter-in-boundsjson) — Scatter points in a box
@@ -1260,6 +1262,42 @@ TWO BLOCKS OF AN ENDLESS RIG, SOLVED WITHOUT EACH OTHER, THAT FIT. Everything or
 **Outputs:** `rig` (from `draw`.`instances`), `straight` (from `straightMesh`.`out`), `bend` (from `bendMesh`.`out`), `cap` (from `capMesh`.`out`)
 
 Cook it: `pcg cook graphs/basics-rig-blocks.json --stats`
+
+## basics-rig-prune.json
+
+**Cut a hole in a rig, and what still holds stays**
+
+ONE CUT, TWICE. A lattice of knots and bars grows from the corner nearest the hole, `cut` writes a number on each piece, above 0 within 1.7 m of a point, and `rigPrune` takes those out. On the left it was given the rig as it grew, on the right the same rig after `loops`. GROWTH IS A TREE: each piece hangs from the one it was placed on, and nothing else is recorded, even where two arms met end to end. So on the left everything that grew through the hole goes with it, `rigPrune` having no way to know the far side was also joined the other way round. `loops` IS THE DIFFERENCE. It is a rigLink with one rule of kind `closure`, which draws nothing and only records which open sockets already meet. On the right each part that the cut set loose is found closed onto something that stays, and hangs from there. COLOUR IS `depth`, joins from the root, orange to blue: past the hole on the right the count runs a longer way round, because `rigPrune` wrote `depth`, `along` and the parent columns again for what it rehung. The solids here end 2 mm short of their sockets, so that f32 rounding never makes a meeting an overlap. TRY: move the centre in `cut`; let `where` read `depth` to trim the tips; or wire a second rigGrow after `kept`, as the sockets round the hole are open again.
+
+**Tags:** `basics`, `rig`, `prune`, `links`, `json`, `instancing`
+
+**Seed:** 5
+
+**Node types:** `boxesToMesh`, `mergePoints`, `pointList`, `rigGrow`, `rigLink`, `rigPrune`, `setAttribute`, `spawnInstances`, `transformPoints`
+
+**Primitives:** *(none)*
+
+**Outputs:** `rig` (from `draw`.`instances`), `knot` (from `knotMesh`.`out`), `bar` (from `barMesh`.`out`)
+
+Cook it: `pcg cook graphs/basics-rig-prune.json --stats`
+
+## basics-rig-sockets.json
+
+**Choose which sockets a rig builds on**
+
+LAMPS WHERE A FIELD SAYS, NOT WHERE A NAME DOES. A rule in rigAttach picks sockets by tag, which cannot say "near the singer". So `places` (rigSockets) lists every open place on the rails under the beams as a point, one each half metre, and from there it is ordinary point work. `heat` writes a number on each, 1 at the target and falling to 0 at 5 m. `near` keeps those above 0. What is left goes into the `sockets` pin of `lamps`, which then builds THERE AND NOWHERE ELSE. The numbers go along too: the rule's two options weigh themselves by `heat`, so spots crowd round the target and bulbs take over at the rim, a mix no rule could draw from the sockets' names. THE RIG IS WIRED TWICE, to `places` and to `lamps`, because the points only name places on it (`pieceId`, `socket`, `socketAt`); moving one moves no lamp. The rule still has to match, and still decides what is hung and how it is turned. TRY: another target in `heat`; `chance` in the rule set to the same attribute, for a rim that thins out; or a selfPrune between `near` and `lamps`, for lamps that keep their distance across beams.
+
+**Tags:** `basics`, `rig`, `sockets`, `filter`, `weights`, `json`, `instancing`
+
+**Seed:** 3
+
+**Node types:** `boxesToMesh`, `filterByExpression`, `pointList`, `rigAttach`, `rigGrow`, `rigSockets`, `setAttribute`, `spawnInstances`
+
+**Primitives:** *(none)*
+
+**Outputs:** `rig` (from `draw`.`instances`), `beam` (from `beamMesh`.`out`), `spot` (from `spotMesh`.`out`), `bulb` (from `bulbMesh`.`out`)
+
+Cook it: `pcg cook graphs/basics-rig-sockets.json --stats`
 
 ## basics-runs-along-a-path.json
 

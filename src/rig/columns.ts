@@ -206,7 +206,7 @@ function shape(a: { type: AttrType; tupleSize: number }): string {
 }
 
 /** An optional input column, refused when it is there in another shape. */
-function column(
+export function column(
   node: string,
   pin: string,
   geo: Geometry,
@@ -475,6 +475,7 @@ function closeSockets(links: Links, l: number, table: KitTable, s: Pieces): void
     }
   }
   if (pair === undefined) return;
+  links.joined.set(l, pair);
   links.close(ends[0], pair[0]);
   links.close(ends[1], pair[1]);
 }

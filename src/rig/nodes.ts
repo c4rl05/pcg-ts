@@ -1,7 +1,8 @@
 /**
  * The rig nodes: `rigGrow` and `rigAttach`, which are the solver, `rigLink`,
  * which runs cables between what they placed, `rigReserve`, which keeps room
- * free, and `rigPorts`, which begins one block of an endless rig.
+ * free, `rigPorts`, which begins one block of an endless rig, `rigSockets`,
+ * which lists what is still open, and `rigPrune`, which takes pieces out.
  *
  * One node per PASS rather than one node holding a list of them. A pass takes
  * a rig and returns a bigger one, so a later pass cannot move what an earlier
@@ -22,14 +23,20 @@ import type {
   RigPortsInputs,
   RigPortsOutputs,
   RigPortsParams as RigPortsJson,
+  RigPruneInputs,
+  RigPruneOutputs,
+  RigPruneParams as RigPruneJson,
   RigReserveInputs,
   RigReserveOutputs,
   RigReserveParams as RigReserveJson,
+  RigSocketsInputs,
+  RigSocketsOutputs,
+  RigSocketsParams as RigSocketsJson,
 } from "../nodes/params.generated.js";
 import { withoutNegativeZero } from "../graph/paramValue.js";
 import { standardNode } from "../nodes/registry.js";
 import { createPointCloud } from "../data/index.js";
-import { gatherPoints, optionalGeometry, requireGeometry } from "../nodes/util.js";
+import { gatherPoints, optionalGeometry, requireGeometry, resolveOn } from "../nodes/util.js";
 import { leaves, pieceReachesOut } from "./block.js";
 import { type ReadRig, noVolumes, readRig, readVolumes, staticBodies, writeCurves, writeLinkRejects, writeLinks, writePortPoints, writePorts, writeRejects, writeRig, writeVolumes } from "./columns.js";
 import { type Kit, type KitRef, kitKey, resolveKitParam } from "./kit.js";
@@ -41,8 +48,10 @@ import { SOLID } from "./kitTable.js";
 import { matrixFromQuat } from "./pose.js";
 import { AvoidPaths } from "./paths.js";
 import { type RigPortMust, type RigPortRule, compilePortRules, placePorts, standsInBlock } from "./ports.js";
-import { type RigReserveRule, portVolumes, reserveByRule, reservePoints } from "./reserve.js";
-import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigRule, compileLimits, compileRules } from "./rules.js";
+import { prune } from "./prune.js";
+import { type RigReserveRule, pickPieces, portVolumes, reserveByRule, reservePoints } from "./reserve.js";
+import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigPlaces, type RigRule, type RigSelector, Reader, compileLimits, compileRules } from "./rules.js";
+import { readSockets, writeSockets } from "./sockets.js";
 import { type Rejects, Solver } from "./solver.js";
 import type { Volumes } from "./standing.js";
 
@@ -109,9 +118,13 @@ const RIG_PINS = [
   { name: "avoid", kind: "geometry", optional: true },
 ] as const;
 
+/** What a pass that places pieces takes: the rig, and which of its sockets to begin from. */
+const SOLVER_PINS = [...RIG_PINS, { name: "sockets", kind: "geometry", optional: true }] as const;
+
 const PIN_TEXT =
   "THE RIG is ordinary geometry: one point per piece (pieceType, pieceId, parentId, parentSocket, ownSocket, depth, along, group and the rest), any links kept as polylines, and P and rot the resting pose, so spawnInstances with assetAttr \"pieceType\" draws it. A point on `rig` that names a pieceType and has no pieceId is a piece placed by hand: it becomes a root, its position and seed its identity. " +
   "`bodies` and `volumes` travel with the rig from pass to pass and are optional on the first; `volumes` holds boxes to keep clear. `avoid` takes the polylines `clearOfPath` measures from. " +
+  "`sockets` takes points from rigSockets, thinned out or written on by any nodes in between: connected, they are the ONLY places on the incoming pieces this pass begins from, a cloud of 0 points meaning none (no geometry at all reads as unconnected), and `at` is not read for them. The rules still say what goes there, and their `chance` and `weight` fields can read every column added to those points, as can all that grows on from one. " +
   "Nothing overlaps: every candidate's solid boxes are tested against all placed solids and clearances, as oriented boxes, by the test boxContact uses; pieces that join may enter each other by their sockets' `contact` depths. The pieces on the input are taken as they are and not tested against each other. " +
   "WHAT MOVES: a kit's socket may have a `joint` (hinge, slide or ball), and the piece that joins there begins a BODY, which everything grown on it is part of; `bodies` lists them, parents first, with their joints, and `bodyIndex` on a piece is its row there. The rig is placed at rest, joint value 0, and kept clear of itself through everything the joints allow: a piece refused for that has the reason \"sweep\", often because its joint has no `keepOut`, the metres round the pivot where it may meet what carries it. The host moves it afterwards, with RigMotion from pcg-ts/rig. " +
   "AN ENDLESS RIG is solved a block at a time: rigPorts begins each, and puts the block itself on `volumes`. Every pass that reads it there keeps all it places inside, moving parts and cables included, and refuses the rest with the reason \"block\". " +
@@ -152,6 +165,10 @@ export type RigPortsParams = Omit<RigPortsJson, "kit" | "rules" | "must"> & {
 };
 /** What `rigReserve` takes. */
 export type RigReserveParams = Omit<RigReserveJson, "kit" | "rules"> & { kit: string | KitRef | Kit; rules: readonly RigReserveRule[] };
+/** What `rigSockets` takes. */
+export type RigSocketsParams = Omit<RigSocketsJson, "kit" | "from" | "at"> & { kit: string | KitRef | Kit; from: RigSelector; at: RigPlaces };
+/** What `rigPrune` takes. */
+export type RigPruneParams = Omit<RigPruneJson, "kit" | "from"> & { kit: string | KitRef | Kit; from: Pick<RigSelector, "piece" | "pieceTag" | "pass"> };
 
 interface SharedParams extends Readonly<TypedJson> {
   readonly claims: readonly string[];
@@ -230,6 +247,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
 
   holdToBlock(node, rig, volumes);
   const paths = readPaths(node, inputs, rules);
+  const listed = optionalGeometry(inputs, "sockets", node);
 
   const explain = readOutputs === undefined || readOutputs.has("rejects");
   const rejects: Rejects | undefined = explain
@@ -247,6 +265,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
     bodies: rig.bodies,
     paths,
     links: rig.links,
+    sockets: listed === undefined ? undefined : readSockets(node, listed, rig),
     grows: set.grows,
     maxPieces: params.maxPieces,
     maxWaves: set.maxWaves,
@@ -279,7 +298,7 @@ export const rigGrow = standardNode<RigGrowParams, RigGrowInputs, RigGrowOutputs
     PIN_TEXT +
     "WHEN NOTHING FITS a socket takes the rule's `else`, or stays open, or, with `retreat: n`, the last n pieces of that branch are undone and grown another way, which is how a pipe finds its way out of a corner. `converged` is 1 when growth ended by itself, and 0 when maxPieces, maxWaves or a retreat bound stopped it or a retreating branch ran out of ways; `open` counts the places a rule answered for that were left empty, `waves` the waves run. " +
     "SPEED: a field in a rule is evaluated once a wave over the whole wave, so its cost is per wave and not per candidate, and one long line, whose waves hold a single socket, pays it once a piece. Growth depends on everything grown before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.",
-  inputs: RIG_PINS,
+  inputs: SOLVER_PINS,
   outputs: [
     { name: "rig", kind: "geometry" },
     { name: "bodies", kind: "geometry" },
@@ -344,7 +363,7 @@ export const rigAttach = standardNode<RigAttachParams, RigAttachInputs, RigAttac
     PIN_TEXT +
     "`group` numbers the rows it makes, on from the numbers already in the rig, a row being the pieces along one side of one straight stretch however many sections that is, and `groupIndex` counts along each, or line by line up a face. `open` counts the places a rule answered for that were left empty, those a neighbour covers included, and `converged` is 0 only when maxPieces stopped it. " +
     "Each piece depends on those placed before it, so cooked cell by cell in a streamed level it needs rigPorts before it, with `volumes` connected on from node to node: it then keeps inside its own cell. Without that, cook it whole.",
-  inputs: RIG_PINS,
+  inputs: SOLVER_PINS,
   outputs: [
     { name: "rig", kind: "geometry" },
     { name: "bodies", kind: "geometry" },
@@ -585,6 +604,107 @@ export const rigPorts = standardNode<RigPortsParams, RigPortsInputs, RigPortsOut
       volumes: [makeGeometryItem(writeVolumes(node, undefined, portVolumes(block, intrusions, "port")))],
       ports: readOutputs === undefined || readOutputs.has("ports") ? [makeGeometryItem(writePortPoints(ports, t, rules.map((r) => r.name)))] : [],
       dropped: [makeValueItem(dropped)],
+    };
+  },
+});
+
+/** List the open sockets of a rig as points. */
+export const rigSockets = standardNode<RigSocketsParams, RigSocketsInputs, RigSocketsOutputs>({
+  type: "rigSockets",
+  category: "rig",
+  description:
+    "Lists the OPEN SOCKETS of a rig as points, one for each place something could still be joined, so that ordinary nodes can say where the next pass builds: keep the ones a noise picks, every third, the nearest to a target, or write a number on each. Connect what is left to the `sockets` pin of rigAttach or rigGrow, which then begins from those places only. " +
+    "Each point stands at the socket, its rot looking out along +Z with +Y up, and carries pieceId, pieceType, socket, socketTag, socketAt (metres along a rail or a face), socketSlot, socketSize, the piece's pass, group and groupIndex, and depth and along as a rule's fields read them there. `seed` differs from place to place and depends on nothing but where it is. " +
+    "TO WEIGHT rather than choose, write an attribute on the points and read it in the rule: `chance` or an option's `weight` as { \"fn\": \"attribute\", \"name\": \"heat\" }. " +
+    "pieceId, socket, socketAt and socketSlot are what names a place: keep them, and drop, reorder and merge the points as you like. Moving a point moves nothing. A place on a rail or a face that has no room left, by its spacing or capacity, is not listed; whether a piece would overlap something there is for the pass to find out.",
+  inputs: [
+    { name: "rig", kind: "geometry" },
+    { name: "bodies", kind: "geometry", optional: true },
+  ],
+  outputs: [{ name: "sockets", kind: "geometry" }],
+  params: {
+    kit: KIT,
+    from: {
+      type: "json",
+      default: {},
+      description:
+        'Which sockets, as a rule\'s `from` says it: { tag?, socket?, piece?, pieceTag?, pass? }, each a name or a list meaning any of them, all of which must hold. Default every open one. Example: { "tag": "chord", "pass": "mains" }.',
+    },
+    at: {
+      type: "json",
+      default: { count: 1 },
+      description:
+        "Where on rails and faces, as a rule's `at` says it: { every: metres }, { cells: metres }, { count: n }, { random: n } or a list. Default { count: 1 }, the middle. A point socket has one place for each piece it can hold, and does not read this.",
+    },
+  },
+  execute: ({ inputs, params, seed }) => {
+    const node = "rigSockets";
+    const src = requireGeometry(inputs, "rig", node);
+    const kit = resolveKitParam(params.kit, node);
+    const rig = readRig(node, src, optionalGeometry(inputs, "bodies", node), kit, "");
+    const read = new Reader(node, rig.table, kitKey(kit));
+    const pick = read.selector(params.from, "from");
+    return { sockets: [makeGeometryItem(writeSockets(rig, src, pick, read.places(withoutNegativeZero(params.at), "at", ...read.wide(pick.match)), seed))] };
+  },
+});
+
+/** Take pieces out of a rig, with all that depends on them. */
+export const rigPrune = standardNode<RigPruneParams, RigPruneInputs, RigPruneOutputs>({
+  type: "rigPrune",
+  category: "rig",
+  description:
+    "Removes pieces from a rig together with everything that depended on them: what grew from them, the cables, braces and closures tied to anything removed, the bodies no piece is left on, and the volumes that moved with those. Use this and not a point filter, which leaves pieces hanging from nothing and by default drops every link. " +
+    "WHAT A CLOSURE HOLDS STAYS. A part that is cut off, but that a closure joins to a part that stays, is kept whole and hangs from there: the closure becomes an ordinary join, and parentId, parentSocket, ownSocket, socketAt, socketSlot, depth and along are written again for that part. Every other piece keeps its columns, pieceId, group and groupIndex included, so numbering has gaps where pieces went; only bodyIndex is numbered again, to match `bodies`. " +
+    "The sockets the removed pieces were joined to are open again, so a later rigGrow or rigAttach can build there. " +
+    "A box that rigReserve fixed to a piece that does not move does not go with it: put rigPrune before rigReserve. " +
+    "In an endless rig, what a block prunes at a port the block across the border does not hear of: leave the pass that rigPorts writes alone, or both sides must choose alike.",
+  inputs: [
+    { name: "rig", kind: "geometry" },
+    { name: "bodies", kind: "geometry", optional: true },
+    { name: "volumes", kind: "geometry", optional: true },
+  ],
+  outputs: [
+    { name: "rig", kind: "geometry" },
+    { name: "bodies", kind: "geometry" },
+    { name: "volumes", kind: "geometry" },
+    { name: "removed", kind: "value" },
+  ],
+  params: {
+    kit: KIT,
+    from: {
+      type: "json",
+      default: {},
+      description:
+        'Which pieces to remove, as rigReserve picks them: { piece?, pieceTag?, pass? }, each a name or a list meaning any of them, all of which must hold. Default every piece `where` allows. Example: { "piece": "lamp" }.',
+    },
+    where: {
+      type: "f32",
+      default: 1,
+      acceptsField: true,
+      description:
+        "Of the pieces `from` picks, those to remove: where this is above 0. A field is read on the rig's points, so it can use P, along, depth, group or any column written upstream. Default 1, all of them; with neither param set nothing says what to remove, which is an error.",
+    },
+  },
+  execute: ({ inputs, params, seed }) => {
+    const node = "rigPrune";
+    const src = requireGeometry(inputs, "rig", node);
+    const kit = resolveKitParam(params.kit, node);
+    const given = optionalGeometry(inputs, "bodies", node);
+    const volumes = optionalGeometry(inputs, "volumes", node);
+    const rig = readRig(node, src, given, kit, "");
+    const picks = pickPieces(new Reader(node, rig.table, kitKey(kit)), params.from, "from", rig);
+    if (params.where === 1 && Object.keys(params.from).length === 0) {
+      throw new Error(`${node}: neither \`from\` nor \`where\` is set, which would remove the whole rig; set \`from\` to pick pieces, such as { "piece": "lamp" }, or \`where\` to a field that is above 0 on those to remove`);
+    }
+    const where = resolveOn(src, "point", params.where, seed, node, "where");
+    if (where.tupleSize !== 1) throw new Error(`${node}: where resolved to ${where.tupleSize} numbers per piece; it must be one, which \`component\` picks out of several`);
+    const doomed = Uint8Array.from({ length: src.pointCount }, (_, p) => (where.data[p] > 0 && picks(p) ? 1 : 0));
+    const out = doomed.includes(1) ? prune(node, src, given, volumes, rig, doomed) : undefined;
+    return {
+      rig: out === undefined ? inputs.rig : [makeGeometryItem(out.rig)],
+      bodies: out?.bodies === undefined ? through(inputs, "bodies", staticBodies) : [makeGeometryItem(out.bodies)],
+      volumes: out?.volumes === undefined ? through(inputs, "volumes", noVolumes) : [makeGeometryItem(out.volumes)],
+      removed: [makeValueItem(out?.removed ?? 0)],
     };
   },
 });

@@ -23,7 +23,7 @@ import { type AvoidPaths, rodBox, segmentBoxDistance2 } from "./paths.js";
 import { NO_HIT } from "./pieces.js";
 import { mulRows } from "./pose.js";
 import { type CompiledSelector, INSIDE, OUTSIDE, type CompiledPlaces, PATH_RADIUS } from "./rules.js";
-import { ID_HI, ID_LO, PURPOSE_CHANCE, Places, SiteGeometry, hash4, placeHash, placeStep, slotTaken, stretchPlaces } from "./solver.js";
+import { ID_HI, ID_LO, PURPOSE_CHANCE, Places, SiteGeometry, hash4, joinedBy, placeHash, placeStep, slotTaken, stretchPlaces } from "./solver.js";
 import { type Mover, Standing, type Volumes } from "./standing.js";
 import { type Run, Sweeps } from "./sweep.js";
 
@@ -241,7 +241,7 @@ class Linker {
       if (pick.passes !== undefined && !pick.passes.includes(rig.pass(p))) continue;
       const type = s.type[p];
       for (let j = t.socketStart[type]; j < t.socketStart[type + 1]; j++) {
-        if (pick.match[j] === 0 || j === s.ownSocket[p] || links.closes(p, j)) continue;
+        if (pick.match[j] === 0 || joinedBy(t, s, p, j) || links.closes(p, j)) continue;
         if (t.socketWide[j] === 1) {
           // A closure joins sockets that meet, and a rail or a face has no one place to meet at.
           if (rule.kind === CLOSURE) continue;

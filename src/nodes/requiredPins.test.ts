@@ -58,6 +58,8 @@ function feedFor(pin: PinDef, type?: string): DataCollection {
   if (pin.kind === "value") return [makeValueItem(1)];
   // Not any cloud will do: a rig's bodies carry their joints.
   if (pin.name === "bodies") return [makeGeometryItem(staticBodies())];
+  // Nor will any point name a socket of the rig; none at all is a choice of none.
+  if (pin.name === "sockets") return [makeGeometryItem(createPointCloud(0))];
   return trivialCloud(type === "rigReserve" && pin.name === "in" ? 0.1 : 0);
 }
 
@@ -120,6 +122,8 @@ const PARAMS: Record<string, Record<string, unknown>> = {
   rigGrow: RIG_PARAMS,
   rigAttach: RIG_PARAMS,
   rigPorts: { kit: RIG_PARAMS.kit, rules: [{ place: RIG_PARAMS.rules[0].place }] },
+  rigPrune: { kit: RIG_PARAMS.kit, from: { piece: "bar" } },
+  rigSockets: { kit: RIG_PARAMS.kit },
   rigLink: { kit: RIG_PARAMS.kit, rules: [{ from: { tag: "end" }, distance: [1, 2] }] },
 };
 
@@ -161,19 +165,24 @@ describe("PinDef.optional, measured against the cook", () => {
       "polygonBoolean.clip",
       "rigAttach.avoid",
       "rigAttach.bodies",
+      "rigAttach.sockets",
       "rigAttach.volumes",
       "rigGrow.avoid",
       "rigGrow.bodies",
+      "rigGrow.sockets",
       "rigGrow.volumes",
       "rigLink.avoid",
       "rigLink.bodies",
       "rigLink.volumes",
       "rigPorts.avoid",
       "rigPorts.rig",
+      "rigPrune.bodies",
+      "rigPrune.volumes",
       "rigReserve.bodies",
       "rigReserve.in",
       "rigReserve.rig",
       "rigReserve.volumes",
+      "rigSockets.bodies",
       "volumeSample.in",
     ]);
   });

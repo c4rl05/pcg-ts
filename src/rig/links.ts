@@ -49,6 +49,8 @@ export class Links {
   /** 1 for a cable whose room, wherever its ends go, is kept free. */
   sweep = new Uint8Array(64);
   readonly type: string[] = [];
+  /** The table sockets of the two ends of a closure read back from a rig. */
+  readonly joined = new Map<number, readonly [number, number]>();
   /** Point sockets a closure has joined: no longer open. */
   private readonly closed = new Set<number>();
 

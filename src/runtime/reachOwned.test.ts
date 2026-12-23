@@ -35,6 +35,7 @@ const grow = rigNode("rigGrow");
 const attach = rigNode("rigAttach");
 const link = rigNode("rigLink");
 const reserve = rigNode("rigReserve");
+const pruned = rigNode("rigPrune");
 /** An ordinary node, given pins called `volumes` so that only its type can tell. */
 const filter = rigNode("filterByAttribute");
 const merge = defineNode<Record<string, unknown>>({
@@ -118,9 +119,10 @@ describe("neighborReach: owned by the cell", () => {
     expect(read(chain(grow, ports, attach))).toEqual({ owned: ["n2"], blocked: ["n0"] });
   });
 
-  it("carries the box through rigReserve, which must have it to give", () => {
+  it("carries the box through rigReserve and rigPrune, which must have it to give", () => {
     expect(read(chain(ports, reserve, grow))).toEqual({ owned: ["n2"], blocked: [] });
     expect(read(chain(reserve, grow))).toEqual({ owned: [], blocked: ["n1"] });
+    expect(read(chain(ports, pruned, grow))).toEqual({ owned: ["n2"], blocked: [] });
   });
 
   it("loses the box at any other node, and all after it do", () => {

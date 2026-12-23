@@ -95,15 +95,17 @@ Subpath exports (each its own entry in `tsup.config.ts` and
 - `src/rig` — `pcg-ts/rig`: `rigGrow` and `rigAttach`, which join pieces
   from a kit into one structure and refuse any that would overlap, `rigLink`,
   which runs cables and braces between them, `rigReserve`, which keeps room
-  free, and `rigPorts`, which begins one block of an endless rig and keeps the
-  passes after it inside, plus the kit registry, `linkCurve`, and `RigMotion`, which moves a
+  free, `rigPorts`, which begins one block of an endless rig and keeps the
+  passes after it inside, `rigSockets`, which lists the open sockets as points
+  for ordinary nodes to choose from, and `rigPrune`, which takes pieces out with
+  all that hung from them, plus the kit registry, `linkCurve`, and `RigMotion`, which moves a
   finished rig's joints in the host. A socket is a point, a rail or a face, and
   cladding is only pieces on faces. A kit's sockets may have joints, and the
   solver keeps clear of the whole way each allows. Timed by `npm run bench:rig`.
-  Importing it REGISTERS all five nodes, so it is not in the root
+  Importing it REGISTERS all seven nodes, so it is not in the root
   import either; the CLI, the worker host, the editor and every generator and
   registry test import it by name, because a gate that does not import it
-  passes without seeing the nodes. `src/nodes/subpathTypes.ts` lists the five
+  passes without seeing the nodes. `src/nodes/subpathTypes.ts` lists the seven
   types for the "add this import" error
 - `src/worker` — `pcg-ts/worker`: off-thread cooking. The pool plus the
   Node and browser worker entries, which must stay real files in

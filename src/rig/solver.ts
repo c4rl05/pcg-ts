@@ -57,6 +57,7 @@ import {
   RANDOM,
   UPRIGHT,
 } from "./rules.js";
+import { type ListedSockets, withSocketColumns } from "./sockets.js";
 import { type Mover, Standing, type Volumes } from "./standing.js";
 import { type Run, Sweeps, cutBall, runsMeet } from "./sweep.js";
 
@@ -67,6 +68,8 @@ export const AT_STEP = 1 / 1024;
 export const UPRIGHT_EPS = 1e-6;
 /** How far past an edge still counts as on it: what adding up a kit's own decimals leaves. */
 const OVERHANG_EPS = 1e-6;
+/** What f32 may take off a place on a listed rail or face and off its neighbour's, for each metre of that. */
+const LISTED_EPS = 2.5e-7;
 
 export const PURPOSE_CHANCE = hashString("rig/chance");
 const PURPOSE_PICK = hashString("rig/pick");
@@ -114,6 +117,8 @@ export class Places {
   lo = new Uint32Array(1024);
   /** The place on an input piece this branch began at; retreats are counted there. */
   branch = new Int32Array(1024);
+  /** The point on the `sockets` pin the branch began at, when that is connected. */
+  row = new Int32Array(1024);
   retreats = new Int32Array(1024);
   /** 1 where the place was decided and nothing was put there. */
   empty = new Uint8Array(1024);
@@ -126,7 +131,7 @@ export class Places {
   }
 }
 
-const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "atY", "rule", "hi", "lo", "branch", "retreats", "empty"] as const;
+const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "atY", "rule", "hi", "lo", "branch", "row", "retreats", "empty"] as const;
 
 /** Why a candidate was refused, one entry per refusal, for the `rejects` output. */
 export interface Rejects {
@@ -160,6 +165,8 @@ export interface SolveOptions {
   readonly paths: AvoidPaths | undefined;
   /** What already runs between the input pieces. */
   readonly links: Links;
+  /** The only places on the input pieces to begin from; every open one when undefined. */
+  readonly sockets: ListedSockets | undefined;
   /** False: one generation, and what is placed opens nothing. */
   readonly grows: boolean;
   readonly maxPieces: number;
@@ -271,7 +278,8 @@ export class Solver {
       this.settle(p);
     }
     this.standing.addLinks(s, o.links);
-    for (let p = 0; p < inputs; p++) this.open(p, -1);
+    if (o.sockets === undefined) for (let p = 0; p < inputs; p++) this.open(p, -1);
+    else this.openListed(o.sockets);
     let waves = 0;
     while (this.next.length > 0) {
       if (this.grown >= o.maxPieces || (o.grows && waves >= o.maxWaves)) {
@@ -297,22 +305,10 @@ export class Solver {
     const { s, o, places } = this;
     const t = o.table;
     const type = s.type[p];
-    const depth = s.depth[p] + 1;
     s.firstPlace[p] = places.count;
-    let pass: string | undefined;
     for (let j = t.socketStart[type]; j < t.socketStart[type + 1]; j++) {
-      if (j === s.ownSocket[p] || o.links.closes(p, j)) continue;
-      let rule = -1;
-      for (let r = 0; r < o.rules.length; r++) {
-        const c = o.rules[r];
-        if (c.match[j] === 0 || depth > c.maxDepth) continue;
-        if (c.passes !== undefined) {
-          pass ??= o.passOf(p);
-          if (!c.passes.includes(pass)) continue;
-        }
-        rule = r;
-        break;
-      }
+      if (joinedBy(o.table, s, p, j) || o.links.closes(p, j)) continue;
+      const rule = this.ruleFor(p, j);
       if (rule < 0) continue;
       if (t.socketWide[j] === 0) {
         for (let slot = 0; slot < t.socketCapacity[j]; slot++) {
@@ -326,7 +322,40 @@ export class Solver {
     s.placeCount[p] = places.count - s.firstPlace[p];
   }
 
-  private addPlace(p: number, socket: number, slot: number, at: number, atY: number, rule: number, branch: number): void {
+  /** The first rule that answers for socket `j` of piece `p`, or -1. */
+  private ruleFor(p: number, j: number): number {
+    const { s, o } = this;
+    const depth = s.depth[p] + 1;
+    let pass: string | undefined;
+    for (let r = 0; r < o.rules.length; r++) {
+      const c = o.rules[r];
+      if (c.match[j] === 0 || depth > c.maxDepth) continue;
+      if (c.passes !== undefined) {
+        pass ??= o.passOf(p);
+        if (!c.passes.includes(pass)) continue;
+      }
+      return r;
+    }
+    return -1;
+  }
+
+  /** Queue the listed places a rule answers for, each once: those still open, wherever on a rail or a face they are. */
+  private openListed(l: ListedSockets): void {
+    const { s, o } = this;
+    const seen = new Set<string>();
+    for (let i = 0; i < l.count; i++) {
+      const [p, j, slot] = [l.piece[i], l.socket[i], l.slot[i]];
+      if (joinedBy(o.table, s, p, j) || o.links.closes(p, j)) continue;
+      if (o.table.socketWide[j] === 0 && slotTaken(s, p, j, slot)) continue;
+      const spot = `${p} ${j} ${slot} ${placeStep(l.at[i])} ${placeStep(l.atY[i])}`;
+      if (seen.has(spot)) continue;
+      seen.add(spot);
+      const rule = this.ruleFor(p, j);
+      if (rule >= 0) this.addPlace(p, j, slot, l.at[i], l.atY[i], rule, -1, i);
+    }
+  }
+
+  private addPlace(p: number, socket: number, slot: number, at: number, atY: number, rule: number, branch: number, row = -1): void {
     const { s, o, places } = this;
     const step = placeStep(at);
     // A socket has slots or a height, never both, so one word tells either.
@@ -341,6 +370,7 @@ export class Solver {
     places.retreats[k] = 0;
     places.empty[k] = 0;
     places.branch[k] = branch < 0 ? k : branch;
+    places.row[k] = branch < 0 ? row : places.row[branch];
     const name = o.table.socketHash[socket];
     const hi = placeHash(ID_HI, o.seed, s.idHi[p], s.idLo[p], name, word, step);
     const lo = placeHash(ID_LO, o.seed, s.idHi[p], s.idLo[p], name, word, step);
@@ -358,18 +388,7 @@ export class Solver {
     if (t.socketWide[j] === 0) return undefined;
     const held = s.byId.get(places.hi[place], places.lo[place]);
     if (held >= 0 && s.alive[held] === 1) return "spacing";
-    // Children already in the rig are where f32 columns say, so "that far apart" is but for their rounding.
-    const spacing = t.socketSpacing[j];
-    if (spacing === 0 && t.socketCapacity[j] === 0) return undefined;
-    const gap = spacing - 1e-6 - 2.5e-7 * (places.at[place] + places.atY[place]);
-    let n = 0;
-    for (let c = s.firstChild[places.piece[place]]; c >= 0; c = s.nextSibling[c]) {
-      if (s.parentSocket[c] !== j) continue;
-      n++;
-      const [dx, dy] = [s.at[c] - places.at[place], s.atY[c] - places.atY[place]];
-      if (Math.sqrt(dx * dx + dy * dy) < gap) return "spacing";
-    }
-    return t.socketCapacity[j] > 0 && n >= t.socketCapacity[j] ? "capacity" : undefined;
+    return wideRoom(t, s, places.piece[place], j, places.at[place], places.atY[place]);
   }
 
   // ---- one wave
@@ -483,7 +502,8 @@ export class Solver {
         }
       }
       if (mine.length === 0) continue;
-      const geo = this.sites.fill(mine, wave, places, s, t, this.frameP, this.frameR);
+      const sites = this.sites.fill(mine, wave, places, s, t, this.frameP, this.frameR);
+      const geo = o.sockets === undefined ? sites : withSocketColumns(sites, o.sockets, mine.map((w) => places.row[wave[w]]));
       const read = (field: Field, where: string): ArrayLike<number> => {
         const col = resolveOn(geo, "point", field, o.seed, o.node, where);
         if (col.tupleSize !== 1) throw new Error(`${o.node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one, which \`component\` picks out of several`);
@@ -836,6 +856,13 @@ export class Solver {
       }
     }
     if (!placed) placeBoxes(t, this.cand, 0, type, this.cP, 0, this.cR, 0);
+    if (o.sockets !== undefined) {
+      // A place read from a point is where an f32 says, on this piece and on its neighbours: two made to touch may not overlap by that much.
+      const j = places.socket[k] * 2;
+      const off = LISTED_EPS * (t.socketSize[j] + t.socketSize[j + 1]);
+      const { half } = this.cand;
+      if (off > 0) for (let i = (t.boxStart[type + 1] - t.boxStart[type]) * 3 - 1; i >= 0; i--) half[i] = Math.max(0, half[i] - off);
+    }
     if (o.volumes.block !== undefined && this.leavesBlock(type, false)) {
       this.refused = R_BLOCK;
       return false;
@@ -893,11 +920,13 @@ export class Solver {
     const { places } = this;
     const { socketSize: size } = this.o.table;
     const span = rule.candSpan;
-    const most = past + OVERHANG_EPS;
+    // A place read from a point is where an f32 says.
+    const loose = this.o.sockets === undefined ? 0 : LISTED_EPS;
     for (let a = 0; a < 2; a++) {
       const reach = size[places.socket[k] * 2 + a];
       if (reach === 0) continue;
       const at = a === 0 ? places.at[k] : places.atY[k];
+      const most = past + OVERHANG_EPS + loose * reach;
       if (at + span[c * 4 + a * 2] < -most || at + span[c * 4 + a * 2 + 1] > reach + most) return false;
     }
     return true;
@@ -1291,6 +1320,46 @@ export function drawBack(boxes: Boxes, i: number, x: number, y: number, z: numbe
   return true;
 }
 
+/** Why rail or face `j` of piece `p` has no room at a place for one more, or undefined when it has. */
+export function wideRoom(t: KitTable, s: Pieces, p: number, j: number, at: number, atY: number): "spacing" | "capacity" | undefined {
+  const spacing = t.socketSpacing[j];
+  if (spacing === 0 && t.socketCapacity[j] === 0) return undefined;
+  // Children already in the rig are where f32 columns say, so "that far apart" is but for their rounding.
+  const gap = spacing - 1e-6 - 2.5e-7 * (at + atY);
+  let n = 0;
+  if (j === s.ownSocket[p] && s.parent[p] >= 0) {
+    n++;
+    ownPlace(t, s, p, OWN);
+    if (Math.hypot(OWN[0] - at, OWN[1] - atY) < gap) return "spacing";
+  }
+  for (let c = s.firstChild[p]; c >= 0; c = s.nextSibling[c]) {
+    if (s.parentSocket[c] !== j) continue;
+    n++;
+    const [dx, dy] = [s.at[c] - at, s.atY[c] - atY];
+    if (Math.sqrt(dx * dx + dy * dy) < gap) return "spacing";
+  }
+  return t.socketCapacity[j] > 0 && n >= t.socketCapacity[j] ? "capacity" : undefined;
+}
+
+/** Whether `j` is the point socket piece `p` hangs by. By a rail or a face, which `rigPrune` may leave a piece hanging by, the rest of it stays open. */
+export const joinedBy = (t: KitTable, s: Pieces, p: number, j: number): boolean => j === s.ownSocket[p] && t.socketWide[j] === 0;
+
+const OWN = new Float64Array(2);
+
+/** Where on the rail or the face it hangs by piece `p` is joined: no column says, but its parent's socket stands there. */
+export function ownPlace(t: KitTable, s: Pieces, p: number, out: Float64Array): void {
+  const [q, i, j] = [s.parent[p], s.parentSocket[p], s.ownSocket[p]];
+  out.fill(0);
+  if (q < 0 || i < 0) return;
+  const d = [0, 1, 2].map((a) => s.P[q * 3 + a] - s.P[p * 3 + a] + t.socketAt[i * 3] * s.rows[q * 9 + a] + t.socketAt[i * 3 + 1] * s.rows[q * 9 + 3 + a] + t.socketAt[i * 3 + 2] * s.rows[q * 9 + 6 + a]);
+  for (let b = 0; b < 3; b++) {
+    const own = d[0] * s.rows[p * 9 + b * 3] + d[1] * s.rows[p * 9 + b * 3 + 1] + d[2] * s.rows[p * 9 + b * 3 + 2] - t.socketAt[j * 3 + b];
+    out[0] += own * t.socketRows[j * 9 + b];
+    out[1] += own * t.socketRows[j * 9 + 3 + b];
+  }
+  for (let a = 0; a < 2; a++) out[a] = Math.min(t.socketSize[j * 2 + a], Math.max(0, out[a]));
+}
+
 /** Whether a slot of a point socket already holds a piece. */
 export function slotTaken(s: Pieces, p: number, socket: number, slot: number): boolean {
   for (let c = s.firstChild[p]; c >= 0; c = s.nextSibling[c]) if (s.parentSocket[c] === socket && s.slot[c] === slot) return true;
@@ -1300,9 +1369,12 @@ export function slotTaken(s: Pieces, p: number, socket: number, slot: number): b
 /** Metres through piece `p`, from its own join (or its origin, for a root) to a place on it. */
 export function across(t: KitTable, s: Pieces, p: number, socket: number, at: number, atY: number): number {
   const own = s.ownSocket[p];
+  const wide = own >= 0 && t.socketWide[own] === 1;
+  if (wide) ownPlace(t, s, p, OWN);
   let sum = 0;
   for (let a = 0; a < 3; a++) {
-    const d = t.socketAt[socket * 3 + a] + at * t.socketRows[socket * 9 + a] + atY * t.socketRows[socket * 9 + 3 + a] - (own < 0 ? 0 : t.socketAt[own * 3 + a]);
+    let d = t.socketAt[socket * 3 + a] + at * t.socketRows[socket * 9 + a] + atY * t.socketRows[socket * 9 + 3 + a] - (own < 0 ? 0 : t.socketAt[own * 3 + a]);
+    if (wide) d -= OWN[0] * t.socketRows[own * 9 + a] + OWN[1] * t.socketRows[own * 9 + 3 + a];
     sum += d * d;
   }
   return Math.sqrt(sum);

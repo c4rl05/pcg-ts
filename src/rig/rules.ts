@@ -301,7 +301,7 @@ export class Reader {
         (pieceTag === undefined || pieceTag.some((g) => type.tags.includes(g)));
       return hit ? 1 : 0;
     });
-    if (!match.includes(1)) throw this.fail(where, "matches no socket of any piece in the kit, so the rule can never run");
+    if (!match.includes(1)) throw this.fail(where, "matches no socket of any piece in the kit, so it can never pick one");
     return { match, passes: this.names(from.pass, `${where}.pass`, undefined) };
   }
 

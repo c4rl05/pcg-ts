@@ -298,12 +298,15 @@ const GIVE_IT_THE_BOX =
  * Named by string because they register behind `pcg-ts/rig`, which the
  * runtime must not import: importing it is what registers them.
  *
- * Two rig nodes are left out on purpose. `rigReserve`: each box it adds
+ * Four rig nodes are left out on purpose. `rigReserve`: each box it adds
  * comes from one point or one piece and from nothing beside it, so a cell
  * reserves exactly what the whole region would for the points it holds.
  * `rigPorts`: all it decides comes from its box, a hash of the border and
  * fields read at the border, so the two cells that share a border agree on
  * it without looking at each other. It matters here only as BOX_SOURCE.
+ * `rigSockets`: each point comes from one piece and what is joined to it.
+ * `rigPrune` reads the whole structure it is given, up to its roots, as
+ * `pathScan` reads a whole path: see the silence described at the top.
  */
 const ALWAYS_CHAINED: Readonly<Record<string, string>> = {
   rigGrow:
@@ -330,7 +333,7 @@ const BOX_SOURCE = "rigPorts";
  * are known to: a filter or a merge between them may drop the cell's box or
  * what marks it as one.
  */
-const BOX_CARRIERS: ReadonlySet<string> = new Set(["rigGrow", "rigAttach", "rigLink", "rigReserve"]);
+const BOX_CARRIERS: ReadonlySet<string> = new Set(["rigGrow", "rigAttach", "rigLink", "rigReserve", "rigPrune"]);
 
 /**
  * Exposed inputs that do not hand their body what they were given, though

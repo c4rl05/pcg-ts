@@ -11,7 +11,9 @@ const SUBPATH_NODE_TYPES: ReadonlyMap<string, string> = new Map([
   ["rigGrow", "pcg-ts/rig"],
   ["rigLink", "pcg-ts/rig"],
   ["rigPorts", "pcg-ts/rig"],
+  ["rigPrune", "pcg-ts/rig"],
   ["rigReserve", "pcg-ts/rig"],
+  ["rigSockets", "pcg-ts/rig"],
 ]);
 
 /** The types {@link unknownNodeTypeImportFix} knows, sorted, for the test that checks them. */

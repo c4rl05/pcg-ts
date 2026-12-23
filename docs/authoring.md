@@ -3937,7 +3937,7 @@ the trails come out, and what comes out is still a network.
 
 ## Rigs: structures that grow
 
-Five nodes join pieces from a kit into one structure: pipes, trusses,
+Seven nodes build one structure out of the pieces of a kit: pipes, trusses,
 scaffolds, the lamps that hang from them and the cables between them. Each new
 piece knows what it is joined to and is refused where it would overlap another.
 The nodes are in `pcg-ts/rig`, and importing it registers them:
@@ -3957,6 +3957,9 @@ library's cook workers import it already.
 - `rigLink` runs cables and braces between pieces that already stand.
 - `rigReserve` keeps room free: boxes that the passes after it stay out of.
 - `rigPorts` begins one block of an endless rig (see [Endless rigs](#endless-rigs)).
+- `rigSockets` lists the sockets that are still open, as points, for other nodes
+  to choose from.
+- `rigPrune` takes pieces out again, with everything that depended on them.
 
 A joint in the kit lets what hangs from it swing, slide or turn after the cook
 (see [Moving parts](#moving-parts)).
@@ -4186,6 +4189,90 @@ each other.
 the rig as well.
 
 Boxes to keep clear go on the `volumes` pin. `rigReserve` makes them.
+
+### Choosing the sockets yourself
+
+A rule picks sockets by name. To pick them by anything else, list them:
+`rigSockets` gives one point per open place, and `rigGrow` and `rigAttach` take
+points back on their `sockets` pin. In between, any point node will do. This hangs
+lamps only within 6 m of a target, bright ones close to it and dim ones farther off:
+
+```ts
+const places = g.add(rigSockets, { kit: "stage", from: { tag: "chord" }, at: { every: 1 } }, "places");
+const heat = g.add(setAttribute, { name: "heat", value: heatField }, "heat"); // 1 at the target, 0 at 6 m
+const near = g.add(filterByExpression, { predicate: attribute("heat") }, "near");
+const lamps = g.add(rigAttach, {
+  kit: "stage",
+  rules: [{
+    from: { tag: "chord" },
+    place: [
+      { piece: "bright", socket: "mount", weight: { fn: "attribute", name: "heat" } },
+      { piece: "dim", socket: "mount", weight: { fn: "sub", args: [1, { fn: "attribute", name: "heat" }] } },
+    ],
+  }],
+}, "lamps");
+g.connect(grow, "rig", places, "rig");
+g.connect(grow, "rig", lamps, "rig");
+g.connect(places, "sockets", heat, "in");
+g.connect(heat, "out", near, "in");
+g.connect(near, "out", lamps, "sockets");
+```
+
+- With `sockets` connected, the pass begins from those places and no others. No
+  points means it places nothing. That takes a cloud of 0 points, which every filter
+  gives. A node that may send no geometry at all, such as `partitionByAttribute`,
+  leaves the pin as if unconnected, and every open socket counts: put a `mergePoints`
+  between, which turns nothing into an empty cloud.
+- The rules still say what goes there: a place no rule answers for stays empty.
+  `at` is not read for listed places, as each point is one place already.
+- `weight` and `chance` can read any column you add to the points. In `rigGrow`, so can
+  every piece that grows on from there, with the value of the place it all began at.
+  The seven names a rule always has (`P`, `rot`, `seed`, `depth`, `along`, `socketAt`,
+  `socketSize`) keep their own meaning, so write yours under another.
+- A place is known by `pieceId`, `socket`, `socketAt` and `socketSlot`. Drop,
+  reorder or merge the points freely, but keep those four. Moving a point moves
+  nothing, and of a place listed twice
+  the first point counts.
+- List from the same rig that the pass gets. A point whose piece is not in it is
+  refused.
+
+The points stand at the sockets, +Z out and +Y up, with `pieceType`, `socketTag`,
+`socketSize`, `pass`, `group` and `groupIndex` of the piece, `depth` and `along` as
+a rule would read them there, and a `seed` of their own. A place that `spacing` or
+`capacity` leaves no room at is not listed. Whether a piece would overlap something
+is only found out by the pass that tries it.
+
+### Taking pieces out
+
+`rigPrune` removes the pieces that `from` picks (`piece`, `pieceTag`, `pass`) and
+where the field `where` is above 0. With them go all that grew from them, the links
+tied to any of it, the bodies nothing is left on, and the volumes of those bodies.
+Wire all three pins on, as from any other pass. `removed` counts the pieces.
+
+```json
+{ "from": { "piece": "lamp" }, "where": { "fn": "gt", "args": [{ "fn": "attribute", "name": "along" }, 20] } }
+```
+
+**What a closure holds stays.** Growth is a tree, so taking out one piece near the
+root would take most of a structure with it, even where it had closed into a loop.
+Record the loops first, with a `closure` rule in `rigLink`. A part that is cut off
+but closed onto something that stays is then kept whole and hangs from there. Its
+`parentId`, `parentSocket`, `ownSocket`, `socketAt`, `socketSlot`, `depth` and
+`along` are written again, and the closure is gone, having become a join. A brace or
+a cable holds nothing up.
+
+Every other piece keeps its columns, so ids stay and `groupIndex` has gaps. Only
+`bodyIndex` is numbered again when a body goes. The
+sockets that lost a piece are open again. Two things to know:
+
+- A box that `rigReserve` fixed to a piece that stands still is not removed with it.
+  Put `rigPrune` before `rigReserve`.
+- In an endless rig, a block that removes its piece at a port leaves the half across
+  the border standing. Leave the pass that `rigPorts` writes alone, or pick by
+  something both blocks see alike, such as a field of the port's place.
+
+A plain point filter is no substitute. It leaves pieces with a parent that is not
+there, which later passes take for roots, and it drops every link.
 
 ### Covering faces
 

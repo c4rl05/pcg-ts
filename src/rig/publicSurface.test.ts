@@ -19,7 +19,7 @@ const RIG_SURFACE = [
   // Kits, registered by name by the application.
   "getKit", "listKits", "registerKit",
   // The nodes, for a graph written in TypeScript.
-  "rigAttach", "rigGrow", "rigLink", "rigPorts", "rigReserve",
+  "rigAttach", "rigGrow", "rigLink", "rigPorts", "rigPrune", "rigReserve", "rigSockets",
   // The curve of a link, for a host whose ends move.
   "linkCurve",
   // A finished rig moving, for the same host.
@@ -33,7 +33,8 @@ const RIG_TYPE_SURFACE = [
   "PerWay", "RigLimit", "RigMust", "RigOption", "RigPlaces", "RigRule", "RigSelector", "RuleNumber",
   "RigLinkMust", "RigLinkRule", "RigPortMust", "RigPortRule", "RigReserveRule",
   // The nodes' params, with those types in place.
-  "RigAttachParams", "RigGrowParams", "RigLinkParams", "RigPortsParams", "RigReserveParams",
+  "RigAttachParams", "RigGrowParams", "RigLinkParams", "RigPortsParams", "RigPruneParams", "RigReserveParams",
+  "RigSocketsParams",
   "RigJointType", "RigMotion", "RigMotionLinks",
 ] as const;
 
@@ -61,12 +62,14 @@ describe("importing pcg-ts/rig", () => {
     .sort();
 
   it("registers the nodes it exports, beside the standard ones", () => {
-    expect(registered).toEqual(["rigAttach", "rigGrow", "rigLink", "rigPorts", "rigReserve"]);
+    expect(registered).toEqual(["rigAttach", "rigGrow", "rigLink", "rigPorts", "rigPrune", "rigReserve", "rigSockets"]);
     expect(getNodeType("rigGrow").def).toBe(rig.rigGrow);
     expect(getNodeType("rigAttach").def).toBe(rig.rigAttach);
     expect(getNodeType("rigLink").def).toBe(rig.rigLink);
     expect(getNodeType("rigPorts").def).toBe(rig.rigPorts);
     expect(getNodeType("rigReserve").def).toBe(rig.rigReserve);
+    expect(getNodeType("rigSockets").def).toBe(rig.rigSockets);
+    expect(getNodeType("rigPrune").def).toBe(rig.rigPrune);
     expect(getNodeType("setAttribute")).toBeDefined();
   });
 

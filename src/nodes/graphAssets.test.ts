@@ -527,8 +527,8 @@ describe("describeGraphAssets: the graph corpus", () => {
   );
 
   it("finds every spawner in the corpus, bodies included", () => {
-    expect(new Set(spawners.map((s) => s.file)).size).toBe(33);
-    expect(spawners).toHaveLength(51);
+    expect(new Set(spawners.map((s) => s.file)).size).toBe(35);
+    expect(spawners).toHaveLength(53);
     // Eight of them are inside a `write/instances-by-species` body.
     expect(spawners.filter((s) => s.node.includes(" > "))).toHaveLength(8);
   });
@@ -553,6 +553,12 @@ describe("describeGraphAssets: the graph corpus", () => {
         // rigGrow alone; its "cap" is below.
         "bend",
         "straight",
+        // Likewise the pieces of `basics-rig-sockets`, and a knot of
+        // `basics-rig-prune`, whose other piece is a "bar".
+        "beam",
+        "spot",
+        "bulb",
+        "knot",
         "birch",
         // One bay of `basics-cells-to-instances`, a grammar's pieces handed
         // to instances through pivotBox; the graph supplies the mesh itself.

@@ -10,10 +10,10 @@ import { makeGeometryItem } from "../graph/index.js";
 import type { DataCollection } from "../graph/index.js";
 import type { Kit, KitBox, PieceType, Socket, Vec3 } from "./kit.js";
 import type { RigLinkMust, RigLinkRule } from "./linkRules.js";
-import { rigAttach, rigGrow, rigLink, rigPorts, rigReserve } from "./nodes.js";
+import { rigAttach, rigGrow, rigLink, rigPorts, rigPrune, rigReserve, rigSockets } from "./nodes.js";
 import type { RigPortMust, RigPortRule } from "./ports.js";
 import type { RigReserveRule } from "./reserve.js";
-import type { RigLimit, RigMust, RigRule } from "./rules.js";
+import type { RigLimit, RigMust, RigPlaces, RigRule, RigSelector } from "./rules.js";
 
 // ---- running the nodes
 
@@ -35,6 +35,7 @@ export interface RunInputs {
   readonly volumes?: Geometry;
   readonly bodies?: Geometry;
   readonly avoid?: Geometry;
+  readonly sockets?: Geometry;
 }
 
 export interface RunResult {
@@ -691,6 +692,24 @@ export async function reserve(
 ): Promise<{ rig: Geometry | undefined; bodies: Geometry; volumes: Geometry }> {
   const out = await execute(rigReserve, params, inputs, 1);
   return { rig: out.rig[0]?.geo, bodies: out.bodies[0].geo!, volumes: out.volumes[0].geo! };
+}
+
+/** Run `rigSockets`. */
+export async function openSockets(params: { readonly kit: unknown; readonly from?: RigSelector; readonly at?: RigPlaces }, inputs: RunInputs | Geometry, seed = 1): Promise<Geometry> {
+  return (await execute(rigSockets, params, "rig" in inputs ? { rig: inputs.rig, bodies: inputs.bodies } : { rig: inputs }, seed)).sockets[0].geo!;
+}
+
+export interface PruneResult {
+  readonly rig: Geometry;
+  readonly bodies: Geometry;
+  readonly volumes: Geometry;
+  readonly removed: number;
+}
+
+/** Run `rigPrune`. */
+export async function pruneRig(params: { readonly kit: unknown; readonly from?: RigSelector; readonly where?: unknown }, inputs: RunInputs | Geometry): Promise<PruneResult> {
+  const out = await execute(rigPrune, params, "rig" in inputs ? inputs : { rig: inputs }, 1);
+  return { rig: out.rig[0].geo!, bodies: out.bodies[0].geo!, volumes: out.volumes[0].geo!, removed: out.removed[0].value as number };
 }
 
 /** A link read back from the columns, its ends put in the world by the pieces' own poses. */

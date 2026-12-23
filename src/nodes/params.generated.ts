@@ -5609,7 +5609,7 @@ export interface RigAttachParams {
 /**
  * The input pin names of the `rigAttach` node type.
  */
-export type RigAttachInputs = "rig" | "bodies" | "volumes" | "avoid";
+export type RigAttachInputs = "rig" | "bodies" | "volumes" | "avoid" | "sockets";
 
 /**
  * The output pin names of the `rigAttach` node type.
@@ -5742,7 +5742,7 @@ export interface RigGrowParams {
 /**
  * The input pin names of the `rigGrow` node type.
  */
-export type RigGrowInputs = "rig" | "bodies" | "volumes" | "avoid";
+export type RigGrowInputs = "rig" | "bodies" | "volumes" | "avoid" | "sockets";
 
 /**
  * The output pin names of the `rigGrow` node type.
@@ -5904,6 +5904,50 @@ export type RigPortsInputs = "rig" | "avoid";
 export type RigPortsOutputs = "rig" | "bodies" | "volumes" | "ports" | "dropped";
 
 /**
+ * Params of the `rigPrune` node type.
+ */
+export interface RigPruneParams {
+  /**
+   * The kit the rules place pieces from: the name of one registered with registerKit, {
+   * "name", "hash" } to refuse any other version of it, or a whole kit written here, {
+   * "name", "pieces" }, which makes the graph self-contained. A name must be registered in
+   * every worker that cooks the graph too. Required.
+   *
+   * @defaultValue `""`
+   */
+  kit: JsonValue;
+  /**
+   * Which pieces to remove, as rigReserve picks them: { piece?, pieceTag?, pass? }, each a
+   * name or a list meaning any of them, all of which must hold. Default every piece `where`
+   * allows. Example: { "piece": "lamp" }.
+   *
+   * @defaultValue `{}`
+   */
+  from: JsonValue;
+  /**
+   * Of the pieces `from` picks, those to remove: where this is above 0. A field is read on
+   * the rig's points, so it can use P, along, depth, group or any column written upstream.
+   * Default 1, all of them; with neither param set nothing says what to remove, which is an
+   * error.
+   *
+   * - Accepts a field.
+   *
+   * @defaultValue `1`
+   */
+  where: FieldParam;
+}
+
+/**
+ * The input pin names of the `rigPrune` node type.
+ */
+export type RigPruneInputs = "rig" | "bodies" | "volumes";
+
+/**
+ * The output pin names of the `rigPrune` node type.
+ */
+export type RigPruneOutputs = "rig" | "bodies" | "volumes" | "removed";
+
+/**
  * Params of the `rigReserve` node type.
  */
 export interface RigReserveParams {
@@ -5942,6 +5986,47 @@ export type RigReserveInputs = "rig" | "bodies" | "volumes" | "in";
  * The output pin names of the `rigReserve` node type.
  */
 export type RigReserveOutputs = "rig" | "bodies" | "volumes";
+
+/**
+ * Params of the `rigSockets` node type.
+ */
+export interface RigSocketsParams {
+  /**
+   * The kit the rules place pieces from: the name of one registered with registerKit, {
+   * "name", "hash" } to refuse any other version of it, or a whole kit written here, {
+   * "name", "pieces" }, which makes the graph self-contained. A name must be registered in
+   * every worker that cooks the graph too. Required.
+   *
+   * @defaultValue `""`
+   */
+  kit: JsonValue;
+  /**
+   * Which sockets, as a rule's `from` says it: { tag?, socket?, piece?, pieceTag?, pass? },
+   * each a name or a list meaning any of them, all of which must hold. Default every open
+   * one. Example: { "tag": "chord", "pass": "mains" }.
+   *
+   * @defaultValue `{}`
+   */
+  from: JsonValue;
+  /**
+   * Where on rails and faces, as a rule's `at` says it: { every: metres }, { cells: metres
+   * }, { count: n }, { random: n } or a list. Default { count: 1 }, the middle. A point
+   * socket has one place for each piece it can hold, and does not read this.
+   *
+   * @defaultValue `{"count":1}`
+   */
+  at: JsonValue;
+}
+
+/**
+ * The input pin names of the `rigSockets` node type.
+ */
+export type RigSocketsInputs = "rig" | "bodies";
+
+/**
+ * The output pin names of the `rigSockets` node type.
+ */
+export type RigSocketsOutputs = "sockets";
 
 /**
  * Params of the `runFit` node type.
