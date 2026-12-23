@@ -4178,7 +4178,8 @@ each other.
 | Condition | The piece is kept when |
 | --- | --- |
 | `{ "rule": "upright", "within": 5, "axis": [0, 1, 0] }` | its own `axis` points up, within that many degrees. The values shown are the defaults. |
-| `{ "rule": "inside", "region": field }` | the field of `P` is above 0 at the 8 corners and the centre of its box. `"outside"` is the reverse. Something thinner than the piece can slip between those nine samples. |
+| `{ "rule": "inside", "region": field }` | the field of `P` is above 0 at the 8 corners and the centre of its box. `"outside"` is the reverse. Something thinner than the piece can slip between those nine samples. `"at": [[x, y, z], ...]` reads it at those points of the piece's own space instead: one, the middle of its cell, is enough on a grid. `"ahead": metres` reads it that far out from each point socket growth goes on from, with the piece at rest. |
+| `{ "rule": "ahead", "metres": 2 }` | `rigGrow` only: there is room to go on. See [Runs that do not end blocked](#runs-that-do-not-end-blocked). |
 | `{ "rule": "clearOfPath", "radius": 2 }` | it keeps that far from the polylines on the `avoid` pin. `width` and `height` in place of `radius` keep a rectangular section clear. |
 | `{ "rule": "minDistance", "tag": "lamp", "distance": 1 }` | its origin is at least that far from the origin of every piece with the tag. |
 | `{ "rule": "maxRun", "tag": "support", "metres": 8 }` | there is no more than that much structure since the last piece with the tag, or the root. |
@@ -4189,6 +4190,33 @@ each other.
 the rig as well.
 
 Boxes to keep clear go on the `volumes` pin. `rigReserve` makes them.
+
+### Runs that do not end blocked
+
+A run stops where nothing fits. Three things make that rarer, and they work
+together:
+
+- **`{ "rule": "ahead", "metres": 2 }`** in a rule's `must` refuses a piece that
+  leads nowhere. It asks for room in a small cube, `metres` out from each point
+  socket growth goes on from. On a grid, that is the distance from the socket to the
+  middle of the next cell. An `inside` or `outside` with the same distance as
+  `"ahead"` keeps runs from turning towards a closed region.
+- **`"joins": ["end"]`** on the node lets two open ends that meet face to face
+  become one run. The tags name the sockets that may. Each such pair is a
+  `closure` primitive on the rig.
+- **`"retreat": 1`** on a rule undoes pieces and tries another way. It costs the
+  most, so try the other two first.
+
+```json
+{ "from": { "tag": "end" },
+  "place": [{ "piece": "joiner", "socket": "a" },
+            { "piece": "corner", "socket": "a", "turns": [0, 90, 180, 270] }],
+  "must": [{ "rule": "ahead", "metres": 2.35 }] }
+```
+
+The look asks about that cube and nothing on the way to it, and clearances do not
+count. It is one piece deep, and two runs may still head for the same free cell,
+so some ends stay open.
 
 ### Choosing the sockets yourself
 

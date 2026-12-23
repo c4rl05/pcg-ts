@@ -394,6 +394,13 @@ export class SampleGeometry {
     this.first[this.first.length - 1] = this.n;
   }
 
+  /** The point `out` metres along the direction that follows a point in `end`. */
+  addPoint(end: Float64Array, out: number): void {
+    if (this.n * 3 + 3 > this.P.length) this.P = grow(this.P);
+    for (let a = 0; a < 3; a++) this.P[this.n * 3 + a] = end[a] + out * end[3 + a];
+    this.first[this.first.length - 1] = ++this.n;
+  }
+
   geometry(): Geometry {
     const pts = this.geo.attrs.point;
     pts.resize(this.n);

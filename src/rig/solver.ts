@@ -61,6 +61,7 @@ import {
 } from "./places.js";
 import { mulRows, storeRotation } from "./pose.js";
 import {
+  AHEAD,
   type CompiledLimit,
   type CompiledMust,
   type CompiledRule,
@@ -180,6 +181,10 @@ export class Solver {
   private isSwept = false;
   private readonly mover: Mover;
   private readonly bound = new Boxes(1);
+  /** The cube looked for room in, its sides along the world's. */
+  private readonly probe = new Boxes(1);
+  /** Per table socket growth goes on from, the most joins from the root what grows there may be; 0 for the others. */
+  private readonly exits: Float64Array;
   private readonly boundSweeps = new Sweeps();
   private readonly drawn = new Boxes(8);
   private readonly drawnSweeps = new Sweeps();
@@ -243,6 +248,8 @@ export class Solver {
     this.regionAll = new Uint16Array(most);
     this.batch = new Int32Array(o.rules.length);
     this.used = new Float64Array(o.limits.length);
+    this.probe.axes.set([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    this.exits = Float64Array.from(o.table.socketWide, (wide, j) => (wide === 0 ? o.rules.reduce((m, r) => (r.match[j] === 1 ? Math.max(m, r.maxDepth) : m), 0) : 0));
     this.origins = o.rules.some((r) => r.must.some((m) => m.code === MIN_DISTANCE)) ? new BoxIndex() : undefined;
   }
 
@@ -461,6 +468,74 @@ export class Solver {
       if (this.meeting(this.s.body[parent], -1, k) >= 0) return true;
     }
     return false;
+  }
+
+  /** Each socket of candidate `c` for place `k` that growth goes on from: a point socket some rule of the node answers for at that depth. */
+  private eachExit(k: number, rule: CompiledRule, c: number, visit: (socket: number) => void): void {
+    const t = this.o.table;
+    const type = rule.candType[c];
+    const depth = this.s.depth[this.places.piece[k]] + 2;
+    for (let j = t.socketStart[type]; j < t.socketStart[type + 1]; j++) if (j !== rule.candSocket[c] && this.exits[j] >= depth) visit(j);
+  }
+
+  /** Whether growth could go on from every exit of candidate `c`, whose pose is in the scratch. */
+  private hasRoomAhead(k: number, rule: CompiledRule, c: number, metres: number, half: number): boolean {
+    let room = true;
+    this.eachExit(k, rule, c, (j) => {
+      if (!room) return;
+      this.endOf(j, this.cP, 0, this.cR, 0);
+      if (!this.isFree(metres, half) && !this.facesEnd(k, j, metres)) room = false;
+    });
+    return room;
+  }
+
+  /** Whether a cube with its middle `metres` out from the socket in `endAt` is inside the block and clear of solids and reservations. */
+  private isFree(metres: number, half: number): boolean {
+    const { endAt: e, probe, boxes, hits } = this;
+    const { block, claimed } = this.o.volumes;
+    for (let a = 0; a < 3; a++) {
+      const mid = e[a] + metres * e[3 + a];
+      probe.centre[a] = mid;
+      probe.half[a] = half;
+      if (block !== undefined && leaves(block, a, mid - half, mid + half)) return false;
+    }
+    const { centre: m } = probe;
+    this.index.query(m[0] - half, m[1] - half, m[2] - half, m[0] + half, m[1] + half, m[2] + half, hits);
+    for (const q of hits) {
+      const kind = boxes.kind[q];
+      if (kind !== SOLID && !(kind === RESERVED && claimed[-1 - boxes.owner[q]] === 0)) continue;
+      if (boxesMeet(OVERLAP, probe, probe.half, 0, boxes, q)) return false;
+    }
+    return true;
+  }
+
+  /** Whether an open end that may join the one in `endAt`, on socket `j`, faces it in line and no farther off than `metres`. */
+  private facesEnd(k: number, j: number, metres: number): boolean {
+    if (this.o.joins?.[j] !== 1) return false;
+    // The body of the candidate: one that joins at a joint begins its own, which no end that stands is on.
+    const { s, places, endAt: e, near, body } = this;
+    const lo = (a: number): number => Math.min(e[a], e[a] + metres * e[3 + a]) - MEET;
+    const hi = (a: number): number => Math.max(e[a], e[a] + metres * e[3 + a]) + MEET;
+    this.ends!.query(lo(0), lo(1), lo(2), hi(0), hi(1), hi(2), near);
+    const from = e.slice();
+    let found = false;
+    for (const h of near) {
+      const q = this.endPlace[h];
+      const p = places.piece[q];
+      if (found || q === k || s.body[p] !== body) continue;
+      this.endOf(places.socket[q], s.P, p * 3, s.rows, p * 9);
+      let along = 0;
+      let dot = 0;
+      for (let a = 0; a < 3; a++) {
+        along += (e[a] - from[a]) * from[3 + a];
+        dot += e[3 + a] * from[3 + a];
+      }
+      let off = 0;
+      for (let a = 0; a < 3; a++) off = Math.max(off, Math.abs(e[a] - from[a] - along * from[3 + a]));
+      found = dot <= -FACING && off <= MEET && along >= -MEET && along <= metres + MEET;
+    }
+    e.set(from);
+    return found;
   }
 
   /** Place `k` was joined to an end that is gone: it is open again, and gets another turn. */
@@ -947,7 +1022,13 @@ export class Solver {
       if (!readsAt(rule, r)) continue;
       const samples = this.samples[r];
       samples.next();
-      if (rule.must[r].at.length > 0) samples.addPoints(this.cP, this.cR, rule.must[r].at);
+      const must = rule.must[r];
+      if (must.ahead > 0) {
+        this.eachExit(k, rule, c, (j) => {
+          this.endOf(j, this.cP, 0, this.cR, 0);
+          samples.addPoint(this.endAt, must.ahead);
+        });
+      } else if (must.at.length > 0) samples.addPoints(this.cP, this.cR, must.at);
       else this.sampleBox(samples, rule, c);
     }
   }
@@ -1013,6 +1094,9 @@ export class Solver {
           ok = this.inRegion(w, k, rule, c) !== m + 1;
           // Reading it may have tried other candidates in the scratch.
           if (this.stirs) this.ride(w, k, rule, c);
+          break;
+        case AHEAD:
+          ok = this.hasRoomAhead(k, rule, c, must.a, must.halfW);
           break;
         case MIN_DISTANCE:
           ok = this.farFrom(must.tag, must.a);

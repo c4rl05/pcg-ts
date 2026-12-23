@@ -81,6 +81,7 @@ export function compilePortRules(node: string, rules: unknown, shared: unknown, 
   }
   const musts = (v: unknown, where: string): CompiledMust[] =>
     read.musts(v, where).map((m) => {
+      if (m.ahead > 0) throw read.fail(`${m.where}.ahead`, "looks ahead of a piece to what would grow on it, and a port only begins a block; read the region at a point with \"at\"");
       if (m.code === UPRIGHT || m.code === INSIDE || m.code === OUTSIDE || m.code === PATH_RADIUS || m.code === PATH_SECTION) return m;
       throw read.fail(m.where, `is "${m.label}", which asks what else stands there, and the block across the border cannot see that; a port takes "upright", "inside", "outside" and "clearOfPath"`);
     });

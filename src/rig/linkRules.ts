@@ -106,6 +106,7 @@ export function compileLinkRules(node: string, rules: unknown, shared: unknown, 
   }
   const musts = (v: unknown, where: string): CompiledMust[] =>
     read.musts(v, where).map((m) => {
+      if (m.ahead > 0) throw read.fail(`${m.where}.ahead`, "looks ahead of a piece, and a link is no piece; it is read all along");
       if (m.at.length > 0) throw read.fail(`${m.where}.at`, "is in a piece's own space, and a link is no piece; it is read all along");
       if (m.code === INSIDE || m.code === OUTSIDE || m.code === PATH_RADIUS || m.code === PATH_SECTION) return m;
       throw read.fail(m.where, `is "${m.label}", which is about a piece; a link takes "inside", "outside" and "clearOfPath", and "slope" or "facing" for the way it runs`);

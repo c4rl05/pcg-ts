@@ -38,8 +38,15 @@ export type RigMust =
   /**
    * The field is above 0 (inside) or not above 0 (outside) at the 8 corners and the centre of the piece's box,
    * or only at the points listed in `at`, in the piece's own space: one, the middle of its cell, does on a grid.
+   * Or, with `ahead`, that many metres out from each point socket growth goes on from, the piece at rest: where the next would lead.
    */
-  | { readonly rule: "inside" | "outside"; readonly region: RuleNumber; readonly at?: readonly (readonly [number, number, number])[] }
+  | { readonly rule: "inside" | "outside"; readonly region: RuleNumber; readonly at?: readonly (readonly [number, number, number])[]; readonly ahead?: number }
+  /**
+   * Room to go on: nothing solid or reserved, and nothing past the border of a block, in a cube of `size` metres
+   * (default 0.1) whose middle is `metres` out from each point socket growth goes on from. Clearances are not asked. An open end that faces the
+   * socket no farther off than that, and may join it, is room too. rigGrow only.
+   */
+  | { readonly rule: "ahead"; readonly metres: number; readonly size?: number }
   /** No solid nearer than `radius` to the paths on the node's `avoid` pin, or inside a `width` by `height` section carried along them. */
   | { readonly rule: "clearOfPath"; readonly radius?: number; readonly width?: number; readonly height?: number }
   /** At least `distance` metres, origin to origin, from every piece with the tag. */
@@ -121,7 +128,8 @@ export const PATH_SECTION = 4;
 export const MIN_DISTANCE = 5;
 export const MAX_RUN = 6;
 export const OVERHANG = 7;
-export type MustCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export const AHEAD = 8;
+export type MustCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export interface CompiledMust {
   readonly code: MustCode;
@@ -132,6 +140,8 @@ export interface CompiledMust {
   readonly axis: readonly number[];
   /** cos of the angle, radius, distance or metres. */
   readonly a: number;
+  /** Metres out from the sockets growth goes on from that a region is read at, or 0. */
+  readonly ahead: number;
   /** Half width and half height of a path's section. */
   readonly halfW: number;
   readonly halfH: number;
@@ -293,6 +303,13 @@ export class Reader {
     return this.fail(where, `names "${name}", which nothing here has; ${suggestNames(name, known).clause}known: ${[...new Set(known)].join(", ") || "none"}`);
   }
 
+  /** A number above 0. */
+  positive(v: unknown, where: string): number {
+    const n = this.number(v, where, 0);
+    if (n === 0 || n > 1e6) throw this.fail(where, `must be above 0 and at most 1000000, got ${n}`);
+    return n;
+  }
+
   tag(v: unknown, where: string): number {
     const { tags } = this.table;
     if (typeof v !== "string" || !tags.includes(v)) throw this.unknown(where, String(v), tags);
@@ -341,7 +358,7 @@ export class Reader {
 
   must(v: unknown, where: string): CompiledMust {
     const rule = isObject(v) ? v.rule : undefined;
-    const base = { where, axis: [0, 1, 0], a: 0, halfW: 0, halfH: 0, tag: -1, region: 1 as number | Field, at: [] as readonly number[], set: 0 };
+    const base = { where, axis: [0, 1, 0], a: 0, halfW: 0, halfH: 0, tag: -1, region: 1 as number | Field, at: [] as readonly number[], ahead: 0, set: 0 };
     switch (rule) {
       case "upright": {
         const o = this.object(v, where, ["rule", "within", "axis"]);
@@ -353,12 +370,13 @@ export class Reader {
       }
       case "inside":
       case "outside": {
-        const o = this.object(v, where, ["rule", "region", "at"]);
+        const o = this.object(v, where, ["rule", "region", "at", "ahead"]);
         const at = o.at === undefined ? [] : o.at;
         if (!Array.isArray(at) || (o.at !== undefined && at.length === 0) || !at.every((p) => Array.isArray(p) && p.length === 3 && p.every((c) => typeof c === "number" && Number.isFinite(c)))) {
           throw this.fail(`${where}.at`, `must be a list of points [x, y, z] in the piece's own space, such as [[0, 0, 0]]; got ${JSON.stringify(o.at)}`);
         }
-        return { ...base, code: rule === "inside" ? INSIDE : OUTSIDE, label: rule, region: this.numeric(o.region, `${where}.region`, -Infinity), at: (at as number[][]).flat() };
+        if (o.ahead !== undefined && o.at !== undefined) throw this.fail(where, 'sets both "at" and "ahead"; choose one, or write two conditions');
+        return { ...base, ahead: o.ahead === undefined ? 0 : this.positive(o.ahead, `${where}.ahead`), code: rule === "inside" ? INSIDE : OUTSIDE, label: rule, region: this.numeric(o.region, `${where}.region`, -Infinity), at: (at as number[][]).flat() };
       }
       case "clearOfPath": {
         const o = this.object(v, where, ["rule", "radius", "width", "height"]);
@@ -386,8 +404,12 @@ export class Reader {
         const o = this.object(v, where, ["rule", "metres"]);
         return { ...base, code: OVERHANG, label: rule, a: o.metres === undefined ? 0 : this.number(o.metres, `${where}.metres`, 0) };
       }
+      case "ahead": {
+        const o = this.object(v, where, ["rule", "metres", "size"]);
+        return { ...base, code: AHEAD, label: rule, a: this.positive(o.metres, `${where}.metres`), halfW: o.size === undefined ? 0.05 : this.positive(o.size, `${where}.size`) / 2 };
+      }
       default: {
-        const known = ["upright", "inside", "outside", "clearOfPath", "minDistance", "maxRun", "overhang"];
+        const known = ["upright", "inside", "outside", "clearOfPath", "minDistance", "maxRun", "overhang", "ahead"];
         throw this.fail(where, `must have a "rule" from: ${known.join(", ")}; got ${JSON.stringify(rule)}`);
       }
     }
@@ -492,17 +514,21 @@ export function compileRules(
       cands.push({ type: other.type, socket: other.socket, turn: other.turns[0], option: -1 });
     }
     const retreat = o.retreat === undefined ? 0 : read.whole(o.retreat, `${where}.retreat`, 0, 4096);
+    const must = [...sharedMust, ...read.musts(o.must, `${where}.must`)];
+    if (!grows) {
+      const on = must.find((m) => m.code === AHEAD || m.ahead > 0);
+      if (on !== undefined) throw read.fail(on.where, "looks ahead of a piece to what would grow on it, and this node places one generation. It is for rigGrow");
+    }
     if (!grows && retreat > 0) throw read.fail(`${where}.retreat`, "has nothing to undo: this node places one generation. Use rigGrow, or leave the socket open");
     if (o.pick !== undefined && o.pick !== "weighted" && o.pick !== "best") throw read.fail(`${where}.pick`, `must be "weighted" or "best", got ${JSON.stringify(o.pick)}`);
     for (const key of ["shareClearance", "sweep"]) {
       if (o[key] !== undefined && typeof o[key] !== "boolean") throw read.fail(`${where}.${key}`, "must be true or false");
     }
     if (o.name !== undefined && typeof o.name !== "string") throw read.fail(`${where}.name`, "must be a string");
-    const must = [...sharedMust, ...read.musts(o.must, `${where}.must`)];
     // Cheapest first; a refusal is a refusal whichever test gives it.
-    const cost = [0, 2, 2, 3, 4, 3, 1, 0];
+    const cost = [0, 2, 2, 3, 4, 3, 1, 0, 1.5];
     must.sort((x, y) => cost[x.code] - cost[y.code]);
-    const points = must.map((m) => (m.code === INSIDE || m.code === OUTSIDE ? `at ${m.at.join()}` : ""));
+    const points = must.map((m) => (m.code === INSIDE || m.code === OUTSIDE ? `at ${m.at.join()} ahead ${m.ahead}` : ""));
     if (o.priority !== undefined && !(typeof o.priority === "number" && Number.isFinite(o.priority))) {
       throw read.fail(`${where}.priority`, `must be a number, got ${JSON.stringify(o.priority)}`);
     }
