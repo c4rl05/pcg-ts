@@ -39,7 +39,8 @@ const CABLE_GLSL = /* glsl */ `
     return side * position.y + cross(t, side) * position.z;
   }`;
 
-function hang<M extends Material>(material: M): M {
+/** Make a material draw hanging cables: theirs, or the one their shadows are drawn with. */
+export function hanging<M extends Material>(material: M): M {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader =
       `${CABLE_GLSL}\n` +
@@ -51,9 +52,7 @@ function hang<M extends Material>(material: M): M {
   return material;
 }
 
-/** A material for the cables, and what draws their shadows. */
-export const hanging = (material: MeshStandardMaterial): MeshStandardMaterial => hang(material);
-const hangingDepth = hang(new MeshDepthMaterial({ depthPacking: RGBADepthPacking }));
+const hangingDepth = hanging(new MeshDepthMaterial({ depthPacking: RGBADepthPacking }));
 
 /** The part of a rig that moves, on the page's side: its joints, and the buffers the shaders read. */
 export class Moving {

@@ -259,8 +259,7 @@ export function disposeDrawn(objects: readonly Object3D[]): void {
       // Asked for the same reason the geometry is: a page that hands
       // `toInstancedMeshes` a `materialFor` owns what it supplied, and
       // freeing it here would dispose a material the host still draws
-      // with elsewhere. No page passes one today, so this is always true
-      // — the guard is here so adopting one is not a silent double free.
+      // with elsewhere.
       if (ownsMaterial(obj)) for (const m of materialListOf(obj.material)) m.dispose();
       if (ownsGeometry(obj)) obj.geometry.dispose();
       continue;

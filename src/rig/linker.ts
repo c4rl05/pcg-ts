@@ -9,7 +9,6 @@
  */
 import { Geometry } from "../data/index.js";
 import { type Field, isField } from "../fields/index.js";
-import { resolveOn } from "../nodes/util.js";
 import { hashFloat, hashString } from "../random/hash.js";
 import { type Box3, leaves, reachesOut } from "./block.js";
 import { BoxIndex } from "./boxIndex.js";
@@ -18,12 +17,12 @@ import { type ReadRig, straightStretches } from "./columns.js";
 import { CLEARANCE, RESERVED, SOLID, SWEEP } from "./kitTable.js";
 import { type CompiledLinkRule, FARTHEST, RANDOM } from "./linkRules.js";
 import { FARTHEST as WORLD } from "./kit.js";
-import { BRACE, CABLE, CLOSURE, Chain, Spans, cableSweep } from "./links.js";
+import { BRACE, CABLE, CLOSURE, Chain, Spans, cableSweep, chordNear } from "./links.js";
 import { type AvoidPaths, rodBox, segmentBoxDistance2 } from "./paths.js";
 import { NO_HIT } from "./pieces.js";
 import { mulRows } from "./pose.js";
-import { type CompiledSelector, INSIDE, OUTSIDE, type CompiledPlaces, PATH_RADIUS } from "./rules.js";
-import { ID_HI, ID_LO, PURPOSE_CHANCE, Places, SiteGeometry, hash4, joinedBy, placeHash, placeStep, slotTaken, stretchPlaces } from "./solver.js";
+import { type CompiledSelector, INSIDE, OUTSIDE, type CompiledPlaces, resolveNumber } from "./rules.js";
+import { ID_HI, ID_LO, PURPOSE_CHANCE, Places, SiteGeometry, hash4, joinedBy, placeHash, placeId, placeStep, slotTaken, stretchPlaces } from "./places.js";
 import { type Mover, Standing, type Volumes } from "./standing.js";
 import { type Run, Sweeps } from "./sweep.js";
 
@@ -158,7 +157,12 @@ class Linker {
       for (const h of this.hits) {
         const q = to[h];
         const other = piece[q];
-        if (other === p || made[other] >= rule.perPiece || used[spot[q]] === 1) continue;
+        if (other === p) continue;
+        if (made[other] >= rule.perPiece || used[spot[q]] === 1) {
+          // It takes no more links from this rule, so no later question need hear of it.
+          spread.remove(h);
+          continue;
+        }
         const dx = tie[q * 3] - x;
         const dy = tie[q * 3 + 1] - y;
         const dz = tie[q * 3 + 2] - z;
@@ -225,9 +229,7 @@ class Linker {
   private linkId(a: number, b: number): { hi: number; lo: number } {
     const { hi, lo } = this.places;
     const [x, y] = hi[a] < hi[b] || (hi[a] === hi[b] && lo[a] < lo[b]) ? [a, b] : [b, a];
-    const one = placeHash(ID_HI, this.o.seed, hi[x], lo[x], hi[y], lo[y], 0);
-    const two = placeHash(ID_LO, this.o.seed, hi[x], lo[x], hi[y], lo[y], 0);
-    return { hi: one, lo: one === 0 && two === 0 ? 1 : two };
+    return placeId(this.o.seed, hi[x], lo[x], hi[y], lo[y], 0);
   }
 
   /** Every place a selector picks, in the order of their ids. */
@@ -308,9 +310,8 @@ class Linker {
     });
     const all = from.map((_, w) => w);
     const geo = this.sites.fill(all, from, places, s, t, P, R);
-    const col = resolveOn(geo, "point", v, seed, node, where);
-    if (col.tupleSize !== 1) throw new Error(`${node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one, which \`component\` picks out of several`);
-    return Float64Array.from({ length: n }, (_, w) => Math.max(0, col.data[w]));
+    const col = resolveNumber(geo, v, seed, node, where, "socket");
+    return Float64Array.from({ length: n }, (_, w) => Math.max(0, col[w]));
   }
 
   /** Whether the way from one place to another, `len` long, suits the rule. */
@@ -393,12 +394,12 @@ class Linker {
     for (const m of rule.must) {
       if (m.code === INSIDE || m.code === OUTSIDE) continue;
       for (let i = 0; i < chain.n; i++) {
-        if (!paths!.meetsSegment(chain.points, i * 3, thick, m.code === PATH_RADIUS, m.a, m.halfW, m.halfH)) continue;
+        if (!paths!.meetsSegment(m, chain.points, i * 3, thick)) continue;
         this.reason = m.label;
         return false;
       }
       for (let i = room.from; i < room.to; i++) {
-        if (!(m.code === PATH_RADIUS ? paths!.nearer(this.swept.rows, i, m.a) : paths!.insideSection(this.swept.rows, i, m.halfW, m.halfH))) continue;
+        if (!paths!.meets(m, this.swept.rows, i)) continue;
         this.reason = m.label;
         return false;
       }
@@ -481,9 +482,8 @@ class Linker {
           // And all the room it moves through, when that is kept.
           for (let i = room.from; i < room.to; i++) boxSamples(this.swept.rows, i, P, n + 1 + (i - room.from) * 9);
         }
-        const col = resolveOn(geo, "point", m.region, this.o.seed, this.o.node, `${m.where}.region`);
-        if (col.tupleSize !== 1) throw new Error(`${this.o.node}: ${m.where}.region resolved to ${col.tupleSize} numbers per point; it must be one`);
-        for (let i = 0; i < geo.pointCount && ok; i++) ok = col.data[i] > 0 === inside;
+        const col = resolveNumber(geo, m.region, this.o.seed, this.o.node, `${m.where}.region`, "point");
+        for (let i = 0; i < geo.pointCount && ok; i++) ok = col[i] > 0 === inside;
       }
       if (ok) continue;
       this.reason = m.label;
@@ -507,11 +507,7 @@ class Linker {
     for (let i = 0; i < chain.n; i++) {
       const o = i * 3;
       chain.reach(i + 1);
-      index.query(
-        Math.min(points[o], points[o + 3]) - r, Math.min(points[o + 1], points[o + 4]) - r, Math.min(points[o + 2], points[o + 5]) - r,
-        Math.max(points[o], points[o + 3]) + r, Math.max(points[o + 1], points[o + 4]) + r, Math.max(points[o + 2], points[o + 5]) + r,
-        hits,
-      );
+      chordNear(index, points, o, r, hits);
       for (const q of hits) {
         if (!this.chordMeets(i, q, a, b, ends, r)) continue;
         if (rejects === undefined) return true;

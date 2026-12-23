@@ -70,16 +70,18 @@
  * own cell alone, so it is reported as {@link NeighborReach.owned} and owes
  * no halo. The box has to arrive as rigPorts wrote it. This is read off the
  * edges, going back from the node's `volumes` input: only `volumes` to
- * `volumes`, only through the rig nodes in BOX_CARRIERS, and in and out of
- * subgraphs by their exposed pins. Any other node on the way may have
+ * `volumes`, only through nodes that declare they carry it, and in and out
+ * of subgraphs by their exposed pins. Any other node on the way may have
  * dropped the box, so the trace stops there and the node stays
- * unpartitionable.
+ * unpartitionable. Which types chain, which carry the box and which write
+ * it is declared on each def, as `NodeDef.cellBox`, and not listed here.
  *
  * What the trace cannot see is WHICH box rigPorts was given. A bind that
  * hands it the halo box, or one box for every cell, gets cells that build
  * through each other, and nothing here can tell.
  *
- * AND THE LARGEST GAP OF ALL IS SILENCE. A node type in neither table
+ * AND THE LARGEST GAP OF ALL IS SILENCE. A node type in no table
+ * here, whose def declares no `chained` either (`NodeDef.cellBox`),
  * produces no entry — not a gap, nothing — and a caller reading an empty
  * `unbounded` as "nothing to worry about" has read the absence of an
  * ENTRY as the absence of a REACH. There is a whole family of nodes that
@@ -90,7 +92,7 @@
  * quota rebalanced across a population all depend on the WHOLE of what
  * they were given; a cell holding a fraction of it computes a different
  * answer, and no halo width is the fix because the thing they read is not
- * a neighbourhood. They are not in the unpartitionable table either,
+ * a neighbourhood. They are not reported as unpartitionable either,
  * because "whole-input" is a property of what the node MEANS rather than
  * of a param this could read, and inventing entries for it would be
  * guessing. Size a halo from this, but never conclude from it.
@@ -285,55 +287,9 @@ const DERIVED_REACH: Readonly<Record<string, string>> = {
     "compares each box with every box it could overlap, so its reach depends on the boxes the points carry and not on any param; state a halo of TWICE the farthest any box corner lies from its own point, in world units, with a positive margin added, for the largest box the level can produce",
 };
 
-/** The fix that every {@link ALWAYS_CHAINED} message ends with. */
-const GIVE_IT_THE_BOX =
-  "put rigPorts before it and connect `volumes` from node to node, from rigPorts to this node with only rig nodes between, which keeps everything it places inside the cell's own box, or cook the whole rig in one unpartitioned level or graph and hand";
-
-/**
- * Node types whose every answer depends on the answers before it, whatever
- * their params say. No mode makes one local, so no param is named, and each
- * value is the `why` the caller is told. The one thing that does make them
- * local is an input, the cell's box on `volumes`: see BOX_SOURCE.
- *
- * Named by string because they register behind `pcg-ts/rig`, which the
- * runtime must not import: importing it is what registers them.
- *
- * Four rig nodes are left out on purpose. `rigReserve`: each box it adds
- * comes from one point or one piece and from nothing beside it, so a cell
- * reserves exactly what the whole region would for the points it holds.
- * `rigPorts`: all it decides comes from its box, a hash of the border and
- * fields read at the border, so the two cells that share a border agree on
- * it without looking at each other. It matters here only as BOX_SOURCE.
- * `rigSockets`: each point comes from one piece and what is joined to it.
- * `rigPrune` reads the whole structure it is given, up to its roots, as
- * `pathScan` reads a whole path: see the silence described at the top.
- */
-const ALWAYS_CHAINED: Readonly<Record<string, string>> = {
-  rigGrow:
-    `grows a structure one piece at a time, each placed clear of every piece before it, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; ${GIVE_IT_THE_BOX} its pieces to the streamed level`,
-  rigAttach:
-    `places pieces one at a time, each clear of every piece before it and counted against limits that span the whole rig, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; ${GIVE_IT_THE_BOX} its pieces to the streamed level`,
-  rigLink:
-    `hangs links one at a time, each clear of every piece and every link before it and counted against caps that span the whole rig, so a link in one cell depends on pieces and links any distance away and no halo width reproduces the answer an unstreamed cook gives; ${GIVE_IT_THE_BOX} its pieces and curves to the streamed level`,
-};
-
 /** What {@link NeighborReach.owned} says of every node it lists. */
-const OWNED_WHY =
-  "reads the box rigPorts wrote, on its `volumes` input, and keeps everything it places inside it, so its answer depends on its own cell alone and it needs no halo";
-
-/** The pin the cell's box travels on, in and out of every rig node. */
-const BOX_PIN = "volumes";
-
-/** The node type that takes the cell's box and writes it on {@link BOX_PIN}. */
-const BOX_SOURCE = "rigPorts";
-
-/**
- * Node types that hand on, on their {@link BOX_PIN} output, every box they
- * were given on their {@link BOX_PIN} input. Only these, because only these
- * are known to: a filter or a merge between them may drop the cell's box or
- * what marks it as one.
- */
-const BOX_CARRIERS: ReadonlySet<string> = new Set(["rigGrow", "rigAttach", "rigLink", "rigReserve", "rigPrune"]);
+const ownedWhy = (pin: string): string =>
+  `reads the box rigPorts wrote, on its \`${pin}\` input, and keeps everything it places inside it, so its answer depends on its own cell alone and it needs no halo`;
 
 /**
  * Exposed inputs that do not hand their body what they were given, though
@@ -546,21 +502,13 @@ function addSource(acc: Accumulator, source: NeighborQuerySource): void {
   if (acc.sources.length < EXEMPLAR_LIMIT) acc.sources.push(source);
 }
 
-function addGap(
-  acc: Accumulator,
-  kind: "unbounded" | "unpartitionable" | "owned",
-  gap: NeighborQueryGap,
-): void {
-  if (kind === "unbounded") {
-    acc.unboundedCount++;
-    if (acc.unbounded.length < EXEMPLAR_LIMIT) acc.unbounded.push(gap);
-  } else if (kind === "unpartitionable") {
-    acc.unpartitionableCount++;
-    if (acc.unpartitionable.length < EXEMPLAR_LIMIT) acc.unpartitionable.push(gap);
-  } else {
-    acc.ownedCount++;
-    if (acc.owned.length < EXEMPLAR_LIMIT) acc.owned.push(gap);
-  }
+/** The lists of nodes that are not a number, each counted in `<kind>Count`. */
+type GapKind = "unbounded" | "unpartitionable" | "owned";
+const GAP_KINDS: readonly GapKind[] = ["unbounded", "unpartitionable", "owned"];
+
+function addGap(acc: Accumulator, kind: GapKind, gap: NeighborQueryGap): void {
+  acc[`${kind}Count` as const]++;
+  if (acc[kind].length < EXEMPLAR_LIMIT) acc[kind].push(gap);
 }
 
 /** Fold one subgraph's result in, re-prefixing the ids it sampled. */
@@ -573,24 +521,16 @@ function mergeSub(acc: Accumulator, prefix: string, sub: SubReach): void {
   }
   acc.width = Math.max(acc.width, sub.width);
   acc.sourceCount += sub.sourceCount;
-  acc.unboundedCount += sub.unboundedCount;
-  acc.unpartitionableCount += sub.unpartitionableCount;
-  acc.ownedCount += sub.ownedCount;
   for (const s of sub.sources) {
     if (acc.sources.length >= EXEMPLAR_LIMIT) break;
     acc.sources.push({ ...s, node: `${prefix}${s.node}` });
   }
-  for (const g of sub.unbounded) {
-    if (acc.unbounded.length >= EXEMPLAR_LIMIT) break;
-    acc.unbounded.push({ ...g, node: `${prefix}${g.node}` });
-  }
-  for (const g of sub.unpartitionable) {
-    if (acc.unpartitionable.length >= EXEMPLAR_LIMIT) break;
-    acc.unpartitionable.push({ ...g, node: `${prefix}${g.node}` });
-  }
-  for (const g of sub.owned) {
-    if (acc.owned.length >= EXEMPLAR_LIMIT) break;
-    acc.owned.push({ ...g, node: `${prefix}${g.node}` });
+  for (const kind of GAP_KINDS) {
+    acc[`${kind}Count` as const] += sub[`${kind}Count` as const];
+    for (const g of sub[kind]) {
+      if (acc[kind].length >= EXEMPLAR_LIMIT) break;
+      acc[kind].push({ ...g, node: `${prefix}${g.node}` });
+    }
   }
 }
 
@@ -680,9 +620,9 @@ function traceOutput(view: BoxView, nodeId: string, pin: string, memo: Memo): bo
     if (exposed === undefined) return false;
     return outputHasBox(innerView(view, nodeId, spec, memo), exposed.node.id, exposed.pin, memo);
   }
-  if (pin !== BOX_PIN) return false;
-  if (def.type === BOX_SOURCE) return true;
-  return BOX_CARRIERS.has(def.type) && inputHasBox(view, nodeId, BOX_PIN, memo);
+  const box = def.cellBox;
+  if (box === undefined || pin !== box.pin) return false;
+  return box.role === "source" || inputHasBox(view, nodeId, pin, memo);
 }
 
 /**
@@ -864,14 +804,14 @@ function walkGraph(
         continue;
       }
     }
-    const chained = ALWAYS_CHAINED[type];
-    if (chained !== undefined) {
-      const owned = inputHasBox(view, id, BOX_PIN, memo);
+    const box = state.def.cellBox;
+    if (box?.chained !== undefined) {
+      const owned = inputHasBox(view, id, box.pin, memo);
       addGap(acc, owned ? "owned" : "unpartitionable", {
         node: id,
         type,
         param: undefined,
-        why: owned ? OWNED_WHY : chained,
+        why: owned ? ownedWhy(box.pin) : box.chained,
       });
       continue;
     }
@@ -945,25 +885,13 @@ function walkGraph(
   // Off the current path again, so a shared inner graph reached by a
   // second route is read rather than skipped. See the note above.
   stack.delete(graph);
-  const result: SubReach = {
-    width: acc.width,
-    widest: acc.widest,
-    sources: acc.sources,
-    sourceCount: acc.sourceCount,
-    unbounded: acc.unbounded,
-    unboundedCount: acc.unboundedCount,
-    unpartitionable: acc.unpartitionable,
-    unpartitionableCount: acc.unpartitionableCount,
-    owned: acc.owned,
-    ownedCount: acc.ownedCount,
-  };
   let byKey = memo.byGraph.get(graph);
   if (byKey === undefined) {
     byKey = new Map<string, SubReach>();
     memo.byGraph.set(graph, byKey);
   }
-  byKey.set(key, result);
-  return result;
+  byKey.set(key, acc);
+  return acc;
 }
 
 /**

@@ -11,7 +11,7 @@
 import type { OrientedBoxes } from "../nodes/boxTable.js";
 import type { Bodies } from "./bodies.js";
 import { BoxIndex, grow } from "./boxIndex.js";
-import { Boxes } from "./boxes.js";
+import { Boxes, extent } from "./boxes.js";
 import { Catenary } from "./catenary.js";
 import { SOLID } from "./kitTable.js";
 import { segmentBoxDistance2 } from "./paths.js";
@@ -110,14 +110,7 @@ export class Chain {
   /** The same without the points past the first: a link that is refused seldom needs them all. */
   begin(s: Pieces, links: Links, l: number): void {
     const { end, curve } = this;
-    for (let e = 0; e < 2; e++) {
-      const p = e === 0 ? links.a[l] : links.b[l];
-      const o = l * 6 + e * 3;
-      for (let k = 0; k < 3; k++) {
-        end[e * 3 + k] =
-          s.P[p * 3 + k] + links.anchor[o] * s.rows[p * 9 + k] + links.anchor[o + 1] * s.rows[p * 9 + 3 + k] + links.anchor[o + 2] * s.rows[p * 9 + 6 + k];
-      }
-    }
+    for (let e = 0; e < 2; e++) endAt(s, links, l, e, end);
     // Only a cable sags; the f32 rest length of a brace may round to more than its span.
     curve.set(end[0], end[1], end[2], end[3], end[4], end[5], links.kind[l] === CABLE ? links.rest[l] : 0);
     this.n = curve.chords(CHORD, MOST_CHORDS);
@@ -176,9 +169,7 @@ export class LinkChains {
   hitBox(links: Links, boxes: OrientedBoxes, i: number): number {
     const { centre, half, axes } = boxes;
     const [x, y, z] = [centre[i * 3], centre[i * 3 + 1], centre[i * 3 + 2]];
-    const e = (k: number): number =>
-      Math.max(0, Math.abs(axes[i * 9 + k]) * half[i * 3] + Math.abs(axes[i * 9 + 3 + k]) * half[i * 3 + 1] + Math.abs(axes[i * 9 + 6 + k]) * half[i * 3 + 2]) * (1 + 1e-9);
-    const [ex, ey, ez] = [e(0), e(1), e(2)];
+    const [ex, ey, ez] = [extent(axes, half, i, 0), extent(axes, half, i, 1), extent(axes, half, i, 2)];
     this.index.query(x - ex, y - ey, z - ez, x + ex, y + ey, z + ez, this.hits);
     let first = -1;
     for (const c of this.hits) {
@@ -202,7 +193,7 @@ export class LinkChains {
       const [a, b] = [s.body[links.a[l]], s.body[links.b[l]]];
       let by = 0;
       if (loose) {
-        if (bodies.related(endA, a) || bodies.related(endB, a) || bodies.related(endA, b) || bodies.related(endB, b)) continue;
+        if (bodies.tied(endA, endB, a, b)) continue;
       } else {
         by = nearerOf(bodies, x.body, a, b);
         if (by === x.body || (links.kind[l] === BRACE && by !== a)) continue;
@@ -224,11 +215,7 @@ export class LinkChains {
     let first = -1;
     for (let i = 0; i < chain.n; i++) {
       const o = i * 3;
-      this.index.query(
-        Math.min(points[o], points[o + 3]) - r, Math.min(points[o + 1], points[o + 4]) - r, Math.min(points[o + 2], points[o + 5]) - r,
-        Math.max(points[o], points[o + 3]) + r, Math.max(points[o + 1], points[o + 4]) + r, Math.max(points[o + 2], points[o + 5]) + r,
-        this.hits,
-      );
+      chordNear(this.index, points, o, r, this.hits);
       for (const c of this.hits) {
         if (first >= 0 && !links.before(this.owner[c], first)) continue;
         const least = r + this.reach[c];
@@ -252,14 +239,29 @@ export function nearerOf(bodies: Bodies, body: number, endA: number, endB: numbe
   return bodies.depth[a] >= bodies.depth[b] ? a : b;
 }
 
-/** The box of no size at one end of a link, as row `e` of `out`. */
-function endPoint(s: Pieces, links: Links, l: number, e: number, out: Boxes): number {
+/** Where end `e` of a link is tied, as row `e` of `out`, and the piece it is tied to. */
+function endAt(s: Pieces, links: Links, l: number, e: number, out: Float64Array): number {
   const p = e === 0 ? links.a[l] : links.b[l];
   const o = l * 6 + e * 3;
   for (let k = 0; k < 3; k++) {
-    out.centre[e * 3 + k] = s.P[p * 3 + k] + links.anchor[o] * s.rows[p * 9 + k] + links.anchor[o + 1] * s.rows[p * 9 + 3 + k] + links.anchor[o + 2] * s.rows[p * 9 + 6 + k];
-    out.half[e * 3 + k] = 0;
+    out[e * 3 + k] = s.P[p * 3 + k] + links.anchor[o] * s.rows[p * 9 + k] + links.anchor[o + 1] * s.rows[p * 9 + 3 + k] + links.anchor[o + 2] * s.rows[p * 9 + 6 + k];
   }
+  return p;
+}
+
+/** What of `index` may come within `r` of the chord whose ends are points `o` on of `points`. */
+export function chordNear(index: BoxIndex, points: Float64Array, o: number, r: number, hits: number[]): void {
+  index.query(
+    Math.min(points[o], points[o + 3]) - r, Math.min(points[o + 1], points[o + 4]) - r, Math.min(points[o + 2], points[o + 5]) - r,
+    Math.max(points[o], points[o + 3]) + r, Math.max(points[o + 1], points[o + 4]) + r, Math.max(points[o + 2], points[o + 5]) + r,
+    hits,
+  );
+}
+
+/** The box of no size at one end of a link, as row `e` of `out`, and the body it moves with. */
+function endPoint(s: Pieces, links: Links, l: number, e: number, out: Boxes): number {
+  const p = endAt(s, links, l, e, out.centre);
+  for (let k = 0; k < 3; k++) out.half[e * 3 + k] = 0;
   for (let k = 0; k < 9; k++) out.axes[e * 9 + k] = k % 4 === 0 ? 1 : 0;
   out.aligned[e] = 1;
   return s.body[p];

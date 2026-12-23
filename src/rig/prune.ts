@@ -10,9 +10,10 @@
  */
 import type { Geometry } from "../data/index.js";
 import { gatherPoints, gatherPrimitives } from "../nodes/util.js";
-import { type ReadRig, column } from "./columns.js";
+import type { ReadRig } from "./columns.js";
+import { column } from "./inputs.js";
 import { CLOSURE } from "./links.js";
-import { across, ownPlace, slotTaken } from "./solver.js";
+import { across, ownPlace, slotTaken } from "./places.js";
 
 const STAYS = 0;
 /** Asked for by the caller. */

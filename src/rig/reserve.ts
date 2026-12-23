@@ -5,8 +5,10 @@
 import type { Geometry } from "../data/index.js";
 import type { Box3 } from "./block.js";
 import { type FrameIds, buildBoxes } from "../nodes/boxTable.js";
-import { type NewVolume, type ReadRig, checkBoxPlace, requireVec3Position } from "./columns.js";
+import type { NewVolume, ReadRig } from "./columns.js";
+import { checkBoxPlace, requireVec3Position } from "./inputs.js";
 import { FARTHEST, type KitBox, checkBox } from "./kit.js";
+import { writeRows } from "./kitTable.js";
 import { mulRows, storeRotation } from "./pose.js";
 import type { Intrusion } from "./ports.js";
 import { Reader, type RigSelector } from "./rules.js";
@@ -78,10 +80,7 @@ export function reserveByRule(node: string, rules: readonly unknown[], rig: Read
     const picks = pickPieces(read, o.from, `${where}.from`, rig);
     if (o.tag !== undefined && typeof o.tag !== "string") throw read.fail(`${where}.tag`, `must be a string, got ${JSON.stringify(o.tag)}`);
     const b = checkBox(o.box, "box", (message) => read.fail(where, message));
-    const z = b.out ?? [0, 0, 1];
-    const y = b.up ?? [0, 1, 0];
-    // Rows: +X = up x out, +Y, +Z, as a kit's boxes are read.
-    box.set([y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0], ...y, ...z]);
+    writeRows(box, 0, b.out ?? [0, 0, 1], b.up ?? [0, 1, 0]);
     const hi = b.size.map((v) => v / 2);
     for (let p = 0; p < s.count; p++) {
       if (!picks(p)) continue;

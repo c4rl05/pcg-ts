@@ -10,9 +10,9 @@
  * gave each the room to open and left it shut; the page opens them, in a wave
  * that crosses the building, and tests nothing.
  */
-import { type Geometry, type Graph, type InstanceBatch, cook, isDeviceResidentInstances } from "pcg-ts";
+import { type Geometry, type Graph, type InstanceBatch, cook } from "pcg-ts";
 import { RigMotion } from "pcg-ts/rig";
-import { type InstancedAsset, materialListOf, ownsGeometry, ownsMaterial, toInstancedMeshes } from "pcg-ts/three";
+import { type InstancedAsset, toInstancedMeshes } from "pcg-ts/three";
 import {
   ACESFilmicToneMapping,
   Box3,
@@ -31,6 +31,9 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { cameraPose } from "../../shared/cameraPose.js";
+import { batchesOf, geometryOf } from "../../shared/cookOutputs.js";
+import { disposeDrawn } from "../../shared/draw.js";
 import { createFpsMeter } from "../../shared/fps.js";
 import { type GraphPanelHandle, attachGraphPanel } from "../../shared/graph/panel.js";
 import { createOverlay } from "../../shared/overlay.js";
@@ -153,12 +156,8 @@ function pose(): void {
 }
 
 function clear(): void {
-  for (const mesh of meshes) {
-    scene.remove(mesh);
-    mesh.dispose();
-    if (ownsMaterial(mesh)) for (const m of materialListOf(mesh.material)) m.dispose();
-    if (ownsGeometry(mesh)) mesh.geometry.dispose();
-  }
+  scene.remove(...meshes);
+  disposeDrawn(meshes);
   meshes = [];
   texture?.dispose();
 }
@@ -199,18 +198,6 @@ function draw(batches: readonly InstanceBatch[], bodyCloud: Geometry): void {
   scene.add(...meshes);
 }
 
-function batchesOf(graphOut: Awaited<ReturnType<typeof cook>>): readonly InstanceBatch[] {
-  for (const item of graphOut.outputs[OUTPUTS.instances] ?? []) {
-    if (item.kind === "instances" && !isDeviceResidentInstances(item)) return item.batches;
-  }
-  throw new Error("cladding: the graph produced no instances");
-}
-
-function geometryOf(graphOut: Awaited<ReturnType<typeof cook>>, name: string): Geometry {
-  for (const item of graphOut.outputs[name] ?? []) if (item.kind === "geometry") return item.geo;
-  throw new Error(`cladding: the graph produced no "${name}"`);
-}
-
 const overlay = createOverlay({
   title: "Cladding",
   info:
@@ -220,14 +207,14 @@ const overlay = createOverlay({
 });
 
 /** `?cam=x,y,z,tx,ty,tz`: where to look from, and at what. */
-const view = query.get("cam")?.split(",").map(Number);
-if (view?.length === 6 && view.every(Number.isFinite)) {
-  camera.position.set(view[0]!, view[1]!, view[2]!);
-  controls.target.set(view[3]!, view[4]!, view[5]!);
+const view = cameraPose(query);
+if (view !== undefined) {
+  camera.position.set(view[0], view[1], view[2]);
+  controls.target.set(view[3], view[4], view[5]);
 }
 
 /** Stand back far enough to see all of the first building, once. */
-let framed = view !== undefined;
+let framed = query.has("cam");
 function frame(): void {
   if (framed) return;
   framed = true;
@@ -254,9 +241,9 @@ const recook = makeRecooker(async () => {
   if (graph === undefined || builtFor !== key) graph = buildCladdingGraph(options);
   builtFor = key;
   const times = new Map<string, number>();
-  const out = await cook(graph, { onNodeDone: (n) => times.set(n.id, n.elapsedMs) });
-  const batches = batchesOf(out);
-  draw(batches, geometryOf(out, OUTPUTS.bodies));
+  const { outputs } = await cook(graph, { onNodeDone: (n) => times.set(n.id, n.elapsedMs) });
+  const batches = batchesOf(outputs, OUTPUTS.instances, "cladding");
+  draw(batches, geometryOf(outputs, OUTPUTS.bodies, "cladding"));
   frame();
   const count = (of: (id: string) => boolean): number => batches.filter((b) => of(b.assetId)).reduce((n, b) => n + b.count, 0);
   const isBlock = (id: string): boolean => id in BLOCKS;

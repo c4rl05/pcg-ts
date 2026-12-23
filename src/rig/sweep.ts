@@ -84,6 +84,8 @@ function leaned(from: OrientedBoxes, i: number, pivot: ArrayLike<number>, p: num
   }
 }
 
+/** LO and HI of each box a joint is sweeping, 6 numbers a box. */
+let LET_OUT = new Float64Array(6 * 64);
 const LO = new Float64Array(3);
 const HI = new Float64Array(3);
 const V = new Float64Array(3);
@@ -96,6 +98,16 @@ function corner(centre: ArrayLike<number>, axes: ArrayLike<number>, half: ArrayL
   const y = (q & 2) === 0 ? half[i * 3 + 1] : -half[i * 3 + 1];
   const z = (q & 4) === 0 ? half[i * 3 + 2] : -half[i * 3 + 2];
   for (let a = 0; a < 3; a++) V[a] = centre[i * 3 + a] - pivot[p + a] + x * axes[i * 9 + a] + y * axes[i * 9 + 3 + a] + z * axes[i * 9 + 6 + a];
+}
+
+/** Make box `b` the one over LO and HI from the pivot, along the axes it has. */
+function fitBox(out: Boxes, b: number, pivot: ArrayLike<number>, p: number): void {
+  for (let a = 0; a < 3; a++) {
+    let c = pivot[p + a];
+    for (let k = 0; k < 3; k++) c += ((HI[k] + LO[k]) / 2) * out.axes[b * 9 + k * 3 + a];
+    out.centre[b * 3 + a] = c;
+  }
+  for (let k = 0; k < 3; k++) out.half[b * 3 + k] = (HI[k] - LO[k]) / 2;
 }
 
 /** Write a box over LO and HI along the axes of `from`'s box `i`, about the pivot, then turned about the axis. */
@@ -118,13 +130,8 @@ function pushTurned(out: Boxes, from: OrientedBoxes, i: number, pivot: ArrayLike
       out.axes[b * 9 + k * 3 + 1] = y * cos + (n * x - u * z) * sin + v * d;
       out.axes[b * 9 + k * 3 + 2] = z * cos + (u * y - v * x) * sin + n * d;
     }
-    out.half[b * 3 + k] = (HI[k] - LO[k]) / 2;
   }
-  for (let a = 0; a < 3; a++) {
-    let c = pivot[p + a];
-    for (let k = 0; k < 3; k++) c += ((HI[k] + LO[k]) / 2) * out.axes[b * 9 + k * 3 + a];
-    out.centre[b * 3 + a] = c;
-  }
+  fitBox(out, b, pivot, p);
   out.aligned[b] = still ? from.aligned[i] : 0;
 }
 
@@ -147,14 +154,22 @@ function sweepJoint(from: Boxes, i0: number, i1: number, bodies: Bodies, j: numb
   const step = (max - min) / n;
   const rest = sinCosDeg(step / 2);
   const first = out.count;
-  const turns = type[j] === HINGE || step > 0;
+  // What a box is let out by is the same at every step, so it is worked out once.
+  while (LET_OUT.length < (i1 - i0) * 6) LET_OUT = grow(LET_OUT);
+  for (let i = i0; i < i1; i++) {
+    turned(from, i, P, p, world, p, rest.sin, rest.cos);
+    LET_OUT.set(LO, (i - i0) * 6);
+    LET_OUT.set(HI, (i - i0) * 6 + 3);
+  }
   for (let s = 0; s < n; s++) {
     // An odd number of steps over an even range has one that is not turned at all.
     const mid = min + (s + 0.5) * step;
     const at = sinCosDeg(mid);
     for (let i = i0; i < i1; i++) {
-      if (turns) turned(from, i, P, p, world, p, rest.sin, rest.cos);
-      else turned(from, i, P, p, world, p, 0, 1);
+      for (let k = 0; k < 3; k++) {
+        LO[k] = LET_OUT[(i - i0) * 6 + k];
+        HI[k] = LET_OUT[(i - i0) * 6 + 3 + k];
+      }
       pushTurned(out, from, i, P, p, world, p, at.sin, at.cos);
     }
   }
@@ -164,13 +179,7 @@ function sweepJoint(from: Boxes, i0: number, i1: number, bodies: Bodies, j: numb
   for (let b = first, n = out.count, cuts = Math.floor(most / (n - first)); b < n; b++) slice(out, b, Math.min(CUTS, cuts));
   for (let b = first; b < out.count; b++) {
     leaned(out, b, P, p, sin, cos);
-    // Written over itself: the axes stay, so nothing it still reads has changed.
-    for (let a = 0; a < 3; a++) {
-      let c = P[p + a];
-      for (let k = 0; k < 3; k++) c += ((HI[k] + LO[k]) / 2) * out.axes[b * 9 + k * 3 + a];
-      out.centre[b * 3 + a] = c;
-    }
-    for (let k = 0; k < 3; k++) out.half[b * 3 + k] = (HI[k] - LO[k]) / 2;
+    fitBox(out, b, P, p);
   }
 }
 
@@ -362,6 +371,22 @@ export class Sweeps {
     this.restEnd[e] = still.count;
     this.ends[this.used++] = rows.count;
     return e;
+  }
+
+  /** The same as `add` of what entry `e` of `from` was made of, copied and not worked out again. */
+  take(from: Sweeps, e: number, owner: number): number {
+    const f = from.first[e];
+    const runs = (e + 1 < from.count ? from.first[e + 1] : from.used) - f - 1;
+    const to = this.entry(from.body[e], from.bodyB[e], from.kind[e], owner, runs);
+    const first = from.ends[f];
+    const shift = this.rows.count - first;
+    for (let b = first; b < from.ends[f + runs]; b++) this.rows.copy(from.rows, b, this.rows.push());
+    for (let r = 1; r <= runs; r++) this.ends[this.used++] = from.ends[f + r] + shift;
+    for (let a = 0; a < 6; a++) this.span[to * 6 + a] = from.span[e * 6 + a];
+    this.rest[to] = this.still.count;
+    for (let b = from.rest[e]; b < from.restEnd[e]; b++) this.still.copy(from.still, b, this.still.push());
+    this.restEnd[to] = this.still.count;
+    return to;
   }
 
   /** Boxes already swept, as the world sees them, for a cable tied to two bodies. */

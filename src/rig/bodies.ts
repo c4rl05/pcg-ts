@@ -33,6 +33,9 @@ export class Bodies {
   alive = new Uint8Array(16).fill(1);
   /** The tag of the socket its joint is on. */
   readonly tag: string[] = [""];
+  /** Rows by the first word of their id, as far as `listed`. */
+  private readonly rows = new Map<number, number[]>();
+  private listed = 0;
 
   constructor() {
     this.quat[3] = 1;
@@ -65,7 +68,15 @@ export class Bodies {
 
   /** The row of the body with that id, or -1. */
   find(hi: number, lo: number): number {
-    for (let b = 0; b < this.count; b++) if (this.hi[b] === hi && this.lo[b] === lo) return b;
+    const { rows } = this;
+    // Rows are only ever added while a rig is read, which is when this is asked, once a piece.
+    for (; this.listed < this.count; this.listed++) {
+      const key = this.hi[this.listed];
+      const same = rows.get(key);
+      if (same === undefined) rows.set(key, [this.listed]);
+      else same.push(this.listed);
+    }
+    for (const b of rows.get(hi) ?? NONE) if (this.lo[b] === lo) return b;
     return -1;
   }
 
@@ -91,7 +102,13 @@ export class Bodies {
   related(a: number, b: number): boolean {
     return a !== 0 && b !== 0 && this.meet(a, b) !== 0;
   }
+
+  /** Whether either of `a` and `b`, the two ends of one link, is related to either of `c` and `d`. */
+  tied(a: number, b: number, c: number, d: number): boolean {
+    return this.related(a, c) || this.related(b, c) || this.related(a, d) || this.related(b, d);
+  }
 }
 
 const R = new Float64Array(9);
+const NONE: readonly number[] = [];
 const COLUMNS = ["hi", "lo", "parent", "depth", "type", "P", "quat", "axis", "limits", "world", "alive"] as const;

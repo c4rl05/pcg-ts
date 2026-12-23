@@ -69,17 +69,16 @@ function corner(side: 1 | -1): BufferGeometry {
 
 /** The drawing of every piece, by its id in the kit. */
 export function pieceGeometries(): Record<string, BufferGeometry> {
-  const lying = (g: BufferGeometry[]): BufferGeometry => merge(g);
   const h = SECTION_LENGTH / 2;
   const j = JOINER_LENGTH / 2;
   const mast = truss(0.06, FOOT_HEIGHT, 5, [0.09, FOOT_HEIGHT - PLATE]).map((g) => g.rotateZ(Math.PI / 2));
   return {
     foot: merge([box([1, 0.06, 1], [0, 0.03, 0]).toNonIndexed(), ...mast.map((g) => g.toNonIndexed())]),
-    section: lying(truss(-h, h, 5, [-h + PLATE, h - PLATE])),
-    joiner: lying(truss(-j, j, 2, [-j + PLATE, j - PLATE])),
+    section: merge(truss(-h, h, 5, [-h + PLATE, h - PLATE])),
+    joiner: merge(truss(-j, j, 2, [-j + PLATE, j - PLATE])),
     cornerLeft: corner(1),
     cornerRight: corner(-1),
-    clamp: lying(truss(0, CLAMP_LENGTH, 1, [PLATE, CLAMP_LENGTH - PLATE])),
+    clamp: merge(truss(0, CLAMP_LENGTH, 1, [PLATE, CLAMP_LENGTH - PLATE])),
     // A frame of truss-coloured bars; the lit faces are `screenGeometry`.
     screen: merge(
       [-1, 1].flatMap((y) => {
@@ -93,7 +92,7 @@ export function pieceGeometries(): Record<string, BufferGeometry> {
         ];
       }),
     ),
-    bar: lying(truss(-h, h, 5, [-h + PLATE, h - PLATE])),
+    bar: merge(truss(-h, h, 5, [-h + PLATE, h - PLATE])),
     bracket: merge([
       box([0.03, 0.1, 0.1], [0.015, 0, 0]),
       box([BRACKET_LENGTH - 0.03, 0.05, 0.05], [BRACKET_LENGTH / 2, 0, 0]),
@@ -140,7 +139,21 @@ export function beamGeometry(): BufferGeometry {
   return g.translate(0, 0.5, 0).rotateZ(-Math.PI / 2);
 }
 
+/** What the lens and the beam are filled with, whatever vertex shader places them. */
+export const LENS_FRAGMENT = /* glsl */ `in vec3 vColour; layout(location = 0) out vec4 frag; void main() { frag = vec4(min(vColour, 1.0), 1.0); }`;
+export const BEAM_FRAGMENT = /* glsl */ `
+  in vec3 vColour;
+  in float vAlong;
+  in vec3 vNormalView;
+  in vec3 vView;
+  layout(location = 0) out vec4 frag;
+  void main() {
+    float facing = abs(dot(normalize(vNormalView), normalize(vView)));
+    float fade = pow(1.0 - vAlong, 2.2) * smoothstep(0.3, 2.5, -vView.z);
+    frag = vec4(vColour * facing * facing * fade * 0.2, 1.0);
+  }`;
+
 /** A cable before it is bent: x is how far along it, 0 to 1, and y, z a unit circle. The shader does the rest. */
-export function cableGeometry(): BufferGeometry {
-  return new CylinderGeometry(1, 1, 1, 6, 40, true).translate(0, 0.5, 0).rotateZ(-Math.PI / 2);
+export function cableGeometry(sides = 6, steps = 40): BufferGeometry {
+  return new CylinderGeometry(1, 1, 1, sides, steps, true).translate(0, 0.5, 0).rotateZ(-Math.PI / 2);
 }

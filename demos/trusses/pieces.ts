@@ -1,6 +1,5 @@
 /** What the pieces of this page's own look like; the rest are the rig demo's drawings. */
 import { type BufferGeometry, PlaneGeometry } from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CORNER_ARM, HALF, TRUSS } from "../rig/kit.js";
 import { merge, pieceGeometries, truss } from "../rig/pieces.js";
 import { HALF_SECTION, KIT } from "./kit.js";
@@ -35,8 +34,5 @@ export function drawings(): Record<string, BufferGeometry> {
 export function portGeometry(): BufferGeometry {
   const [inner, bar] = [TRUSS / 2 + 0.12, 0.09];
   const mid = inner + bar / 2;
-  const sides = [0, 1, 2, 3].map((i) => new PlaneGeometry(2 * inner + 2 * bar, bar).translate(0, mid, 0).rotateZ((i * Math.PI) / 2));
-  const g = mergeGeometries(sides);
-  for (const s of sides) s.dispose();
-  return g;
+  return merge([0, 1, 2, 3].map((i) => new PlaneGeometry(2 * inner + 2 * bar, bar).translate(0, mid, 0).rotateZ((i * Math.PI) / 2)));
 }

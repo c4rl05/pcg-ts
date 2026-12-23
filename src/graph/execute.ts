@@ -23,6 +23,7 @@ import {
 } from "./data.js";
 import { CookCancelledError, GraphCycleError, GraphValidationError, NodeExecutionError } from "./errors.js";
 import { deriveNodeSeed, type Graph, type NodeState, type OutputDecl } from "./graph.js";
+import { isDataItemValue, isSettled, settledHash } from "./paramValue.js";
 import {
   isTripwireFailure,
   resolveTripwire,
@@ -254,14 +255,6 @@ export interface CookResult {
   readonly stats: CookStats;
 }
 
-function isDataItemValue(v: object): v is DataItem {
-  const it = v as { kind?: unknown; rev?: unknown };
-  return (
-    (it.kind === "geometry" || it.kind === "value" || it.kind === "instances") &&
-    typeof it.rev === "number"
-  );
-}
-
 const ACCEPTED =
   "primitives, plain objects, arrays, typed arrays, Map, Set, DataItem, and Field values";
 
@@ -296,6 +289,11 @@ function stableValueHash(v: unknown, path: string): string {
   }
   const obj = v as object;
   if (isField(obj)) return `F(${obj.key})`;
+  if (isSettled(obj)) return settledHash(obj, () => structuralHash(obj, path));
+  return structuralHash(obj, path);
+}
+
+function structuralHash(obj: object, path: string): string {
   if (isDataItemValue(obj)) return `I(${obj.rev})`;
   if (Array.isArray(obj)) {
     return `[${obj.map((el, i) => stableValueHash(el, `${path}[${i}]`)).join(",")}]`;

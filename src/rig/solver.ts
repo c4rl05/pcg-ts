@@ -25,113 +25,60 @@
  * Plain numbers in typed arrays throughout, so the core could move to
  * WebAssembly if it ever has to.
  */
-import { Geometry } from "../data/index.js";
 import { type Field, isField } from "../fields/index.js";
 import { OVERLAP, boxesMeet } from "../nodes/boxTable.js";
-import { resolveOn } from "../nodes/util.js";
-import { hashFinalize, hashFloat, hashMix, hashSeed, hashString } from "../random/hash.js";
+import { hashFloat, hashString } from "../random/hash.js";
 import type { Bodies } from "./bodies.js";
 import { leaves, pieceReachesOut } from "./block.js";
 import { BoxIndex, grow } from "./boxIndex.js";
-import { Boxes, boxSamples, extent, placeBoxes } from "./boxes.js";
+import { Boxes, drawBack, extent, placeBoxes } from "./boxes.js";
 import { CLEARANCE, FIXED, type KitTable, RESERVED, SOLID, SWEEP } from "./kitTable.js";
 import type { Links } from "./links.js";
 import type { AvoidPaths } from "./paths.js";
 import { NO_HIT, type Pieces } from "./pieces.js";
+import {
+  Crowd,
+  ID_HI,
+  ID_LO,
+  LISTED_EPS,
+  PURPOSE_CHANCE,
+  Places,
+  SampleGeometry,
+  SiteGeometry,
+  UPRIGHT_EPS,
+  across,
+  hash4,
+  joinedBy,
+  placeHash,
+  placeStep,
+  slotTaken,
+  stretchPlaces,
+  wideRoom,
+} from "./places.js";
 import { mulRows, storeRotation } from "./pose.js";
 import {
-  CELLS,
-  COUNT,
   type CompiledLimit,
   type CompiledMust,
-  type CompiledPlaces,
   type CompiledRule,
   INSIDE,
-  LIST,
   MAX_RUN,
   MIN_DISTANCE,
   OUTSIDE,
   OVERHANG,
   PATH_RADIUS,
   PATH_SECTION,
-  RANDOM,
   UPRIGHT,
+  readsFields,
+  resolveNumber,
 } from "./rules.js";
 import { type ListedSockets, withSocketColumns } from "./sockets.js";
 import { type Mover, Standing, type Volumes } from "./standing.js";
 import { type Run, Sweeps, cutBall, runsMeet } from "./sweep.js";
 
-/** An id hashes a position on a rail or a face in whole steps of this many metres, so two places in one step are one place. */
-export const AT_STEP = 1 / 1024;
-
-/** How far off `upright` may be and still count: f32 rotations are this far off at most. */
-export const UPRIGHT_EPS = 1e-6;
 /** How far past an edge still counts as on it: what adding up a kit's own decimals leaves. */
 const OVERHANG_EPS = 1e-6;
-/** What f32 may take off a place on a listed rail or face and off its neighbour's, for each metre of that. */
-const LISTED_EPS = 2.5e-7;
 
-export const PURPOSE_CHANCE = hashString("rig/chance");
 const PURPOSE_PICK = hashString("rig/pick");
-const PURPOSE_AT = hashString("rig/at");
-export const ID_HI = hashString("rig/id/hi");
-export const ID_LO = hashString("rig/id/lo");
-
-/** Four words mixed under a purpose; the fixed arity keeps it free of allocation. */
-export function hash4(purpose: number, a: number, b: number, c: number): number {
-  let h = hashMix(hashSeed(4), purpose);
-  h = hashMix(h, a);
-  h = hashMix(h, b);
-  return hashFinalize(hashMix(h, c));
-}
-
-/** One 32-bit half of the id of a place. */
-export function placeHash(salt: number, seed: number, hi: number, lo: number, socket: number, slot: number, at: number): number {
-  let h = hashMix(hashSeed(7), salt);
-  h = hashMix(h, seed);
-  h = hashMix(h, hi);
-  h = hashMix(h, lo);
-  h = hashMix(h, socket);
-  h = hashMix(h, slot);
-  return hashFinalize(hashMix(h, at));
-}
-
-/** The two words of a root's id: its position bits and seed, and nothing of the node, so every pass reads the same one. */
-export function rootId(bx: number, by: number, bz: number, seed: number): { hi: number; lo: number } {
-  const hi = placeHash(ID_HI, 0, bx, by, bz, seed, 0);
-  const lo = placeHash(ID_LO, 0, bx, by, bz, seed, 0);
-  return { hi, lo: hi === 0 && lo === 0 ? 1 : lo };
-}
-
-/** Places something could be put: one per point-socket slot or position on a rail or a face, for sockets a rule answers for. */
-export class Places {
-  count = 0;
-  piece = new Int32Array(1024);
-  socket = new Int32Array(1024);
-  slot = new Int32Array(1024);
-  /** Where on the socket, along its +X and +Y. */
-  at = new Float64Array(1024);
-  atY = new Float64Array(1024);
-  rule = new Int32Array(1024);
-  hi = new Uint32Array(1024);
-  lo = new Uint32Array(1024);
-  /** The place on an input piece this branch began at; retreats are counted there. */
-  branch = new Int32Array(1024);
-  /** The point on the `sockets` pin the branch began at, when that is connected. */
-  row = new Int32Array(1024);
-  retreats = new Int32Array(1024);
-  /** 1 where the place was decided and nothing was put there. */
-  empty = new Uint8Array(1024);
-
-  push(): number {
-    if (this.count === this.piece.length) {
-      for (const k of PLACE_COLUMNS) (this as unknown as Record<string, unknown>)[k] = grow(this[k]);
-    }
-    return this.count++;
-  }
-}
-
-const PLACE_COLUMNS = ["piece", "socket", "slot", "at", "atY", "rule", "hi", "lo", "branch", "row", "retreats", "empty"] as const;
 
 /** Why a candidate was refused, one entry per refusal, for the `rejects` output. */
 export interface Rejects {
@@ -206,6 +153,9 @@ export class Solver {
   private next: number[] = [];
   private retreatsTotal = 0;
   private grown = 0;
+  /** Made when a place is first asked for on a rail or a face that spaces what it holds. */
+  private crowd: Crowd | undefined;
+  private readonly crowdOf = (): Crowd => (this.crowd ??= new Crowd(this.o.table, this.s));
   private converged = true;
 
   // Scratch for one candidate.
@@ -388,7 +338,7 @@ export class Solver {
     if (t.socketWide[j] === 0) return undefined;
     const held = s.byId.get(places.hi[place], places.lo[place]);
     if (held >= 0 && s.alive[held] === 1) return "spacing";
-    return wideRoom(t, s, places.piece[place], j, places.at[place], places.atY[place]);
+    return wideRoom(t, s, this.crowdOf, places.piece[place], j, places.at[place], places.atY[place]);
   }
 
   // ---- one wave
@@ -491,7 +441,7 @@ export class Solver {
     if (weights > this.weight.length) this.weight = new Float64Array(Math.max(weights, this.weight.length * 2));
     for (let r = 0; r < o.rules.length; r++) {
       const rule = o.rules[r];
-      const fields = isField(rule.chance) || rule.weights.some((v) => isField(v));
+      const fields = readsFields(rule);
       const mine: number[] = [];
       for (let w = 0; w < n; w++) {
         if (places.rule[wave[w]] !== r) continue;
@@ -504,11 +454,7 @@ export class Solver {
       if (mine.length === 0) continue;
       const sites = this.sites.fill(mine, wave, places, s, t, this.frameP, this.frameR);
       const geo = o.sockets === undefined ? sites : withSocketColumns(sites, o.sockets, mine.map((w) => places.row[wave[w]]));
-      const read = (field: Field, where: string): ArrayLike<number> => {
-        const col = resolveOn(geo, "point", field, o.seed, o.node, where);
-        if (col.tupleSize !== 1) throw new Error(`${o.node}: ${where} resolved to ${col.tupleSize} numbers per socket; it must be one, which \`component\` picks out of several`);
-        return col.data;
-      };
+      const read = (field: Field, where: string): ArrayLike<number> => resolveNumber(geo, field, o.seed, o.node, where, "socket");
       if (isField(rule.chance)) {
         const col = read(rule.chance, `${rule.where}.chance`);
         for (let m = 0; m < mine.length; m++) this.chance[mine[m]] = col[m];
@@ -551,14 +497,11 @@ export class Solver {
       if (m.code !== INSIDE && m.code !== OUTSIDE) continue;
       const inside = m.code === INSIDE;
       const plain = typeof m.region === "number" ? m.region : undefined;
-      const col = plain === undefined ? resolveOn(geo, "point", m.region, this.o.seed, this.o.node, `${m.where}.region`) : undefined;
-      if (col !== undefined && col.tupleSize !== 1) {
-        throw new Error(`${this.o.node}: ${m.where}.region resolved to ${col.tupleSize} numbers per point; it must be one`);
-      }
+      const col = plain === undefined ? resolveNumber(geo, m.region, this.o.seed, this.o.node, `${m.where}.region`, "point") : undefined;
       for (let i = 0; i < n; i++) {
         if (failed[i] !== 0) continue;
         for (let q = this.samples.first[i]; q < this.samples.first[i + 1]; q++) {
-          const v = col === undefined ? plain! : col.data[q];
+          const v = col === undefined ? plain! : col[q];
           if (v > 0 !== inside) {
             failed[i] = r + 1;
             break;
@@ -642,27 +585,18 @@ export class Solver {
     this.loadWeights(w, k, rule);
     this.regionsKnown = false;
     this.onlyBudget = false;
-    let budget = 0;
-    let other = 0;
     for (let turn = 0; ; turn++) {
       let c = this.draw(k, rule, turn);
       const last = c < 0;
       if (last) {
-        if (!rule.hasElse || this.bars.get(k)?.includes(rule.count) === true) {
-          this.onlyBudget = budget > 0 && other === 0;
-          return -1;
-        }
+        if (!rule.hasElse || this.bars.get(k)?.includes(rule.count) === true) return -1;
         c = rule.count;
       }
       this.pose(w, rule, c);
       if (this.fits(k, w, rule, c)) return c;
-      if (this.refused === R_LIMIT) budget++;
-      else other++;
+      this.onlyBudget = this.refused === R_LIMIT && (turn === 0 || this.onlyBudget);
       if (this.o.rejects !== undefined) this.reject(k, rule.candType[c], this.reason(rule), this.refusedHit, wave);
-      if (last) {
-        this.onlyBudget = other === 0;
-        return -1;
-      }
+      if (last) return -1;
       this.live[c] = 0;
     }
   }
@@ -805,7 +739,7 @@ export class Solver {
 
   private fits(k: number, w: number, rule: CompiledRule, c: number): boolean {
     this.ride(w, k, rule, c);
-    const { s, o, places } = this;
+    const { o, places } = this;
     const t = o.table;
     const type = rule.candType[c];
     const parent = places.piece[k];
@@ -846,7 +780,7 @@ export class Solver {
         case PATH_SECTION:
           if (!placed) placeBoxes(t, this.cand, 0, type, this.cP, 0, this.cR, 0);
           placed = true;
-          ok = this.clearOfPaths(type, this.moves(rule), must.code === PATH_RADIUS, must.a, must.halfW, must.halfH);
+          ok = this.clearOfPaths(type, this.moves(rule), must);
           break;
       }
       if (!ok) {
@@ -958,7 +892,7 @@ export class Solver {
     return hit === NO_HIT;
   }
 
-  private clearOfPaths(type: number, moves: boolean, round: boolean, radius: number, halfW: number, halfH: number): boolean {
+  private clearOfPaths(type: number, moves: boolean, must: CompiledMust): boolean {
     const { cand } = this;
     const t = this.o.table;
     const paths = this.o.paths!;
@@ -969,10 +903,8 @@ export class Solver {
         const [run] = this.runs;
         const swept = this.sweep(type);
         swept.seen(this.o.bodies, b, 0, false, run);
-        for (let i = run.from; i < run.to; i++) {
-          if (round ? paths.nearer(swept.rows, i, radius) : paths.insideSection(swept.rows, i, halfW, halfH)) return false;
-        }
-      } else if (round ? paths.nearer(cand, b, radius) : paths.insideSection(cand, b, halfW, halfH)) return false;
+        for (let i = run.from; i < run.to; i++) if (paths.meets(must, swept.rows, i)) return false;
+      } else if (paths.meets(must, cand, b)) return false;
     }
     return true;
   }
@@ -1145,20 +1077,22 @@ export class Solver {
       );
     }
     s.link(p, parent);
-    this.settle(p);
+    this.crowd?.add(p);
+    // Places read from points are tested with smaller boxes than stand there.
+    this.settle(p, this.isSwept && this.o.sockets === undefined ? this.swept : undefined);
     this.grown++;
     if (this.o.grows) this.open(p, places.branch[k]);
     else s.placeCount[p] = 0;
   }
 
   /** Put a piece whose pose is known into the indexes and the budgets. */
-  private settle(p: number): void {
+  private settle(p: number, swept?: Sweeps): void {
     const { s, o } = this;
     const t = o.table;
     const type = s.type[p];
     s.alive[p] = 1;
     s.byId.set(p);
-    this.standing.add(s, p);
+    this.standing.add(s, p, swept);
     if (this.origins !== undefined) {
       const x = s.P[p * 3];
       const y = s.P[p * 3 + 1];
@@ -1176,21 +1110,21 @@ export class Solver {
   /**
    * Undo the last `back` pieces of the branch that ends at place `k`, with
    * everything grown on them, and bar the choice made where the first of them
-   * stood. That place joins the next wave. False when there is nothing left
-   * to undo or a bound is reached, which `converged` reports.
+   * stood. That place joins the next wave. When there is nothing left to
+   * undo or a bound is reached, `converged` says so.
    */
-  private retreat(k: number, back: number): boolean {
+  private retreat(k: number, back: number): void {
     const { s, o, places } = this;
     let top = places.piece[k];
     if (s.place[top] < 0) {
       this.converged = false;
-      return false;
+      return;
     }
     for (let b = 1; b < back && s.place[s.parent[top]] >= 0; b++) top = s.parent[top];
     const branch = places.branch[k];
     if (places.retreats[branch] >= o.maxRetreats || this.retreatsTotal >= o.maxRetreatsTotal) {
       this.converged = false;
-      return false;
+      return;
     }
     places.retreats[branch]++;
     this.retreatsTotal++;
@@ -1198,10 +1132,10 @@ export class Solver {
     const barred = this.bars.get(reopened);
     if (barred === undefined) this.bars.set(reopened, [s.choice[top]]);
     else barred.push(s.choice[top]);
+    this.crowd?.remove(top);
     s.unlink(top);
     this.removeTree(top);
     this.next.push(reopened);
-    return true;
   }
 
   private removeTree(top: number): void {
@@ -1253,235 +1187,4 @@ export class Solver {
 
 const PLACES: number[] = [];
 
-/** The most places one rule may try on one rail or face. */
-const MOST_PLACES = 1 << 20;
-
-/** The whole number of {@link AT_STEP}s nearest to a position, which is what an id hashes. */
-export const placeStep = (at: number): number => Math.floor(at / AT_STEP + 0.5);
-
-/**
- * Where on a rail or a face `at` says to try, into `out`: metres along the
- * socket's +X and +Y, two numbers a place. `size` holds the socket's own at
- * `o`; a rail has no height, so all its places are at 0.
- */
-export function stretchPlaces(out: number[], at: CompiledPlaces, size: ArrayLike<number>, o: number, seed: number, hi: number, lo: number, socket: number): void {
-  out.length = 0;
-  const [width, height] = [size[o], size[o + 1]];
-  if (at.mode === LIST) {
-    for (let i = 0; i < at.list.length; i += 2) if (at.list[i] <= width && at.list[i + 1] <= height) out.push(at.list[i], at.list[i + 1]);
-    return;
-  }
-  if (at.mode === RANDOM) {
-    for (let k = 0; k < at.x; k++) {
-      out.push(hashFloat(placeHash(PURPOSE_AT, seed, hi, lo, socket, k, 0)) * width, hashFloat(placeHash(PURPOSE_AT, seed, hi, lo, socket, k, 1)) * height);
-    }
-    return;
-  }
-  const across = placesAlong(at.mode, at.x, width);
-  const up = placesAlong(at.mode, at.y, height);
-  if (across.n * up.n > MOST_PLACES) {
-    throw new Error(`${at.where} makes ${across.n * up.n} places on a socket ${width} by ${height} m; the most is ${MOST_PLACES}. Set ${at.mode === COUNT ? "a lower count" : "them farther apart"}`);
-  }
-  for (let v = 0; v < up.n; v++) for (let u = 0; u < across.n; u++) out.push(across.first + u * across.step, up.first + v * up.step);
-}
-
-/** How many places fit one way, where the first is and how far apart they are. */
-function placesAlong(mode: CompiledPlaces["mode"], by: number, size: number): { n: number; first: number; step: number } {
-  if (size === 0) return { n: 1, first: 0, step: 0 };
-  if (mode === COUNT) return { n: by, first: size / by / 2, step: size / by };
-  // As many whole steps as fit, centred: a place at both ends of each, or in the middle of it.
-  const whole = Math.floor(size / by + 1e-9);
-  const first = Math.max(0, (size - whole * by) / 2);
-  return mode === CELLS ? { n: whole, first: first + by / 2, step: by } : { n: whole + 1, first, step: by };
-}
-
-/**
- * Pull in the face of box `i` that looks most nearly along (x, y, z) by
- * `depth`. False when nothing of the box is left.
- */
-export function drawBack(boxes: Boxes, i: number, x: number, y: number, z: number, depth: number): boolean {
-  if (depth <= 0) return true;
-  const A = boxes.axes;
-  let face = 0;
-  let most = 0;
-  let sign = 1;
-  for (let k = 0; k < 3; k++) {
-    const d = A[i * 9 + k * 3] * x + A[i * 9 + k * 3 + 1] * y + A[i * 9 + k * 3 + 2] * z;
-    if (Math.abs(d) > most + 1e-9) {
-      most = Math.abs(d);
-      face = k;
-      sign = d > 0 ? 1 : -1;
-    }
-  }
-  const half = boxes.half[i * 3 + face] - depth / 2;
-  if (!(half > 0)) return false;
-  boxes.half[i * 3 + face] = half;
-  for (let a = 0; a < 3; a++) boxes.centre[i * 3 + a] -= sign * (depth / 2) * A[i * 9 + face * 3 + a];
-  return true;
-}
-
-/** Why rail or face `j` of piece `p` has no room at a place for one more, or undefined when it has. */
-export function wideRoom(t: KitTable, s: Pieces, p: number, j: number, at: number, atY: number): "spacing" | "capacity" | undefined {
-  const spacing = t.socketSpacing[j];
-  if (spacing === 0 && t.socketCapacity[j] === 0) return undefined;
-  // Children already in the rig are where f32 columns say, so "that far apart" is but for their rounding.
-  const gap = spacing - 1e-6 - 2.5e-7 * (at + atY);
-  let n = 0;
-  if (j === s.ownSocket[p] && s.parent[p] >= 0) {
-    n++;
-    ownPlace(t, s, p, OWN);
-    if (Math.hypot(OWN[0] - at, OWN[1] - atY) < gap) return "spacing";
-  }
-  for (let c = s.firstChild[p]; c >= 0; c = s.nextSibling[c]) {
-    if (s.parentSocket[c] !== j) continue;
-    n++;
-    const [dx, dy] = [s.at[c] - at, s.atY[c] - atY];
-    if (Math.sqrt(dx * dx + dy * dy) < gap) return "spacing";
-  }
-  return t.socketCapacity[j] > 0 && n >= t.socketCapacity[j] ? "capacity" : undefined;
-}
-
-/** Whether `j` is the point socket piece `p` hangs by. By a rail or a face, which `rigPrune` may leave a piece hanging by, the rest of it stays open. */
-export const joinedBy = (t: KitTable, s: Pieces, p: number, j: number): boolean => j === s.ownSocket[p] && t.socketWide[j] === 0;
-
-const OWN = new Float64Array(2);
-
-/** Where on the rail or the face it hangs by piece `p` is joined: no column says, but its parent's socket stands there. */
-export function ownPlace(t: KitTable, s: Pieces, p: number, out: Float64Array): void {
-  const [q, i, j] = [s.parent[p], s.parentSocket[p], s.ownSocket[p]];
-  out.fill(0);
-  if (q < 0 || i < 0) return;
-  const d = [0, 1, 2].map((a) => s.P[q * 3 + a] - s.P[p * 3 + a] + t.socketAt[i * 3] * s.rows[q * 9 + a] + t.socketAt[i * 3 + 1] * s.rows[q * 9 + 3 + a] + t.socketAt[i * 3 + 2] * s.rows[q * 9 + 6 + a]);
-  for (let b = 0; b < 3; b++) {
-    const own = d[0] * s.rows[p * 9 + b * 3] + d[1] * s.rows[p * 9 + b * 3 + 1] + d[2] * s.rows[p * 9 + b * 3 + 2] - t.socketAt[j * 3 + b];
-    out[0] += own * t.socketRows[j * 9 + b];
-    out[1] += own * t.socketRows[j * 9 + 3 + b];
-  }
-  for (let a = 0; a < 2; a++) out[a] = Math.min(t.socketSize[j * 2 + a], Math.max(0, out[a]));
-}
-
-/** Whether a slot of a point socket already holds a piece. */
-export function slotTaken(s: Pieces, p: number, socket: number, slot: number): boolean {
-  for (let c = s.firstChild[p]; c >= 0; c = s.nextSibling[c]) if (s.parentSocket[c] === socket && s.slot[c] === slot) return true;
-  return false;
-}
-
-/** Metres through piece `p`, from its own join (or its origin, for a root) to a place on it. */
-export function across(t: KitTable, s: Pieces, p: number, socket: number, at: number, atY: number): number {
-  const own = s.ownSocket[p];
-  const wide = own >= 0 && t.socketWide[own] === 1;
-  if (wide) ownPlace(t, s, p, OWN);
-  let sum = 0;
-  for (let a = 0; a < 3; a++) {
-    let d = t.socketAt[socket * 3 + a] + at * t.socketRows[socket * 9 + a] + atY * t.socketRows[socket * 9 + 3 + a] - (own < 0 ? 0 : t.socketAt[own * 3 + a]);
-    if (wide) d -= OWN[0] * t.socketRows[own * 9 + a] + OWN[1] * t.socketRows[own * 9 + 3 + a];
-    sum += d * d;
-  }
-  return Math.sqrt(sum);
-}
-
-/** The points a rule's `chance` and `weight` fields read: one per place, at the open socket. */
-export class SiteGeometry {
-  private readonly geo = new Geometry();
-
-  constructor() {
-    const pts = this.geo.attrs.point;
-    pts.add("P", "f32", 3);
-    pts.add("rot", "f32", 4, [0, 0, 0, 1]);
-    pts.add("seed", "u32", 1);
-    pts.add("depth", "i32", 1);
-    pts.add("along", "f32", 1);
-    pts.add("socketAt", "f32", 2);
-    pts.add("socketSize", "f32", 2);
-  }
-
-  fill(
-    mine: readonly number[],
-    wave: readonly number[],
-    places: Places,
-    s: Pieces,
-    t: KitTable,
-    P: Float64Array,
-    R: Float64Array,
-  ): Geometry {
-    const pts = this.geo.attrs.point;
-    pts.resize(mine.length);
-    const outP = pts.require("P").writable();
-    const rot = pts.require("rot").writable() as Float32Array;
-    const seed = pts.require("seed").writable();
-    const depth = pts.require("depth").writable();
-    const along = pts.require("along").writable();
-    const at = pts.require("socketAt").writable();
-    const size = pts.require("socketSize").writable();
-    for (let m = 0; m < mine.length; m++) {
-      const w = mine[m];
-      const k = wave[w];
-      const p = places.piece[k];
-      for (let a = 0; a < 3; a++) outP[m * 3 + a] = P[w * 3 + a];
-      SITE_R.set(R.subarray(w * 9, w * 9 + 9));
-      storeRotation(SITE_R, 0, rot, m * 4);
-      seed[m] = places.lo[k];
-      depth[m] = s.depth[p] + 1;
-      along[m] = s.along[p] + across(t, s, p, places.socket[k], places.at[k], places.atY[k]);
-      at[m * 2] = places.at[k];
-      at[m * 2 + 1] = places.atY[k];
-      for (let a = 0; a < 2; a++) size[m * 2 + a] = t.socketSize[places.socket[k] * 2 + a];
-    }
-    return this.geo;
-  }
-}
-
-const SITE_R = new Float64Array(9);
-
 const FRAME = new Float64Array(9);
-
-/** The points a region is sampled at: nine per candidate, the corners and the centre of its box, and nine a box for one that moves. */
-export class SampleGeometry {
-  private readonly geo = new Geometry();
-  private P = new Float32Array(9 * 3 * 64);
-  private n = 0;
-  /** Where each item's points begin; the last is where the next would. */
-  readonly first: number[] = [0];
-
-  constructor() {
-    this.geo.attrs.point.add("P", "f32", 3);
-  }
-
-  begin(): void {
-    this.n = 0;
-    this.first.length = 1;
-  }
-
-  /** Begin the next item; what is added goes to it. */
-  next(): void {
-    this.first.push(this.n);
-  }
-
-  /** The corners and the middle of a box in the world. */
-  addBox(boxes: Boxes, i: number): void {
-    if ((this.n + 9) * 3 > this.P.length) this.P = grow(this.P);
-    boxSamples(boxes, i, this.P, this.n);
-    this.n += 9;
-    this.first[this.first.length - 1] = this.n;
-  }
-
-  add(P: Float32Array, R: Float64Array, bounds: Float64Array, b: number): void {
-    if ((this.n + 9) * 3 > this.P.length) this.P = grow(this.P);
-    for (let q = 0; q < 9; q++) {
-      const mid = q === 8;
-      const x = mid ? (bounds[b] + bounds[b + 3]) / 2 : bounds[b + ((q & 1) === 0 ? 0 : 3)];
-      const y = mid ? (bounds[b + 1] + bounds[b + 4]) / 2 : bounds[b + 1 + ((q & 2) === 0 ? 0 : 3)];
-      const z = mid ? (bounds[b + 2] + bounds[b + 5]) / 2 : bounds[b + 2 + ((q & 4) === 0 ? 0 : 3)];
-      for (let a = 0; a < 3; a++) this.P[this.n * 3 + a] = P[a] + x * R[a] + y * R[3 + a] + z * R[6 + a];
-      this.n++;
-    }
-    this.first[this.first.length - 1] = this.n;
-  }
-
-  geometry(): Geometry {
-    const pts = this.geo.attrs.point;
-    pts.resize(this.n);
-    pts.require("P").writable().set(this.P.subarray(0, this.n * 3));
-    return this.geo;
-  }
-}

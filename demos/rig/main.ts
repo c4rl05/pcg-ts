@@ -16,8 +16,8 @@
  * makes the colour from the first and the chase from the second. The graph
  * has no clock and the shader has no idea where anything is.
  */
-import { type Geometry, type Graph, type InstanceBatch, cook, isDeviceResidentInstances } from "pcg-ts";
-import { type InstancedAsset, materialListOf, ownsGeometry, ownsMaterial, toBufferGeometry, toInstancedMeshes } from "pcg-ts/three";
+import { type Geometry, type Graph, type InstanceBatch, cook } from "pcg-ts";
+import { type InstancedAsset, materialListOf, toBufferGeometry, toInstancedMeshes } from "pcg-ts/three";
 import "pcg-ts/rig";
 import {
   ACESFilmicToneMapping,
@@ -43,6 +43,9 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { cameraPose } from "../../shared/cameraPose.js";
+import { batchesOf, geometryOf } from "../../shared/cookOutputs.js";
+import { disposeDrawn } from "../../shared/draw.js";
 import { createFpsMeter } from "../../shared/fps.js";
 import { type GraphPanelHandle, attachGraphPanel } from "../../shared/graph/panel.js";
 import { createOverlay } from "../../shared/overlay.js";
@@ -51,7 +54,7 @@ import { BODY_GLSL, bodies, riding, ridingDepth } from "../../shared/rigBodies.j
 import { attachWordmark } from "../../shared/wordmark.js";
 import { CHANNELS, OUTPUTS, PASSES, type RigOptions, buildRigGraph, flightPath } from "./graph.js";
 import { Moving, hanging } from "./moving.js";
-import { beamGeometry, lensGeometry, pieceGeometries, screenGeometry } from "./pieces.js";
+import { BEAM_FRAGMENT, LENS_FRAGMENT, beamGeometry, lensGeometry, pieceGeometries, screenGeometry } from "./pieces.js";
 
 const query = new URLSearchParams(location.search);
 
@@ -165,7 +168,7 @@ const lensMaterial = new ShaderMaterial({
       vColour = mix(lampColour(), vec3(1.0), 0.45) * (0.35 + 1.4 * lampLevel());
       gl_Position = projectionMatrix * modelViewMatrix * bodyMatrix() * instanceMatrix * vec4(position, 1.0);
     }`,
-  fragmentShader: `in vec3 vColour; layout(location = 0) out vec4 frag; void main() { frag = vec4(min(vColour, 1.0), 1.0); }`,
+  fragmentShader: LENS_FRAGMENT,
 });
 
 const beamMaterial = new ShaderMaterial({
@@ -192,17 +195,7 @@ const beamMaterial = new ShaderMaterial({
       vView = mv.xyz;
       gl_Position = projectionMatrix * mv;
     }`,
-  fragmentShader: `
-    in vec3 vColour;
-    in float vAlong;
-    in vec3 vNormalView;
-    in vec3 vView;
-    layout(location = 0) out vec4 frag;
-    void main() {
-      float facing = abs(dot(normalize(vNormalView), normalize(vView)));
-      float fade = pow(1.0 - vAlong, 2.2) * smoothstep(0.3, 2.5, -vView.z);
-      frag = vec4(vColour * facing * facing * fade * 0.2, 1.0);
-    }`,
+  fragmentShader: BEAM_FRAGMENT,
 });
 
 // The screen: coloured bars that turn round its four faces, broken into pixels.
@@ -251,12 +244,8 @@ let wires: Mesh | undefined;
 let moving: Moving | undefined;
 
 function clearRig(): void {
-  for (const mesh of meshes) {
-    scene.remove(mesh);
-    mesh.dispose();
-    if (ownsMaterial(mesh)) for (const m of materialListOf(mesh.material)) m.dispose();
-    if (ownsGeometry(mesh)) mesh.geometry.dispose();
-  }
+  scene.remove(...meshes);
+  disposeDrawn(meshes);
   if (wires !== undefined) {
     scene.remove(wires);
     wires.geometry.dispose();
@@ -309,18 +298,6 @@ function draw(batches: readonly InstanceBatch[], wireTubes: Geometry, rig: Geome
   scene.add(...meshes);
 }
 
-function batchesOf(graphOut: Awaited<ReturnType<typeof cook>>): readonly InstanceBatch[] {
-  for (const item of graphOut.outputs[OUTPUTS.instances] ?? []) {
-    if (item.kind === "instances" && !isDeviceResidentInstances(item)) return item.batches;
-  }
-  throw new Error("rig: the graph produced no instances");
-}
-
-function geometryOf(graphOut: Awaited<ReturnType<typeof cook>>, name: string): Geometry {
-  for (const item of graphOut.outputs[name] ?? []) if (item.kind === "geometry") return item.geo;
-  throw new Error(`rig: the graph produced no "${name}"`);
-}
-
 const overlay = createOverlay({
   title: "Rig",
   info:
@@ -331,10 +308,10 @@ const overlay = createOverlay({
 });
 
 /** `?cam=x,y,z,tx,ty,tz`: where to look from, and at what. */
-const pose = query.get("cam")?.split(",").map(Number);
-if (pose?.length === 6 && pose.every(Number.isFinite)) {
-  camera.position.set(pose[0]!, pose[1]!, pose[2]!);
-  controls.target.set(pose[3]!, pose[4]!, pose[5]!);
+const pose = cameraPose(query);
+if (pose !== undefined) {
+  camera.position.set(pose[0], pose[1], pose[2]);
+  controls.target.set(pose[3], pose[4], pose[5]);
 }
 
 let graphPanel: GraphPanelHandle | undefined;
@@ -348,9 +325,10 @@ const recook = makeRecooker(async () => {
   if (graph === undefined || builtFor !== key) graph = buildRigGraph(options);
   builtFor = key;
   const times = new Map<string, number>();
-  const out = await cook(graph, { onNodeDone: (n) => times.set(n.id, n.elapsedMs) });
-  const batches = batchesOf(out);
-  draw(batches, geometryOf(out, OUTPUTS.wires), geometryOf(out, OUTPUTS.rig), geometryOf(out, OUTPUTS.bodies));
+  const { outputs } = await cook(graph, { onNodeDone: (n) => times.set(n.id, n.elapsedMs) });
+  const batches = batchesOf(outputs, OUTPUTS.instances, "rig");
+  const geometry = (name: string): Geometry => geometryOf(outputs, name, "rig");
+  draw(batches, geometry(OUTPUTS.wires), geometry(OUTPUTS.rig), geometry(OUTPUTS.bodies));
   drawPath();
   const count = (id: string): number => batches.filter((b) => b.assetId === id).reduce((n, b) => n + b.count, 0);
   const lamps = count("head");

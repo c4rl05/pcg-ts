@@ -13,17 +13,16 @@
  * no piece at one face can reach what stands at the next.
  */
 import { Geometry } from "../data/index.js";
-import { type Field, isField } from "../fields/index.js";
+import type { Field } from "../fields/index.js";
 import { OVERLAP, boxesMeet } from "../nodes/boxTable.js";
-import { resolveOn } from "../nodes/util.js";
 import { hashFloat, hashString } from "../random/hash.js";
 import { type Box3, pieceReachesOut } from "./block.js";
-import { Boxes, extent, placeBoxes } from "./boxes.js";
+import { Boxes, drawBack, extent, placeBoxes } from "./boxes.js";
 import { CLEARANCE, FIXED, type KitTable, SOLID } from "./kitTable.js";
 import type { AvoidPaths } from "./paths.js";
 import { mulRows, sinCosDeg, storeRotation } from "./pose.js";
-import { type CompiledMust, type CompiledPlaces, INSIDE, OUTSIDE, PATH_RADIUS, PATH_SECTION, RANDOM, Reader, type RigMust, type RigOption, type RigPlaces, type RuleNumber, UPRIGHT } from "./rules.js";
-import { ID_HI, ID_LO, PURPOSE_CHANCE, SampleGeometry, UPRIGHT_EPS, drawBack, hash4, placeHash, placeStep, stretchPlaces } from "./solver.js";
+import { type CompiledMust, type CompiledPlaces, INSIDE, OUTSIDE, PATH_RADIUS, PATH_SECTION, RANDOM, Reader, type RigMust, type RigOption, type RigPlaces, type RuleNumber, UPRIGHT, readsFields, resolveNumber } from "./rules.js";
+import { PURPOSE_CHANCE, SampleGeometry, UPRIGHT_EPS, hash4, placeHash, placeId, placeStep, stretchPlaces } from "./places.js";
 
 /** One kind of crossing. */
 export type RigPortRule = {
@@ -223,7 +222,6 @@ export interface Port {
   /** The pose of this block's own piece, as it is stored. */
   readonly at: Float32Array;
   readonly quat: Float32Array;
-  readonly rows: Float64Array;
 }
 
 /** A box of a piece across the border that reaches into this block, as the kit has it, in the world. */
@@ -350,28 +348,28 @@ class Face {
         const y = PLACES[i + 1] + (free ? lo[1] : 0);
         if (x < lo[0] - EPS || x > hi[0] + EPS || y < lo[1] - EPS || y > hi[1] + EPS) continue;
         const [a, b] = [placeStep(x), placeStep(y)];
-        const one = placeHash(ID_HI, seed, faceHi, faceLo, a, b, 0);
-        const two = placeHash(ID_LO, seed, faceHi, faceLo, a, b, 0);
-        spots.push({ x, y, hi: one, lo: one === 0 && two === 0 ? 1 : two, P: [0, 1, 2].map((k) => Math.fround(corner[k] + x * right[k] + y * up[k])) });
+        spots.push({ x, y, ...placeId(seed, faceHi, faceLo, a, b, 0), P: [0, 1, 2].map((k) => Math.fround(corner[k] + x * right[k] + y * up[k])) });
       }
       if (spots.length > 0) this.roomy[r] = 1;
       spots.sort((a, b) => a.hi - b.hi || a.lo - b.lo);
       const read = this.fields(rule, spots, frame, size);
-      const most = rule.least + Math.floor(hashFloat(hash4(PURPOSE_MOST, faceHi, faceLo, r)) * (rule.most - rule.least + 1));
+      const most = rule.most === Infinity ? Infinity : rule.least + Math.floor(hashFloat(hash4(PURPOSE_MOST, faceHi, faceLo, r)) * (rule.most - rule.least + 1));
       let made = 0;
-      spots.forEach((spot, i) => {
+      for (let i = 0; i < spots.length && made < most; i++) {
+        const spot = spots[i];
         // One place holds one port, whichever rules or lists name it.
         const id = `${spot.hi},${spot.lo}`;
-        if (ids.has(id)) return;
-        if (made >= (rule.most === Infinity ? Infinity : most)) return;
+        if (ids.has(id)) continue;
         const chance = read.chance[i];
-        if (chance < 1 && !(hashFloat(hash4(PURPOSE_CHANCE, spot.hi, spot.lo, r)) < chance)) return;
-        for (let c = 0; c < centres.length; c += 4) {
+        if (chance < 1 && !(hashFloat(hash4(PURPOSE_CHANCE, spot.hi, spot.lo, r)) < chance)) continue;
+        let near = false;
+        for (let c = 0; c < centres.length && !near; c += 4) {
           const d = [0, 1, 2].map((k) => centres[c + k] - spot.P[k]);
-          if (Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < Math.max(rule.spacing, centres[c + 3]) - EPS) return;
+          near = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < Math.max(rule.spacing, centres[c + 3]) - EPS;
         }
+        if (near) continue;
         const c = this.choose(rule, r, spot, read.weights.map((w) => w[i]), frame);
-        if (c < 0) return;
+        if (c < 0) continue;
         made++;
         ids.add(id);
         centres.push(...spot.P, rule.spacing);
@@ -383,14 +381,14 @@ class Face {
         for (let b = 0; b < boxes; b++) this.own.copy(cand, mine * boxes + b, this.own.push());
         this.out.ports.push({
           hi: spot.hi, lo: spot.lo, P: spot.P as unknown as Port["P"], frame, axis, side, rule: r, type, socket: rule.candSocket[c],
-          at: pose.P.slice(), quat: pose.quat.slice(), rows: pose.rows.slice(),
+          at: pose.P.slice(), quat: pose.quat.slice(),
         });
         for (let b = 0; b < boxes; b++) {
           const h = extent(cand.axes, cand.half, theirs * boxes + b, axis);
           const at = cand.centre[(theirs * boxes + b) * 3 + axis];
           if (side === 1 ? at - h < corner[axis] : at + h > corner[axis]) this.intrude(poses[theirs], t.boxStart[type] + b);
         }
-      });
+      }
     });
   }
 
@@ -410,8 +408,7 @@ class Face {
   private fields(rule: CompiledPortRule, spots: readonly Spot[], frame: Float64Array, size: readonly number[]): { chance: ArrayLike<number>; weights: ArrayLike<number>[] } {
     const { node, seed } = this.o;
     const n = spots.length;
-    const filled = n > 0 && (isField(rule.chance) || rule.weights.some((w) => isField(w)));
-    if (filled) {
+    if (n > 0 && readsFields(rule)) {
       const pts = this.sites.attrs.point;
       pts.resize(n);
       const rows = frame.slice();
@@ -428,9 +425,7 @@ class Face {
     }
     const read = (v: number | Field, where: string): ArrayLike<number> => {
       if (typeof v === "number" || n === 0) return new Float64Array(n).fill(typeof v === "number" ? v : 0);
-      const col = resolveOn(this.sites, "point", v, seed, node, where);
-      if (col.tupleSize !== 1) throw new Error(`${node}: ${where} resolved to ${col.tupleSize} numbers per port; it must be one, which \`component\` picks out of several`);
-      return col.data;
+      return resolveNumber(this.sites, v, seed, node, where, "port");
     };
     return { chance: read(rule.chance, `${rule.where}.chance`), weights: rule.weights.map((w, i) => read(w, `${rule.where}.place[${i}].weight`)) };
   }
@@ -482,13 +477,12 @@ class Face {
         samples.next();
         for (const { P, rows } of poses) samples.add(P, rows, t.bounds, type * 6);
         const geo = samples.geometry();
-        const col = typeof m.region === "number" ? undefined : resolveOn(geo, "point", m.region, seed, node, `${m.where}.region`);
-        if (col !== undefined && col.tupleSize !== 1) throw new Error(`${node}: ${m.where}.region resolved to ${col.tupleSize} numbers per point; it must be one`);
-        for (let i = 0; i < geo.pointCount; i++) if ((col === undefined ? (m.region as number) : col.data[i]) > 0 !== (m.code === INSIDE)) return false;
+        const col = typeof m.region === "number" ? undefined : resolveNumber(geo, m.region, seed, node, `${m.where}.region`, "point");
+        for (let i = 0; i < geo.pointCount; i++) if ((col === undefined ? (m.region as number) : col[i]) > 0 !== (m.code === INSIDE)) return false;
       } else {
         for (let b = 0; b < n; b++) {
           if (cand.kind[b] !== SOLID) continue;
-          if (m.code === PATH_RADIUS ? paths!.nearer(cand, b, m.a) : paths!.insideSection(cand, b, m.halfW, m.halfH)) return false;
+          if (paths!.meets(m, cand, b)) return false;
         }
       }
     }
@@ -507,9 +501,9 @@ interface Spot {
 const PLACES: number[] = [];
 
 /**
- * Which of the pieces placed by hand may stay: those that stand wholly in the
- * block and keep out of the pieces at its ports, on either side. `boxes` holds
- * the ports' own; one row past `count` is used as scratch for each piece.
+ * Whether a piece placed by hand may stay: it stands wholly in the block and
+ * keeps out of the pieces at its ports, on either side. `boxes` holds the
+ * ports' own; its own go into `scratch`.
  */
 export function standsInBlock(t: KitTable, block: Box3, type: number, P: Float32Array, p: number, rows: Float64Array, boxes: Boxes, intrusions: Boxes, scratch: Boxes): boolean {
   const n = t.boxStart[type + 1] - t.boxStart[type];

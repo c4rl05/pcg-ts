@@ -25,7 +25,6 @@ import {
   AdditiveBlending,
   BoxGeometry,
   Color,
-  CylinderGeometry,
   DirectionalLight,
   DoubleSide,
   EdgesGeometry,
@@ -49,11 +48,13 @@ import {
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { cameraPose } from "../../shared/cameraPose.js";
+import { geometryOf } from "../../shared/cookOutputs.js";
 import { createFpsMeter } from "../../shared/fps.js";
 import { type GraphPanelHandle, attachGraphPanel } from "../../shared/graph/panel.js";
 import { createOverlay } from "../../shared/overlay.js";
 import { attachWordmark } from "../../shared/wordmark.js";
-import { beamGeometry, lensGeometry } from "../rig/pieces.js";
+import { BEAM_FRAGMENT, LENS_FRAGMENT, beamGeometry, cableGeometry, lensGeometry } from "../rig/pieces.js";
 import { connections } from "./connect.js";
 import { OUTPUTS, type TrussOptions, blockLevel, buildBlockGraph, laneAt } from "./graph.js";
 import { BLOCK } from "./kit.js";
@@ -170,7 +171,7 @@ const lensMaterial = (): ShaderMaterial => new ShaderMaterial({
       vColour = mix(lampColour(p), vec3(1.0), 0.45) * (0.35 * smoothstep(0.0, 1.5, uNow - poolBirth()) + 1.4 * lampLevel(p)) * clearAir(mv);
       gl_Position = projectionMatrix * mv;
     }`,
-  fragmentShader: `in vec3 vColour; layout(location = 0) out vec4 frag; void main() { frag = vec4(min(vColour, 1.0), 1.0); }`,
+  fragmentShader: LENS_FRAGMENT,
 });
 
 const beamMaterial = (): ShaderMaterial => new ShaderMaterial({
@@ -195,24 +196,14 @@ const beamMaterial = (): ShaderMaterial => new ShaderMaterial({
       vView = mv.xyz;
       gl_Position = projectionMatrix * mv;
     }`,
-  fragmentShader: `
-    in vec3 vColour;
-    in float vAlong;
-    in vec3 vNormalView;
-    in vec3 vView;
-    layout(location = 0) out vec4 frag;
-    void main() {
-      float facing = abs(dot(normalize(vNormalView), normalize(vView)));
-      float fade = pow(1.0 - vAlong, 2.2) * smoothstep(0.3, 2.5, -vView.z);
-      frag = vec4(vColour * facing * facing * fade * 0.2, 1.0);
-    }`,
+  fragmentShader: BEAM_FRAGMENT,
 });
 
 const shapes = drawings();
 const lensShape = lensGeometry();
 const beamShape = beamGeometry();
-/** A cable before it hangs: along X from 0 to 1, a circle of radius 1 round it. */
-const cableShape = new CylinderGeometry(1, 1, 1, 5, 20, true).translate(0, 0.5, 0).rotateZ(-Math.PI / 2);
+/** Coarser than the rig demo's. */
+const cableShape = cableGeometry(5, 20);
 
 /** What one stream draws with: a mesh for each piece, two more for its lamps, and one for the cables. */
 interface Drawn {
@@ -271,11 +262,6 @@ interface Block {
   readonly through: number;
 }
 
-function geometryOf(outputs: CellOutputs, name: string): Geometry {
-  for (const item of outputs[name] ?? []) if (item.kind === "geometry") return item.geo;
-  throw new Error(`trusses: a block came back with no "${name}"`);
-}
-
 /** The cube of a block and a mark at each of its ports, a little inside, so that both blocks' marks show at a shared one. */
 function marksOf(coord: CellCoord, rig: Geometry, joined: ReturnType<typeof connections>, free: { dispose(): void }[]): Group {
   const marks = new Group();
@@ -304,8 +290,8 @@ function marksOf(coord: CellCoord, rig: Geometry, joined: ReturnType<typeof conn
 }
 
 function makeBlock(coord: CellCoord, outputs: CellOutputs, pools: PooledInstances): Block {
-  const rig = geometryOf(outputs, OUTPUTS.rig);
-  const swinging = new Swinging(geometryOf(outputs, OUTPUTS.bodies), rig);
+  const rig = geometryOf(outputs, OUTPUTS.rig, "trusses");
+  const swinging = new Swinging(geometryOf(outputs, OUTPUTS.bodies, "trusses"), rig);
   const origin = [coord[0]! * BLOCK, coord[1]! * BLOCK, coord[2]! * BLOCK] as const;
   const cell = pools.add(rig, { motion: swinging.motion, origin, birth: performance.now() / 1000 });
   let lamps = 0;
@@ -587,11 +573,11 @@ function aim(): void {
 aim();
 controls.enabled = !state.fly;
 /** `?cam=x,y,z,tx,ty,tz` with `?orbit`: where to look from and at what, measured from the camera's place on its way. */
-const pose = query.get("cam")?.split(",").map(Number);
-if (pose?.length === 6 && pose.every(Number.isFinite)) {
+const pose = cameraPose(query);
+if (pose !== undefined) {
   const o = camera.position.clone();
-  camera.position.set(o.x + pose[0]!, o.y + pose[1]!, o.z + pose[2]!);
-  controls.target.set(o.x + pose[3]!, o.y + pose[4]!, o.z + pose[5]!);
+  camera.position.set(o.x + pose[0], o.y + pose[1], o.z + pose[2]);
+  controls.target.set(o.x + pose[3], o.y + pose[4], o.z + pose[5]);
 }
 
 const tickFps = createFpsMeter(statFps);

@@ -8,12 +8,13 @@
  * an index, so points may be dropped, reordered and merged in between. Where a
  * point stands is told by those and not read back from its P.
  */
-import { type Geometry, createPointCloud } from "../data/index.js";
+import { Geometry, createPointCloud } from "../data/index.js";
 import { copyElements } from "../nodes/util.js";
-import { type ReadRig, column } from "./columns.js";
+import type { ReadRig } from "./columns.js";
+import { column } from "./inputs.js";
+import { Crowd, ID_LO, across, joinedBy, placeHash, placeStep, slotTaken, stretchPlaces, wideRoom } from "./places.js";
 import { mulRows, storeRotation } from "./pose.js";
 import type { CompiledPlaces, CompiledSelector } from "./rules.js";
-import { across, joinedBy, placeHash, ID_LO, placeStep, slotTaken, stretchPlaces, wideRoom } from "./solver.js";
 
 /** Places to begin from, and the points they were read from. */
 export interface ListedSockets {
@@ -48,6 +49,8 @@ export function writeSockets(rig: ReadRig, src: Geometry, pick: CompiledSelector
   const found: number[] = [];
   const stops: number[] = [];
   const spots = new Set<string>();
+  let known: Crowd | undefined;
+  const crowd = (): Crowd => (known ??= new Crowd(t, s));
   for (let p = 0; p < s.count; p++) {
     if (pick.passes !== undefined && !pick.passes.includes(rig.pass(p))) continue;
     for (let j = t.socketStart[s.type[p]]; j < t.socketStart[s.type[p] + 1]; j++) {
@@ -61,7 +64,7 @@ export function writeSockets(rig: ReadRig, src: Geometry, pick: CompiledSelector
       for (let i = 0; i < stops.length; i += 2) {
         // A list may name one place twice.
         const spot = `${placeStep(stops[i])} ${placeStep(stops[i + 1])}`;
-        if (spots.has(spot) || wideRoom(t, s, p, j, stops[i], stops[i + 1]) !== undefined) continue;
+        if (spots.has(spot) || wideRoom(t, s, crowd, p, j, stops[i], stops[i + 1]) !== undefined) continue;
         spots.add(spot);
         found.push(p, j, 0, stops[i], stops[i + 1]);
       }
@@ -158,9 +161,8 @@ const SLACK = 1e-3;
 
 /** `sites`, the points a rule's fields read, with every further column of the listed sockets they began from. */
 export function withSocketColumns(sites: Geometry, listed: ListedSockets, rows: ArrayLike<number>): Geometry {
-  const out = createPointCloud(0);
+  const out = new Geometry();
   const pts = out.attrs.point;
-  for (const name of [...pts.names()]) pts.remove(name);
   const own = sites.attrs.point;
   copyElements(listed.points.attrs.point, pts, rows, rows.length);
   for (const name of own.names()) if (pts.has(name)) pts.remove(name);

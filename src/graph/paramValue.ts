@@ -3,21 +3,39 @@
  * nested lists and objects, so a one-level copy would share the caller's,
  * and a one-level compare would call two equal ones different.
  */
+import type { DataItem } from "./data.js";
 import type { ParamValue } from "./params.js";
 
-/** A detached copy: nothing in it is shared with the original. */
+export function isDataItemValue(v: object): v is DataItem {
+  const it = v as { kind?: unknown; rev?: unknown };
+  return (
+    (it.kind === "geometry" || it.kind === "value" || it.kind === "instances") &&
+    typeof it.rev === "number"
+  );
+}
+
+/**
+ * Whether an object is one JSON could have written. An instance, such as a
+ * live Field, is passed on by reference and equals only itself: a copy of its
+ * own properties would be a different thing with the same names on it.
+ */
+const isPlain = (v: unknown): v is Record<string, unknown> => {
+  if (typeof v !== "object" || v === null) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+
+/** A detached copy: nothing in it is shared with the original but live data items, which are known by which object they are. */
 export function copyParamValue(v: ParamValue): ParamValue {
   if (Array.isArray(v)) return v.map((e) => copyParamValue(e as ParamValue)) as ParamValue;
-  if (typeof v === "object" && v !== null) {
-    return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, copyParamValue(e as ParamValue)])) as ParamValue;
-  }
+  if (isPlain(v) && !isDataItemValue(v)) return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, copyParamValue(e as ParamValue)])) as ParamValue;
   return v;
 }
 
-/** A detached copy frozen all the way down. */
+/** The same copy, frozen all the way down to those items. */
 export function frozenParamValue(v: ParamValue): ParamValue {
   if (Array.isArray(v)) return Object.freeze(v.map((e) => frozenParamValue(e as ParamValue))) as ParamValue;
-  if (typeof v === "object" && v !== null) {
+  if (isPlain(v) && !isDataItemValue(v)) {
     return Object.freeze(Object.fromEntries(Object.entries(v).map(([k, e]) => [k, frozenParamValue(e as ParamValue)]))) as ParamValue;
   }
   return v;
@@ -30,13 +48,11 @@ export function sameParamValue(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameParamValue(v, b[i]));
   }
-  const plain = (o: object): boolean => Object.getPrototypeOf(o) === Object.prototype || Object.getPrototypeOf(o) === null;
-  // A live Field is an instance: the same one or a different one.
-  if (!plain(a) || !plain(b)) return false;
+  if (!isPlain(a) || !isPlain(b)) return false;
   const keys = Object.keys(a);
   return (
     keys.length === Object.keys(b).length &&
-    keys.every((k) => Object.hasOwn(b, k) && sameParamValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+    keys.every((k) => Object.hasOwn(b, k) && sameParamValue(a[k], b[k]))
   );
 }
 
@@ -47,10 +63,29 @@ export function sameParamValue(a: unknown, b: unknown): boolean {
  * full of -0, and refusing it over a sign nobody wrote would help no one.
  */
 export function withoutNegativeZero(v: unknown): unknown {
+  if (isSettled(v)) return v;
   if (v === 0) return 0;
   if (Array.isArray(v)) return v.map(withoutNegativeZero);
-  if (typeof v === "object" && v !== null && Object.getPrototypeOf(v) === Object.prototype) {
-    return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, withoutNegativeZero(e)]));
-  }
+  if (isPlain(v)) return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, withoutNegativeZero(e)]));
   return v;
+}
+
+/** The json values a graph holds as its own: detached, frozen, every -0 as 0, each with its hash once one was asked for. */
+const settled = new WeakMap<object, { hash?: string }>();
+
+export const isSettled = (v: unknown): v is object => typeof v === "object" && v !== null && settled.has(v);
+
+/** A json param's value as a graph keeps it: nobody can change it, so what is worked out from it holds for as long as it does. */
+export function settledJson(v: unknown): unknown {
+  if ((!Array.isArray(v) && !isPlain(v)) || settled.has(v)) return v;
+  const own = frozenParamValue(withoutNegativeZero(v) as ParamValue) as object;
+  settled.set(own, {});
+  return own;
+}
+
+/** `make(v)`, worked out once for a value a graph holds as its own. */
+export function settledHash(v: object, make: () => string): string {
+  const entry = settled.get(v);
+  if (entry === undefined) return make();
+  return (entry.hash ??= make());
 }

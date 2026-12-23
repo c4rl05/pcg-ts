@@ -5,8 +5,10 @@
  */
 import type { Geometry } from "../data/index.js";
 import { OVERLAP, type OrientedBoxes, boxesMeet } from "../nodes/boxTable.js";
-import { requireVec3Position } from "./columns.js";
 import { BoxIndex } from "./boxIndex.js";
+import { extent } from "./boxes.js";
+import { requireVec3Position } from "./inputs.js";
+import { type CompiledMust, PATH_RADIUS } from "./rules.js";
 
 export class AvoidPaths {
   private readonly index = new BoxIndex();
@@ -58,21 +60,24 @@ export class AvoidPaths {
     return this.a.length / 3;
   }
 
-  /** Whether a segment thickened by `r`, given as two points of an array, comes nearer than `radius`, or enters the section. */
-  meetsSegment(points: Float64Array, o: number, r: number, round: boolean, radius: number, halfW: number, halfH: number): boolean {
+  /** Whether box `i` comes nearer than a rule's radius, or enters its section. */
+  meets(must: CompiledMust, boxes: OrientedBoxes, i: number): boolean {
+    return must.code === PATH_RADIUS ? this.nearer(boxes, i, must.a) : this.insideSection(boxes, i, must.halfW, must.halfH);
+  }
+
+  /** The same of a segment thickened by `r`, given as two points of an array. */
+  meetsSegment(must: CompiledMust, points: Float64Array, o: number, r: number): boolean {
     const { rod } = this;
+    const round = must.code === PATH_RADIUS;
     // As a line for the round test, whose radius then takes the thickness up exactly; as a box for the section.
     rodBox(points, o, round ? 0 : r, rod, 0);
-    return round ? this.nearer(rod, 0, radius, r) : this.insideSection(rod, 0, halfW, halfH);
+    return round ? this.nearer(rod, 0, must.a, r) : this.insideSection(rod, 0, must.halfW, must.halfH);
   }
 
   /** The segments that may come within `reach`, and `r` more, of box `i`. */
   private near(boxes: OrientedBoxes, i: number, r: number): void {
     const { centre, half, axes } = boxes;
-    const e = [0, 1, 2].map((k) => {
-      const h = Math.abs(axes[i * 9 + k]) * half[i * 3] + Math.abs(axes[i * 9 + 3 + k]) * half[i * 3 + 1] + Math.abs(axes[i * 9 + 6 + k]) * half[i * 3 + 2];
-      return Math.max(0, h) + this.reach + r;
-    });
+    const e = [0, 1, 2].map((k) => extent(axes, half, i, k) + this.reach + r);
     const [x, y, z] = [centre[i * 3], centre[i * 3 + 1], centre[i * 3 + 2]];
     this.index.query(x - e[0], y - e[1], z - e[2], x + e[0], y + e[1], z + e[2], this.hits);
   }
@@ -92,49 +97,29 @@ export class AvoidPaths {
    */
   insideSection(boxes: OrientedBoxes, i: number, halfW: number, halfH: number): boolean {
     this.near(boxes, i, 0);
-    const { centre, axes, half } = this.section;
     for (const s of this.hits) {
-      const o = s * 3;
-      let dx = this.b[o] - this.a[o];
-      let dy = this.b[o + 1] - this.a[o + 1];
-      let dz = this.b[o + 2] - this.a[o + 2];
-      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (len > 0) {
-        dx /= len;
-        dy /= len;
-        dz /= len;
-      } else dz = 1;
-      // Side = up x along, or world +X for a path going straight up.
-      let sx = dz;
-      let sz = -dx;
-      const flat = Math.sqrt(sx * sx + sz * sz);
-      if (flat > 1e-6) {
-        sx /= flat;
-        sz /= flat;
-      } else {
-        sx = 1;
-        sz = 0;
-      }
-      axes.set([sx, 0, sz, dy * sz, dz * sx - dx * sz, -dy * sx, dx, dy, dz]);
-      half.set([halfW, halfH, len / 2 + halfW]);
-      for (let k = 0; k < 3; k++) centre[k] = (this.a[o + k] + this.b[o + k]) / 2;
+      segmentBox(this.a, s * 3, this.b, s * 3, halfW, halfH, this.section, 0);
       if (boxesMeet(OVERLAP, boxes, boxes.half, i, this.section, 0)) return true;
     }
     return false;
   }
 }
 
-/** Write the box round a segment thickened by `r`, given as two points of an array, as row `i` of `out`: its long axis is +Z. */
-export function rodBox(points: ArrayLike<number>, o: number, r: number, out: OrientedBoxes, i: number): void {
-  let dx = points[o + 3] - points[o];
-  let dy = points[o + 4] - points[o + 1];
-  let dz = points[o + 5] - points[o + 2];
+/**
+ * Write the box round the segment from `a` to `b`, `w` to each side, `h` above
+ * and below and `w` past both ends, as row `i` of `out`: its long axis is +Z.
+ */
+function segmentBox(a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: number, w: number, h: number, out: OrientedBoxes, i: number): void {
+  let dx = b[bo] - a[ao];
+  let dy = b[bo + 1] - a[ao + 1];
+  let dz = b[bo + 2] - a[ao + 2];
   const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
   if (len > 0) {
     dx /= len;
     dy /= len;
     dz /= len;
   } else dz = 1;
+  // Side = up x along, or world +X for one going straight up.
   let sx = dz;
   let sz = -dx;
   const flat = Math.sqrt(sx * sx + sz * sz);
@@ -146,9 +131,14 @@ export function rodBox(points: ArrayLike<number>, o: number, r: number, out: Ori
     sz = 0;
   }
   out.axes.set([sx, 0, sz, dy * sz, dz * sx - dx * sz, -dy * sx, dx, dy, dz], i * 9);
-  out.half.set([r, r, len / 2 + r], i * 3);
-  for (let k = 0; k < 3; k++) out.centre[i * 3 + k] = (points[o + k] + points[o + 3 + k]) / 2;
+  out.half.set([w, h, len / 2 + w], i * 3);
+  for (let k = 0; k < 3; k++) out.centre[i * 3 + k] = (a[ao + k] + b[bo + k]) / 2;
   out.aligned[i] = 0;
+}
+
+/** Write the box round a segment thickened by `r`, given as two points of an array, as row `i` of `out`. */
+export function rodBox(points: ArrayLike<number>, o: number, r: number, out: OrientedBoxes, i: number): void {
+  segmentBox(points, o, points, o + 3, r, r, out, i);
 }
 
 const T = new Float64Array(8);

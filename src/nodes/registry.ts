@@ -71,6 +71,8 @@ export interface NodeSpec<P, I extends string = string, O extends string = strin
    * {@link NodeDef.selfMetered} and {@link NodeTypeInfo.selfMetered}.
    */
   readonly selfMetered?: boolean;
+  /** Cell-box declaration, copied onto the def and not published in the catalog; see {@link NodeDef.cellBox}. */
+  readonly cellBox?: NodeDef["cellBox"];
   /**
    * Params this type HAD and no longer has, each with why and what to
    * write instead. A graph file that still sets one is refused on load
@@ -261,6 +263,7 @@ export function standardNode<P, I extends string = string, O extends string = st
     ...(spec.gpu !== undefined ? { gpu: spec.gpu } : {}),
     ...(spec.resident !== undefined ? { resident: spec.resident } : {}),
     ...(spec.selfMetered !== undefined ? { selfMetered: spec.selfMetered } : {}),
+    ...(spec.cellBox !== undefined ? { cellBox: spec.cellBox } : {}),
   };
   const params: Record<string, ParamSchema> = {};
   for (const [name, schema] of Object.entries<ParamSchema>(spec.params)) {

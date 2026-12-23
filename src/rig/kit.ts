@@ -138,7 +138,7 @@ function kitError(name: string, message: string): Error {
   return new Error(`rig kit "${name}": ${message}`);
 }
 
-function isObject(v: unknown): v is Record<string, unknown> {
+export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 

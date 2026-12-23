@@ -3,19 +3,21 @@
  * its cell, because the cell's box reaches it from a `rigPorts` over
  * `volumes` edges and through nothing but rig nodes.
  *
- * The defs here are stand-ins with the rig nodes' type names and pins. The
- * walk reads types and edges only, so nothing has to cook.
+ * The defs here are stand-ins with the rig nodes' type names, pins and
+ * `cellBox` declarations. The walk reads those and the edges only, so
+ * nothing has to cook.
  */
 import { describe, expect, it } from "vitest";
-import { Graph, defineNode, subgraphNode, type NodeHandle } from "../graph/index.js";
+import { Graph, defineNode, subgraphNode, type NodeDef, type NodeHandle } from "../graph/index.js";
 import { applyRulesNode } from "../nodes/applyRules.js";
 import { forEachNode } from "../nodes/forEach.js";
 import { repeatUntilNode } from "../nodes/repeatUntil.js";
+import { rigAttach, rigGrow, rigLink, rigPorts, rigPrune, rigReserve } from "../rig/index.js";
 import { EXEMPLAR_LIMIT, neighborReach } from "./reach.js";
 import type { LevelDef } from "./types.js";
 import { World } from "./world.js";
 
-const rigNode = (type: string) =>
+const rigNode = (type: string, cellBox?: NodeDef["cellBox"]) =>
   defineNode<Record<string, unknown>>({
     type,
     inputs: [
@@ -28,15 +30,19 @@ const rigNode = (type: string) =>
     ],
     defaultParams: {},
     execute: () => ({ rig: [], volumes: [] }),
+    ...(cellBox === undefined ? {} : { cellBox }),
   });
 
-const ports = rigNode("rigPorts");
-const grow = rigNode("rigGrow");
-const attach = rigNode("rigAttach");
-const link = rigNode("rigLink");
-const reserve = rigNode("rigReserve");
-const pruned = rigNode("rigPrune");
-/** An ordinary node, given pins called `volumes` so that only its type can tell. */
+/** A stand-in declaring what the shipped node declares. */
+const standIn = (def: { readonly type: string; readonly cellBox?: NodeDef["cellBox"] }) => rigNode(def.type, def.cellBox);
+
+const ports = standIn(rigPorts);
+const grow = standIn(rigGrow);
+const attach = standIn(rigAttach);
+const link = standIn(rigLink);
+const reserve = standIn(rigReserve);
+const pruned = standIn(rigPrune);
+/** An ordinary node, given pins called `volumes` so that only its declaring nothing can tell. */
 const filter = rigNode("filterByAttribute");
 const merge = defineNode<Record<string, unknown>>({
   type: "mergePoints",
@@ -143,6 +149,37 @@ describe("neighborReach: owned by the cell", () => {
       const rig = graph.add(grow, {}, "rig");
       graph.connect(box, from, rig, to);
       expect(read(graph)).toEqual({ owned: [], blocked: ["rig"] });
+    }
+  });
+});
+
+describe("neighborReach: a node type nothing here has heard of", () => {
+  const solver = rigNode("madeUpSolver", { pin: "volumes", role: "carrier", chained: "settles one at a time; give it the box" });
+  const source = rigNode("madeUpSource", { pin: "volumes", role: "source" });
+
+  it("is treated by what it declares, as the rig nodes are", () => {
+    expect(read(chain(source, solver, grow))).toEqual({ owned: ["n1", "n2"], blocked: [] });
+    expect(read(chain(ports, solver, attach))).toEqual({ owned: ["n1", "n2"], blocked: [] });
+    expect(neighborReach(chain(reserve, solver)).unpartitionable).toEqual([
+      { node: "n1", type: "madeUpSolver", param: undefined, why: "settles one at a time; give it the box" },
+    ]);
+  });
+
+  it("is judged by the declaration and not by its name", () => {
+    expect(read(chain(rigNode("rigPorts"), grow))).toEqual({ owned: [], blocked: ["n1"] });
+    expect(neighborReach(chain(rigNode("rigGrow")))).toMatchObject({ ownedCount: 0, unpartitionableCount: 0 });
+  });
+
+  it("is followed on the pin it names", () => {
+    const onRig = rigNode("madeUpOther", { pin: "rig", role: "carrier", chained: "settles in turn" });
+    const boxOnRig = rigNode("madeUpOtherSource", { pin: "rig", role: "source" });
+    for (const [pin, owned] of [["rig", true], ["volumes", false]] as const) {
+      const graph = new Graph(1);
+      const box = graph.add(boxOnRig);
+      const node = graph.add(onRig, {}, "node");
+      graph.connect(box, pin, node, pin);
+      expect(read(graph)).toEqual(owned ? { owned: ["node"], blocked: [] } : { owned: [], blocked: ["node"] });
+      if (owned) expect(neighborReach(graph).owned[0].why).toMatch(/on its `rig` input/);
     }
   });
 });

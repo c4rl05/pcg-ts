@@ -85,7 +85,7 @@ export class Pieces {
   /** The place it was grown at, and the candidate chosen there; -1 for an input piece. */
   place = new Int32Array(256);
   choice = new Int32Array(256);
-  /** Its boxes in the index: `boxCount` ids from `firstBox`, and its own places. */
+  /** The first of its boxes in the index, which are one after another. */
   firstBox = new Int32Array(256);
   /** Its first entry among what moves, when it does. */
   firstSweep = new Int32Array(256);

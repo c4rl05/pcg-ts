@@ -43,6 +43,10 @@ export class BoxIndex {
   /** Live boxes per level, and the levels in use. */
   private readonly perLevel = new Int32Array(MAX_LEVEL - MIN_LEVEL + 1);
 
+  /** The levels anything was ever put in run from the one to the other. */
+  private bottom = MAX_LEVEL - MIN_LEVEL + 1;
+  private top = -1;
+
   /** The level the smallest boxes go in. */
   private readonly floor: number;
 
@@ -87,6 +91,8 @@ export class BoxIndex {
     }
     this.level[id] = level;
     this.perLevel[level - MIN_LEVEL]++;
+    this.bottom = Math.min(this.bottom, level - MIN_LEVEL);
+    this.top = Math.max(this.top, level - MIN_LEVEL);
     const inv = 1 / cell;
     const cx1 = Math.floor(x1 * inv);
     const cy1 = Math.floor(y1 * inv);
@@ -150,7 +156,7 @@ export class BoxIndex {
     out.length = 0;
     const { lo, hi, stamp } = this;
     const now = ++this.stampNow;
-    for (let l = 0; l < this.perLevel.length; l++) {
+    for (let l = this.bottom; l <= this.top; l++) {
       if (this.perLevel[l] === 0) continue;
       const level = l + MIN_LEVEL;
       const inv = INVERSE[l];

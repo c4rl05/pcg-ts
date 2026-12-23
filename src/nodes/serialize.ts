@@ -1273,7 +1273,7 @@ function serializeParamValue(
     plain = new Array<number>(schema.type === "vec3" ? 3 : 4).fill(plain);
   }
   checkParamValue(schema, plain, where);
-  if (schema.type === "json") return withoutNegativeZero(plain);
+  if (schema.type === "json") return copyParamValue(withoutNegativeZero(plain) as ParamValue);
   refuseNegativeZero(plain, where);
   return copyParamValue(plain as ParamValue);
 }

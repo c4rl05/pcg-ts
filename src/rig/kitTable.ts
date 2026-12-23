@@ -1,7 +1,7 @@
 /**
  * Every piece type a rig uses, flattened into numbers: what the solver reads
- * in its loop. Types, sockets and tags are indices here; the strings stay in
- * `names` for errors and output columns.
+ * in its loop. Types, sockets and tags are indices here; the strings stay
+ * beside them for errors and output columns.
  *
  * A rig may hold pieces of several kits (each piece names its own), so the
  * table is over a LIST of kits and a type index is global to it.
@@ -48,6 +48,8 @@ export interface KitTable {
   readonly boxFar: Float64Array;
   readonly boxUlp: Float64Array;
   readonly maxBoxes: number;
+  /** The longest side of the middle box, when they are put in order of it. */
+  readonly midBox: number;
 
   /** Sockets of type t: socketStart[t] up to socketStart[t + 1]. */
   readonly socketStart: Int32Array;
@@ -78,7 +80,8 @@ export interface KitTable {
   readonly moves: boolean;
 }
 
-function writeRows(out: Float64Array, o: number, outDir: Vec3, up: Vec3): void {
+/** A frame as three rows, from where it faces and which way is up. */
+export function writeRows(out: Float64Array, o: number, outDir: Vec3, up: Vec3): void {
   // +X = up x out.
   out[o] = up[1] * outDir[2] - up[2] * outDir[1];
   out[o + 1] = up[2] * outDir[0] - up[0] * outDir[2];
@@ -230,6 +233,7 @@ function flatten(kits: readonly RegisteredKit[]): KitTable {
     boxFar,
     boxUlp,
     maxBoxes,
+    midBox: boxes.map(({ box }) => Math.max(...box.size)).sort((a, b) => a - b)[nb >> 1] ?? 0,
     socketStart,
     socketType,
     socketId,

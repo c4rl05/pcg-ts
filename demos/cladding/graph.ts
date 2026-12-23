@@ -17,7 +17,7 @@ import { type RigOption, rigAttach, rigGrow } from "pcg-ts/rig";
 import { BLOCKS, CELL, KIT } from "./kit.js";
 
 export const PASSES = ["masses", "hatches", "plant", "panels", "infill"] as const;
-export const OUTPUTS = { instances: "instances", rig: "rig", bodies: "bodies" } as const;
+export const OUTPUTS = { instances: "instances", bodies: "bodies" } as const;
 /** The columns the page reads: which body a piece moves with, and a number of its own for its shade. */
 export const CHANNELS = { body: "bodyIndex", seed: "seed" } as const;
 
@@ -144,6 +144,5 @@ export function buildCladdingGraph(o: CladdingOptions): Graph {
   g.connect(last, "rig", spawn, "in");
   g.output(spawn, "instances", OUTPUTS.instances);
   g.output(last, "bodies", OUTPUTS.bodies);
-  g.output(last, "rig", OUTPUTS.rig);
   return g;
 }

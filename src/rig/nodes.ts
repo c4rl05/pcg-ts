@@ -33,10 +33,10 @@ import type {
   RigSocketsOutputs,
   RigSocketsParams as RigSocketsJson,
 } from "../nodes/params.generated.js";
-import { withoutNegativeZero } from "../graph/paramValue.js";
+import { isSettled, withoutNegativeZero } from "../graph/paramValue.js";
 import { standardNode } from "../nodes/registry.js";
 import { createPointCloud } from "../data/index.js";
-import { gatherPoints, optionalGeometry, requireGeometry, resolveOn } from "../nodes/util.js";
+import { gatherPoints, optionalGeometry, requireGeometry } from "../nodes/util.js";
 import { leaves, pieceReachesOut } from "./block.js";
 import { type ReadRig, noVolumes, readRig, readVolumes, staticBodies, writeCurves, writeLinkRejects, writeLinks, writePortPoints, writePorts, writeRejects, writeRig, writeVolumes } from "./columns.js";
 import { type Kit, type KitRef, kitKey, resolveKitParam } from "./kit.js";
@@ -44,13 +44,13 @@ import { type RigLinkMust, type RigLinkRule, compileLinkRules } from "./linkRule
 import { type LinkRejects, runLinks } from "./linker.js";
 import { Boxes, placeBoxes } from "./boxes.js";
 import { FARTHEST } from "./kit.js";
-import { SOLID } from "./kitTable.js";
+import { type KitTable, SOLID } from "./kitTable.js";
 import { matrixFromQuat } from "./pose.js";
 import { AvoidPaths } from "./paths.js";
 import { type RigPortMust, type RigPortRule, compilePortRules, placePorts, standsInBlock } from "./ports.js";
 import { prune } from "./prune.js";
 import { type RigReserveRule, pickPieces, portVolumes, reserveByRule, reservePoints } from "./reserve.js";
-import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigPlaces, type RigRule, type RigSelector, Reader, compileLimits, compileRules } from "./rules.js";
+import { type CompiledMust, PATH_RADIUS, PATH_SECTION, type RigLimit, type RigMust, type RigPlaces, type RigRule, type RigSelector, Reader, compileLimits, compileRules, resolveNumber } from "./rules.js";
 import { readSockets, writeSockets } from "./sockets.js";
 import { type Rejects, Solver } from "./solver.js";
 import type { Volumes } from "./standing.js";
@@ -235,6 +235,23 @@ function holdToBlock(node: string, rig: ReadRig, volumes: Volumes): void {
   }
 }
 
+/** The way out of what `cellBox.chained` says. */
+const unchained = (what: string): string =>
+  `put rigPorts before it and connect \`volumes\` from node to node, from rigPorts to this node with only rig nodes between, which keeps everything it places inside the cell's own box, or cook the whole rig in one unpartitioned level or graph and hand its ${what} to the streamed level`;
+
+const compiledRules = new WeakMap<object, { node: string; must: unknown; table: KitTable; rules: unknown }>();
+
+/** A node's rules, read once for as long as the graph holds the same ones, however many blocks it cooks. */
+function compiled<R>(node: string, params: { rules: unknown; must: unknown }, table: KitTable, make: (rules: unknown, must: unknown) => R): R {
+  const { rules, must } = params;
+  const lasts = isSettled(rules) && isSettled(must);
+  const had = lasts ? compiledRules.get(rules) : undefined;
+  if (had !== undefined && had.node === node && had.must === must && had.table === table) return had.rules as R;
+  const out = make(withoutNegativeZero(rules), withoutNegativeZero(must));
+  if (lasts) compiledRules.set(rules, { node, must, table, rules: out });
+  return out;
+}
+
 function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs & { waves: DataCollection } {
   const { inputs, params, seed, readOutputs, checkCancelled } = args;
   const { node } = set;
@@ -242,7 +259,7 @@ function solve(args: NodeExecuteArgs<SharedParams>, set: Settings): NodeOutputs 
   const kit = resolveKitParam(params.kit, node);
   const given = optionalGeometry(inputs, "bodies", node);
   const rig = readRig(node, src, given, kit, params.pass);
-  const rules = compileRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit), set.grows);
+  const rules = compiled(node, params, rig.table, (rules, must) => compileRules(node, rules, must, rig.table, kitKey(kit), set.grows));
   const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims, rig.bodies);
 
   holdToBlock(node, rig, volumes);
@@ -344,6 +361,12 @@ export const rigGrow = standardNode<RigGrowParams, RigGrowInputs, RigGrowOutputs
     },
     pass: pass("grow"),
   },
+  cellBox: {
+    pin: "volumes",
+    role: "carrier",
+    chained:
+      "grows a structure one piece at a time, each placed clear of every piece before it, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; " + unchained("pieces"),
+  },
   execute: (args) =>
     solve(args, {
       node: "rigGrow",
@@ -386,6 +409,12 @@ export const rigAttach = standardNode<RigAttachParams, RigAttachInputs, RigAttac
     claims: CLAIMS,
     maxPieces: MAX_PIECES,
     pass: pass("attach"),
+  },
+  cellBox: {
+    pin: "volumes",
+    role: "carrier",
+    chained:
+      "places pieces one at a time, each clear of every piece before it and counted against limits that span the whole rig, so a piece in one cell depends on pieces any distance away and no halo width reproduces the answer an unstreamed cook gives; " + unchained("pieces"),
   },
   execute: (args) => {
     const { waves: _, ...out } = solve(args, { node: "rigAttach", grows: false, maxWaves: 1, maxRetreats: 0, maxRetreatsTotal: 0 });
@@ -437,12 +466,18 @@ export const rigLink = standardNode<RigLinkParams, RigLinkInputs, RigLinkOutputs
     },
     claims: CLAIMS,
   },
+  cellBox: {
+    pin: "volumes",
+    role: "carrier",
+    chained:
+      "hangs links one at a time, each clear of every piece and every link before it and counted against caps that span the whole rig, so a link in one cell depends on pieces and links any distance away and no halo width reproduces the answer an unstreamed cook gives; " + unchained("pieces and curves"),
+  },
   execute: ({ inputs, params, seed, readOutputs, checkCancelled }) => {
     const node = "rigLink";
     const src = requireGeometry(inputs, "rig", node);
     const kit = resolveKitParam(params.kit, node);
     const rig = readRig(node, src, optionalGeometry(inputs, "bodies", node), kit, "");
-    const rules = compileLinkRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), rig.table, kitKey(kit));
+    const rules = compiled(node, params, rig.table, (rules, must) => compileLinkRules(node, rules, must, rig.table, kitKey(kit)));
     const volumes = readVolumes(node, optionalGeometry(inputs, "volumes", node), params.claims, rig.bodies);
     holdToBlock(node, rig, volumes);
     const reads = (pin: string): boolean => readOutputs === undefined || readOutputs.has(pin);
@@ -495,6 +530,7 @@ export const rigReserve = standardNode<RigReserveParams, RigReserveInputs, RigRe
     },
     kit: { ...KIT, description: "The kit the pieces on `rig` are from, as the other rig nodes take it. Needed only when there are `rules`." },
   },
+  cellBox: { pin: "volumes", role: "carrier" },
   execute: ({ inputs, params }) => {
     const node = "rigReserve";
     const src = optionalGeometry(inputs, "rig", node);
@@ -560,6 +596,7 @@ export const rigPorts = standardNode<RigPortsParams, RigPortsInputs, RigPortsOut
     },
     pass: pass("ports"),
   },
+  cellBox: { pin: "volumes", role: "source" },
   execute: ({ inputs, params, readOutputs }) => {
     const node = "rigPorts";
     const src = optionalGeometry(inputs, "rig", node) ?? createPointCloud(0);
@@ -580,7 +617,7 @@ export const rigPorts = standardNode<RigPortsParams, RigPortsInputs, RigPortsOut
     if (rig.links.count > 0) {
       throw new Error(`${node}: the geometry on pin "rig" has links; the ports come first, so that nothing hangs in their way. Put rigPorts before every other rig node, and connect only pieces placed by hand to it`);
     }
-    const rules = compilePortRules(node, withoutNegativeZero(params.rules), withoutNegativeZero(params.must), t, kitKey(kit));
+    const rules = compiled(node, params, t, (rules, must) => compilePortRules(node, rules, must, t, kitKey(kit)));
     const own = new Boxes(16);
     const { ports, intrusions } = placePorts({ node, seed: params.seed, table: t, rules, block, paths: readPaths(node, inputs, rules) }, own);
     const beyond = new Boxes(Math.max(1, intrusions.length));
@@ -685,6 +722,7 @@ export const rigPrune = standardNode<RigPruneParams, RigPruneInputs, RigPruneOut
         "Of the pieces `from` picks, those to remove: where this is above 0. A field is read on the rig's points, so it can use P, along, depth, group or any column written upstream. Default 1, all of them; with neither param set nothing says what to remove, which is an error.",
     },
   },
+  cellBox: { pin: "volumes", role: "carrier" },
   execute: ({ inputs, params, seed }) => {
     const node = "rigPrune";
     const src = requireGeometry(inputs, "rig", node);
@@ -696,9 +734,8 @@ export const rigPrune = standardNode<RigPruneParams, RigPruneInputs, RigPruneOut
     if (params.where === 1 && Object.keys(params.from).length === 0) {
       throw new Error(`${node}: neither \`from\` nor \`where\` is set, which would remove the whole rig; set \`from\` to pick pieces, such as { "piece": "lamp" }, or \`where\` to a field that is above 0 on those to remove`);
     }
-    const where = resolveOn(src, "point", params.where, seed, node, "where");
-    if (where.tupleSize !== 1) throw new Error(`${node}: where resolved to ${where.tupleSize} numbers per piece; it must be one, which \`component\` picks out of several`);
-    const doomed = Uint8Array.from({ length: src.pointCount }, (_, p) => (where.data[p] > 0 && picks(p) ? 1 : 0));
+    const where = resolveNumber(src, params.where, seed, node, "where", "piece");
+    const doomed = Uint8Array.from({ length: src.pointCount }, (_, p) => (where[p] > 0 && picks(p) ? 1 : 0));
     const out = doomed.includes(1) ? prune(node, src, given, volumes, rig, doomed) : undefined;
     return {
       rig: out === undefined ? inputs.rig : [makeGeometryItem(out.rig)],

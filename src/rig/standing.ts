@@ -14,7 +14,7 @@ import { Bodies } from "./bodies.js";
 import { BoxIndex } from "./boxIndex.js";
 import { Boxes, extent, placeBoxes } from "./boxes.js";
 import { BLOCK, CLEARANCE, type KitTable, SOLID, SWEEP } from "./kitTable.js";
-import { BRACE, CABLE, CLOSURE, type Chain, LinkChains, type Links, cableSweep, nearerOf } from "./links.js";
+import { BRACE, CABLE, CLOSURE, type Chain, LinkChains, type Links, cableSweep, chordNear, nearerOf } from "./links.js";
 import { rodBox, segmentBoxDistance2 } from "./paths.js";
 import { NO_HIT, type Pieces, lowerHit } from "./pieces.js";
 import { Moving, type Run, type Sweeps, cutBall, runsMeet } from "./sweep.js";
@@ -53,11 +53,18 @@ export interface Mover {
   exceptB: number;
 }
 
+/**
+ * The widest the smallest cells of the index may be, in metres. A kit's middle
+ * box says how big its pieces are and not how many of each get placed: one wall
+ * in a kit of two must not put every tile on it in one cell.
+ */
+const WIDEST_LEAST = 1;
+
 /** The boxes and links of a rig, indexed. */
 export class Standing {
   readonly boxes = new Boxes(1024);
   /** Filled together with `boxes`, so one id serves both. */
-  readonly index = new BoxIndex();
+  readonly index: BoxIndex;
   /** What the pieces across the borders of the block put in it. Also in `boxes`; here to be asked of what moves, whatever its rule says of sweeping. */
   private readonly beyond = new Boxes(8);
   readonly chains = new LinkChains();
@@ -76,6 +83,7 @@ export class Standing {
     readonly volumes: Volumes,
     readonly bodies: Bodies = new Bodies(),
   ) {
+    this.index = new BoxIndex(Math.min(table.midBox, WIDEST_LEAST));
     const { boxes } = this;
     const v = volumes;
     for (let i = 0; i < v.count; i++) {
@@ -99,8 +107,8 @@ export class Standing {
     }
   }
 
-  /** Put piece `p`, whose type, pose and body are known, in place. */
-  add(s: Pieces, p: number): void {
+  /** Put piece `p`, whose type, pose and body are known, in place. `swept`: its boxes as they move, an entry a box, when they are known. */
+  add(s: Pieces, p: number, swept?: Sweeps): void {
     const { table: t, boxes, moving } = this;
     const type = s.type[p];
     const n = t.boxStart[type + 1] - t.boxStart[type];
@@ -113,7 +121,10 @@ export class Standing {
     }
     if (s.body[p] === 0 || s.sweeps[p] === 0) return;
     s.firstSweep[p] = moving.sweeps.count;
-    for (let b = s.firstBox[p]; b < s.firstBox[p] + n; b++) moving.settle(moving.sweeps.add(this.bodies, s.body[p], boxes, b, boxes.kind[b], p));
+    for (let b = 0; b < n; b++) {
+      const at = s.firstBox[p] + b;
+      moving.settle(swept === undefined ? moving.sweeps.add(this.bodies, s.body[p], boxes, at, boxes.kind[at], p) : moving.sweeps.take(swept, b, p));
+    }
   }
 
   remove(s: Pieces, p: number): void {
@@ -215,7 +226,7 @@ export class Standing {
       let by = 0;
       if (loose || other.loose[y] === 1) {
         // A cable's room is where it may be, seen from the world: it says nothing to what its ends move with.
-        if (bodies.related(bodyA, body) || bodies.related(bodyB, body) || bodies.related(bodyA, other.bodyB[y]) || bodies.related(bodyB, other.bodyB[y])) continue;
+        if (bodies.tied(bodyA, bodyB, body, other.bodyB[y])) continue;
       } else {
         by = bodies.meet(x.body, body);
         if (by === body) continue;
@@ -307,17 +318,12 @@ export class Standing {
     let hit = NO_HIT;
     for (let i = 0; i < chain.n; i++) {
       const o = i * 3;
-      moving.index.query(
-        Math.min(points[o], points[o + 3]) - r, Math.min(points[o + 1], points[o + 4]) - r, Math.min(points[o + 2], points[o + 5]) - r,
-        Math.max(points[o], points[o + 3]) + r, Math.max(points[o + 1], points[o + 4]) + r, Math.max(points[o + 2], points[o + 5]) + r,
-        hits,
-      );
+      chordNear(moving.index, points, o, r, hits);
       for (const y of hits) {
         const body = sweeps.body[y];
         let by = 0;
         if (sweeps.loose[y] === 1) {
-          const other = sweeps.bodyB[y];
-          if (bodies.related(bodyA, body) || bodies.related(bodyB, body) || bodies.related(bodyA, other) || bodies.related(bodyB, other)) continue;
+          if (bodies.tied(bodyA, bodyB, body, sweeps.bodyB[y])) continue;
         } else {
           by = nearerOf(bodies, body, bodyA, bodyB);
           if (by === body) continue;

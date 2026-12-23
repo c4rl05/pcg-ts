@@ -287,6 +287,50 @@ export interface NodeDef<
    */
   readonly selfMetered?: boolean;
   /**
+   * Declares this node type's part in keeping a streamed cell's work inside
+   * its own box. `neighborReach`, which a `World` reads to refuse a level
+   * no halo can make exact, traces the box from node to node by it. Omit
+   * it, the default, for a node that neither passes such a box on nor
+   * chains.
+   *
+   * `pin` names the pin the box travels on. A `"source"` writes the cell's
+   * box on its output of that name. A `"carrier"` hands on, on its output
+   * of that name, every box its input of that name was given. Declare
+   * neither for a node that may drop the box, or what marks it as one, as a
+   * filter or a merge may: the trace stops there.
+   *
+   * `chained` marks a type whose every answer depends on the answers before
+   * it, whatever its params say, so that no halo width makes a cell of it
+   * exact. It is the reason given for refusing the node, and it should end
+   * with the fix. The one thing that makes such a node exact is the box
+   * arriving on its `pin` input, and declaring `chained` promises that the
+   * node then places nothing outside it.
+   *
+   * WHY IT IS DECLARED RATHER THAN LISTED. The runtime cannot see inside an
+   * `execute`, and a list of type names there would miss a new chained node
+   * in silence, which is a level accepted that comes out wrong at its
+   * seams. It is not in the registry's `NodeTypeInfo`.
+   *
+   * Six shipped types declare it, all behind `pcg-ts/rig`. `rigPorts` is
+   * the source; `rigGrow`, `rigAttach` and `rigLink` are chained carriers;
+   * `rigReserve` and `rigPrune` only carry. Four rig nodes are left
+   * unchained on purpose. `rigReserve`: each box it adds comes from one
+   * point or one piece and from nothing beside it, so a cell reserves
+   * exactly what the whole region would for the points it holds.
+   * `rigPorts`: all it decides comes from its box, a hash of the border and
+   * fields read at the border, so the two cells that share a border agree
+   * on it without looking at each other. `rigSockets`, which declares
+   * nothing here: each point comes from one piece and what is joined to it.
+   * `rigPrune` reads the whole structure it is given, up to its roots, as
+   * `pathScan` reads a whole path, and `neighborReach` is silent about
+   * every whole-input node.
+   */
+  readonly cellBox?: {
+    readonly pin: string;
+    readonly role: "source" | "carrier";
+    readonly chained?: string;
+  };
+  /**
    * Optional extra memo-key component, read before each cook of an
    * instance. Use it to fold state living outside params into the cache
    * key (e.g. a wrapped inner graph's edit version): an unchanged string

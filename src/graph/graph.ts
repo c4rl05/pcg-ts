@@ -5,7 +5,7 @@ import { type Field, isField } from "../fields/index.js";
 // graph layer needs it because rebinding a graph param means REBUILDING the
 // expressions that read it, and building is the only door a value has into
 // `Field.key`.
-import { frozenParamValue } from "./paramValue.js";
+import { frozenParamValue, settledJson } from "./paramValue.js";
 import { fieldFromJson } from "../fields/fieldJson.js";
 import { hashCombine, hashString } from "../random/index.js";
 import type { DataCollection } from "./data.js";
@@ -167,6 +167,7 @@ function canonicalParamValue(
   value: unknown,
 ): unknown {
   const schema = schemaOf(def, key);
+  if (schema?.type === "json") return settledJson(value);
   return schema === undefined ? value : canonicalEnumValue(schema, value);
 }
 
@@ -882,6 +883,9 @@ export class Graph {
    * field-capable: a field is a recipe with no number to bound until it
    * lands on a domain, which is what the finiteness guard at the param
    * seam is for.
+   *
+   * A `json` value is copied and frozen as it is taken, so editing the
+   * object you passed changes nothing here: set the param again.
    */
   setParam<P, K extends keyof P & string>(handle: NodeHandle<P>, key: K, value: P[K]): void {
     const node = this.require(handle.id);

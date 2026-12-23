@@ -7,11 +7,13 @@
  * before anything is placed and turns every name into an index, so no string
  * is compared per candidate.
  */
+import type { Geometry } from "../data/index.js";
 import { suggestNames } from "../diagnostics/didYouMean.js";
-import type { JsonValue } from "../diagnostics/index.js";
-import { type Field, isField } from "../fields/index.js";
+import { type Field, type FieldLike, isField } from "../fields/index.js";
 import { fieldFromJson, unboundParamNamesOf } from "../fields/fieldJson.js";
 import type { FieldSpec } from "../fields/spec.js";
+import { resolveOn } from "../nodes/util.js";
+import { isObject } from "./kit.js";
 import { type KitTable, typeOf } from "./kitTable.js";
 import { sinCosDeg } from "./pose.js";
 
@@ -194,8 +196,11 @@ export interface CompiledLimit {
   readonly label: string;
 }
 
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
+/** A number or a field at every point of `geo`, refused when it is more than one number per `thing`. */
+export function resolveNumber(geo: Geometry, value: FieldLike, seed: number, node: string, where: string, thing: string): ArrayLike<number> {
+  const col = resolveOn(geo, "point", value, seed, node, where);
+  if (col.tupleSize !== 1) throw new Error(`${node}: ${where} resolved to ${col.tupleSize} numbers per ${thing}; it must be one, which \`component\` picks out of several`);
+  return col.data;
 }
 
 /** Which table sockets a selector picks, before the piece's pass is known. */
@@ -487,6 +492,7 @@ export function compileRules(
     if (o.priority !== undefined && !(typeof o.priority === "number" && Number.isFinite(o.priority))) {
       throw read.fail(`${where}.priority`, `must be a number, got ${JSON.stringify(o.priority)}`);
     }
+    const turned = cands.map((c) => sinCosDeg(c.turn));
     return {
       name: (o.name as string | undefined) ?? `rule ${r}`,
       where,
@@ -501,10 +507,10 @@ export function compileRules(
       chance: o.chance === undefined ? 1 : read.numeric(o.chance, `${where}.chance`, 0, 1),
       candType: Int32Array.from(cands, (c) => c.type),
       candSocket: Int32Array.from(cands, (c) => c.socket),
-      candSin: Float64Array.from(cands, (c) => sinCosDeg(c.turn).sin),
-      candCos: Float64Array.from(cands, (c) => sinCosDeg(c.turn).cos),
+      candSin: Float64Array.from(turned, (c) => c.sin),
+      candCos: Float64Array.from(turned, (c) => c.cos),
       candOption: Int32Array.from(cands, (c) => c.option),
-      candSpan: Float64Array.from(cands.flatMap((c) => spanOf(table, c.type, c.socket, sinCosDeg(c.turn).sin, sinCosDeg(c.turn).cos))),
+      candSpan: Float64Array.from(cands.flatMap((c, i) => spanOf(table, c.type, c.socket, turned[i].sin, turned[i].cos))),
       count,
       hasElse: other !== undefined,
       weights: options.map((op) => op.weight),
@@ -517,8 +523,8 @@ export function compileRules(
   });
 }
 
-/** Whether a rule evaluates anything per socket, so its waves are worth batching. */
-export function readsFields(rule: CompiledRule): boolean {
+/** Whether a rule's chance or a weight of it is a field, to be read at every place it answers for. */
+export function readsFields(rule: { readonly chance: number | Field; readonly weights: readonly (number | Field)[] }): boolean {
   return isField(rule.chance) || rule.weights.some((w) => isField(w));
 }
 

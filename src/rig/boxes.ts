@@ -108,3 +108,28 @@ export function boxSamples({ centre, half, axes }: Boxes, i: number, P: { [k: nu
     for (let a = 0; a < 3; a++) P[(n + q) * 3 + a] = centre[i * 3 + a] + x * axes[i * 9 + a] + y * axes[i * 9 + 3 + a] + z * axes[i * 9 + 6 + a];
   }
 }
+
+/**
+ * Pull in the face of box `i` that looks most nearly along (x, y, z) by
+ * `depth`. False when nothing of the box is left.
+ */
+export function drawBack(boxes: Boxes, i: number, x: number, y: number, z: number, depth: number): boolean {
+  if (depth <= 0) return true;
+  const A = boxes.axes;
+  let face = 0;
+  let most = 0;
+  let sign = 1;
+  for (let k = 0; k < 3; k++) {
+    const d = A[i * 9 + k * 3] * x + A[i * 9 + k * 3 + 1] * y + A[i * 9 + k * 3 + 2] * z;
+    if (Math.abs(d) > most + 1e-9) {
+      most = Math.abs(d);
+      face = k;
+      sign = d > 0 ? 1 : -1;
+    }
+  }
+  const half = boxes.half[i * 3 + face] - depth / 2;
+  if (!(half > 0)) return false;
+  boxes.half[i * 3 + face] = half;
+  for (let a = 0; a < 3; a++) boxes.centre[i * 3 + a] -= sign * (depth / 2) * A[i * 9 + face * 3 + a];
+  return true;
+}
