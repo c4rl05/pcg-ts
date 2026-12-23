@@ -1,13 +1,17 @@
 /**
  * The graph of ONE BLOCK, and the level that streams it.
  *
- *   ports -> trunks -> branches -> meet -> lamps -> cables
+ *   ports -> trunks -> branches -> meet -> swings -> lamps -> cables
  *
  * A block is solved alone, on whatever worker is free, in whatever order the
  * camera asks. `ports` settles where trusses cross its six faces, from the
  * world's seed and from fields read AT the border, and the block across the
  * border settles the same. `volumes` goes from node to node after it and holds
  * every pass inside the block.
+ *
+ * `swings` hangs bars on joints. The solver keeps each clear of everything, the
+ * border and the lane included, through all of its swing, and refuses those it
+ * cannot, so the page may move every joint as far as it goes.
  *
  * WHAT MAKES A RUN LONG is that the ports are not scattered. Growth inside a
  * block cannot steer for a port on the far side, so where a run would come
@@ -22,7 +26,6 @@ import {
   Graph,
   type LevelDef,
   add,
-  attribute,
   component,
   fieldToJson,
   floor,
@@ -30,23 +33,23 @@ import {
   length,
   lt,
   max,
+  min,
   mod,
   mul,
   perlinNoise,
   position,
   sin,
-  spawnInstances,
   step,
   sub,
-  sweepProfile,
   vec,
 } from "pcg-ts";
 import { type RigLinkMust, type RigPortRule, type RigRule, type RuleNumber, rigAttach, rigGrow, rigLink, rigPorts } from "pcg-ts/rig";
 import { CORNER_ARM } from "../rig/kit.js";
 import { BLOCK, KIT, PITCH } from "./kit.js";
 
-export const PASSES = ["ports", "trunks", "branches", "meet", "lamps", "cables"] as const;
-export const OUTPUTS = { instances: "instances", rig: "rig", cables: "cables" } as const;
+export const PASSES = ["ports", "trunks", "branches", "meet", "swings", "lamps", "cables"] as const;
+/** The rig itself, and what in it moves: the page draws and poses straight from these. */
+export const OUTPUTS = { rig: "rig", bodies: "bodies" } as const;
 
 export interface TrussOptions {
   readonly seed: number;
@@ -54,6 +57,8 @@ export interface TrussOptions {
   readonly ports: number;
   /** Chance that a hub joins the next truss, where there is one in line with it. */
   readonly branches: number;
+  /** Chance that a bar swings under a section of truss, on the whole: see `bars`. */
+  readonly swings: number;
   /** 0 to 1: how much of the world has lamps under its trusses. */
   readonly lamps: number;
   /** Chance that a place on the side of a truss has a cable. */
@@ -183,6 +188,9 @@ function crosses(axis: 0 | 1 | 2, o: TrussOptions): Field {
   return mul(o.branches * (2 - o.branches), add(one, two));
 }
 
+/** The chance of a bar: more near the lane, where the camera sees them swing, and few in the fog. */
+const bars = (o: TrussOptions): Field => mul(o.swings, add(0.4, mul(2, min(1, max(0, mul(add(inLane(), 14), 0.12))))));
+
 const ruleNumber = (v: Field | number): RuleNumber => (typeof v === "number" ? v : fieldToJson(v));
 const QUARTERS = [0, 90, 180, 270];
 
@@ -248,6 +256,31 @@ export function buildBlockGraph(o: TrussOptions): Graph {
   // Where the open end of one run stands at the open joint of another, they are joined already: say so.
   const meet = g.add(rigLink, { kit: KIT.name, rules: [{ name: "meet", kind: "closure", from: { tag: ["end", "tie"] }, to: { tag: ["joint", "spur"] } }] }, "meet");
 
+  // A bracket, a pole and a bar, or none of the three: each rule takes back
+  // the ones before it when it cannot place its own.
+  const swings = g.add(
+    rigGrow,
+    {
+      kit: KIT.name,
+      rules: [
+        {
+          name: "bracket",
+          from: { piece: "section", tag: "side" },
+          at: { random: 1 },
+          chance: ruleNumber(bars(o)),
+          place: [{ piece: "bracket", socket: "hang" }],
+          // A section lies any way up, so all four sides are asked and the one that faces down answers.
+          must: [{ rule: "upright", axis: [-1, 0, 0] }],
+        },
+        { name: "pole", from: { tag: "pin" }, place: [{ piece: "pole", socket: "top" }], retreat: 1 },
+        { name: "bar", from: { tag: "turn" }, place: [{ piece: "bar", socket: "mount" }], retreat: 2 },
+      ],
+      must: [clear],
+      pass: "swings",
+    },
+    "swings",
+  );
+
   const lampsHere = perlinNoise({ seed: hashCombine(o.seed, 7), frequency: 0.045 });
   const lamps = g.add(
     rigAttach,
@@ -255,8 +288,16 @@ export function buildBlockGraph(o: TrussOptions): Graph {
       kit: KIT.name,
       rules: [
         {
+          // A bar is there to carry lamps, whatever the trusses round it do.
+          name: "lamp on a bar",
+          from: { piece: "bar", tag: "side" },
+          at: { every: 0.6 },
+          place: [{ piece: "head", socket: "mount" }],
+          must: [{ rule: "upright", axis: [-1, 0, 0] }],
+        },
+        {
           name: "lamp",
-          from: { tag: "side" },
+          from: { piece: "section", tag: "side" },
           at: { every: 0.85 },
           chance: fieldToJson(step(0.5 - o.lamps, lampsHere)),
           place: [{ piece: "head", socket: "mount" }],
@@ -274,8 +315,23 @@ export function buildBlockGraph(o: TrussOptions): Graph {
       kit: KIT.name,
       rules: [
         {
+          // To a bar that swings, from something that does not swing with it. The slack is
+          // what the bar takes up as it goes: a cable too short for that is refused.
+          name: "feed",
+          from: { piece: "bar", tag: "side" },
+          at: { every: 0.6 },
+          to: { piece: "section", tag: "side" },
+          distance: [1.2, 6],
+          slack: [0.2, 0.5],
+          radius: 0.02,
+          sameBody: false,
+          perPiece: 1,
+          pick: "random",
+          chance: Math.min(1, o.cables * 4),
+        },
+        {
           name: "slung",
-          from: { tag: "side" },
+          from: { piece: "section", tag: "side" },
           at: { every: 0.6 },
           distance: [2, 7.5],
           facing: 80,
@@ -294,20 +350,15 @@ export function buildBlockGraph(o: TrussOptions): Graph {
   );
 
   let last: typeof trunks = ports as unknown as typeof trunks;
-  for (const next of [trunks, branches, meet, lamps, cables]) {
+  for (const next of [trunks, branches, meet, swings, lamps, cables]) {
     g.connect(last, "rig", next, "rig");
     g.connect(last, "bodies", next, "bodies");
     // The block itself is on this wire: a pass left off it could build across the border.
     g.connect(last, "volumes", next, "volumes");
     last = next as unknown as typeof trunks;
   }
-  const spawn = g.add(spawnInstances, { assetAttr: "pieceType" }, "spawn");
-  g.connect(last, "rig", spawn, "in");
-  const skin = g.add(sweepProfile, { profile: "circle", sides: 5, radius: attribute("radius", 1) }, "cableSkin");
-  g.connect(cables, "curves", skin, "in");
-  g.output(spawn, "instances", OUTPUTS.instances);
   g.output(last, "rig", OUTPUTS.rig);
-  g.output(skin, "out", OUTPUTS.cables);
+  g.output(last, "bodies", OUTPUTS.bodies);
   return g;
 }
 

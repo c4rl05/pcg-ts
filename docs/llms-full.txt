@@ -1983,6 +1983,15 @@ loads as it stands, is `docs/authoring.md`, "Rigs: structures that grow".
   a move FROM REST in the world: draw a piece at matrix[bodyIndex] * its instance
   matrix. `links.ends` and `links.shape` place the cables in a shader. For one
   curve at a time there is `linkCurve(a, b, restLength, points)`.
+- DRAWING IT: `PooledInstances` from `pcg-ts/three` draws each piece of a kit
+  once, however many rigs or blocks are up. `mesh(pieceType, geometry, material)`
+  and `links("cable" | "brace", tube, material)` first; then per block
+  `cell = add(rig, { motion, origin, birth })`, `pose(cell)` after
+  `motion.update()`, `remove(cell)`; `update()` once a frame before rendering. It
+  reads the rig itself: no `spawnInstances` needed. Stock and shader materials are
+  patched, so pass a clone (a ShaderMaterial calls `poolPoint(position)`); a WebGPU
+  node material takes `(await pooledNodes(pools)).position` as its `positionNode`.
+  Nothing is culled: draws fall, triangles rise. `setOrigin(x, y, z)` moves the world at one matrix a body.
 - NOTHING GREW: declare `rejects` as an output and read `reason` (`overlap`,
   `sweep`, `spacing`, a condition's name, `limit <tag>`) and `hitId`.
 - IDS: `pieceId` (u32 x2) hashes the parent, the socket and the place on it,
@@ -2590,7 +2599,7 @@ multi-asset since v0.8.0:
   so a `WebGPURenderer` draws it exactly as a `WebGLRenderer` does. A
   CPU-produced column reaching a WebGPU/TSL material is the SUPPORTED
   path for per-instance data in a shader and nothing in this section
-  touches it. The library ships the data, not the shader — no `three/tsl`
+  touches it. It ships the data, not the shader — no `three/tsl`
   import, `normalized`/`gpuType` at three's defaults — so the material is
   the host's to write. DO NOT SET `gpuType` ON AN INTEGER CHANNEL — this
   file said the opposite twice and it was wrong both times. MEASURED on a

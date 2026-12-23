@@ -50,6 +50,8 @@ export interface RigMotionLinks {
   /** 4 per link: span / u, u, cosh(mid), sinh(mid). All 0 for a straight one. `u` is at most 17.4. */
   readonly shape: Float32Array;
   readonly radius: Float32Array;
+  /** 1 for a link between two places on the body that never moves: its `ends` and `shape` are as they were made. */
+  readonly still: Uint8Array;
 }
 
 function fail(message: string): never {
@@ -249,9 +251,12 @@ export class RigMotion {
       ends: new Float32Array(m * 6),
       shape: new Float32Array(m * 4),
       radius: new Float32Array(m),
+      still: new Uint8Array(m),
     };
     if (rig !== undefined && m > 0) this.readLinks(rig);
     this.update();
+    // From here on: `update` has hung them all once.
+    for (let l = 0; l < m; l++) if (this.linkBody[l * 2] === 0 && this.linkBody[l * 2 + 1] === 0) this.links.still[l] = 1;
   }
 
   /** The body with this id (its `body` column, two u32), or -1. */
@@ -454,8 +459,9 @@ export class RigMotion {
 
   private updateLinks(): void {
     const { linkBody, linkRest: r, linkLength, linkStraight, delta: d } = this;
-    const { count, ends, shape } = this.links;
+    const { count, ends, shape, still } = this.links;
     for (let l = 0; l < count; l++) {
+      if (still[l] === 1) continue;
       const o = l * 6;
       const i = linkBody[l * 2] * 12;
       const j = linkBody[l * 2 + 1] * 12;

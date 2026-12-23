@@ -9,7 +9,9 @@
  * falls on all of them. Prints a table and exits 1 when a target is missed
  * by more than half, which a busy machine alone does not explain.
  */
+import { BoxGeometry, MeshBasicMaterial } from "three";
 import { createPointCloud, makeGeometryItem } from "../dist/index.js";
+import { PooledInstances } from "../dist/three/index.js";
 import { RigMotion, registerKit, rigAttach, rigGrow, rigLink, rigPorts } from "../dist/rig/index.js";
 
 const UP = [0, 1, 0];
@@ -250,6 +252,29 @@ const swung5k = swing(bare5k);
 const tied = tie(hang(bare5k), ["tip", "rail"], { max: 500 });
 const motion = new RigMotion(tied.bodies[0].geo, tied.rig[0].geo);
 if (motion.count !== 501 || motion.links.count !== 500) throw new Error(`bench:rig: the frame must be of 500 bodies and 500 cables, and has ${motion.count - 1} and ${motion.links.count}`);
+/** Every piece of `geo` drawn by one mesh a type: what a host does as a block lands, and each frame that it moves. */
+const poolsOver = (geo) => {
+  const pools = new PooledInstances();
+  for (const id of new Set(geo.attrs.point.require("pieceType").stringTable)) if (id !== "") pools.mesh(id, new BoxGeometry(), new MeshBasicMaterial());
+  pools.links("cable", new BoxGeometry(), new MeshBasicMaterial());
+  return pools;
+};
+const blockGeo = ported().rig[0].geo;
+const blockPools = poolsOver(blockGeo);
+const landed = () => {
+  const cell = blockPools.add(blockGeo);
+  blockPools.update();
+  blockPools.remove(cell);
+  return cell.instances;
+};
+const movingPools = poolsOver(tied.rig[0].geo);
+const movingCell = movingPools.add(tied.rig[0].geo, { motion });
+const posed = () => {
+  frame(motion);
+  movingPools.pose(movingCell);
+  movingPools.update();
+  return 500;
+};
 const CASES = [
   { name: "finite rig, three passes", target: 30, run: () => rig(starts5k, 2260, 40) },
   { name: "one block, three passes", target: 2, times: 10, run: () => rig(startsBlock, 90, 12) },
@@ -267,6 +292,8 @@ const MOVING = [
   { name: "hatches over a block", run: () => clad(HATCHES, roots(1, 8, "block")) },
   { name: "cables to what swings", run: () => tie(swung5k, "tip").rig[0].geo.primitiveCount },
   { name: "a frame: 500 bodies, 500 cables", target: 0.5, run: () => frame(motion) },
+  { name: "the same, into the pools", target: 0.5, run: posed },
+  { name: "a block into the pools and out", times: 10, run: landed },
 ];
 
 const WARM = 10;

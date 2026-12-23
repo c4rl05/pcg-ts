@@ -81,7 +81,11 @@ see the comment there before adding one):
 Subpath exports (each its own entry in `tsup.config.ts` and
 `package.json` `exports`; keep them out of the root import):
 
-- `src/three` — three.js interop (optional peer dep; core never imports three)
+- `src/three` — three.js interop (optional peer dep; core never imports three).
+  `PooledInstances` draws every cell's instances of an asset in one call:
+  `instancePool.ts` is the bookkeeping, `pooledShaders.ts` and `pooledNodes.ts`
+  the same reading of a record in GLSL and TSL, held together in pixels by
+  `tests/pooledInstancesRender.test.ts`
 - `src/gpu` — `pcg-ts/gpu`: WGSL compiler for the field grammar plus the
   WebGPU device runtime, fused device-resident runs, device transforms.
   Typed structurally, so it needs no WebGPU type dependency
@@ -161,7 +165,8 @@ a parent — these are three different kinds of thing and the old single
   hatches. Both pages move their instances with the shader patch in
   `shared/rigBodies.ts`. `trusses` is the endless one: a level of cubes, each a
   block begun by `rigPorts` and solved alone on a worker, with the camera flying a
-  lane through them; "Show blocks" marks which ports a block joins through.
+  lane through them; "Show blocks" marks which ports a block joins through. It
+  draws them all from one `PooledInstances`, and swings the bars that hang in them.
   `lanterns` is the material: a `u32` `seed`
   channel drives hue, pulse phase and rate through a `ShaderMaterial`, so
   the graph settles structure while the host owns the clock — which no

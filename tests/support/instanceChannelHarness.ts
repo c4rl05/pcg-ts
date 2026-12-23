@@ -2,8 +2,10 @@
  * NODE HALF of the instance-channel render harness: bundle the page,
  * serve it, drive a real browser at it, and hand the pixels back.
  *
- * `tests/instanceChannelRender.test.ts` is the only consumer;
- * `./instanceChannelPage.ts` is the page it runs. The split is the same
+ * `tests/instanceChannelRender.test.ts` runs `./instanceChannelPage.ts`
+ * with it, and `tests/pooledInstancesRender.test.ts` runs
+ * `./pooledInstancesPage.ts`, which answers to the same
+ * `window.__pcgChannels`. The split is the same
  * one `src/gpu`'s device suites use — the browser/device side is a
  * PROGRAM bundled by PATH through esbuild and never imported, because
  * importing it into a vitest worker would pull `three` and `document`
@@ -165,12 +167,12 @@ function serveDir(dir: string): Promise<{ server: Server; port: number }> {
  * The output directory is pid-suffixed because vitest runs files in
  * parallel workers and two of them must not race on one path.
  */
-async function bundlePage(): Promise<string> {
+async function bundlePage(entry: string): Promise<string> {
   const { build } = await import("esbuild");
-  const outDir = join(CACHE, `page-${process.pid}`);
+  const outDir = join(CACHE, `${entry.replace(/\W/g, "-")}-${process.pid}`);
   mkdirSync(outDir, { recursive: true });
   await build({
-    entryPoints: [join(HERE, "instanceChannelPage.ts")],
+    entryPoints: [join(HERE, entry)],
     bundle: true,
     format: "esm",
     platform: "browser",
@@ -203,9 +205,9 @@ export interface ConsoleLine {
   readonly text: string;
 }
 
-export interface Harness {
+export interface Harness<Request = RunRequest, Result = RunResult> {
   /** Render every case and read the pixels back. */
-  run(request: RunRequest): Promise<RunResult>;
+  run(request: Request): Promise<Result>;
   /** Errors the page raised, across every run so far. */
   readonly errors: readonly string[];
   /**
@@ -253,8 +255,8 @@ export interface Harness {
  * get a GL context, which is the one failure worth distinguishing from a
  * failed assertion.
  */
-export async function openHarness(): Promise<Harness> {
-  const outDir = await bundlePage();
+export async function openHarness<Request = RunRequest, Result = RunResult>(entry = "instanceChannelPage.ts"): Promise<Harness<Request, Result>> {
+  const outDir = await bundlePage(entry);
   const { server, port } = await serveDir(outDir);
   const browser: Browser = await puppeteer.launch({
     headless: false,
@@ -318,8 +320,9 @@ export async function openHarness(): Promise<Harness> {
   return {
     errors,
     console: lines,
-    async run(request: RunRequest): Promise<RunResult> {
-      return await page.evaluate((req) => window.__pcgChannels.run(req), request as RunRequest);
+    async run(request: Request): Promise<Result> {
+      // The page named by `entry` is the one that knows both shapes.
+      return (await page.evaluate((req) => window.__pcgChannels.run(req), request as unknown as RunRequest)) as unknown as Result;
     },
     async settle(): Promise<void> {
       const STEP_MS = 250;

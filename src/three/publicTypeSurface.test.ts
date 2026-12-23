@@ -42,20 +42,22 @@ import { entryPointSurface } from "../publicTypeSurface.testsupport.js";
  */
 const THREE_TYPE_SURFACE = [
   "AssetMap", "DeviceCellBounds", "DeviceInstanceAdapter", "DeviceInstanceBinding",
-  "DeviceInstanceContext", "InstancedAsset", "ToBufferGeometryOptions",
+  "DeviceInstanceContext", "InstancePool", "InstancedAsset", "PoolRange", "PooledAddOptions",
+  "PooledCell", "PooledInstances", "PooledInstancesOptions", "PooledMotion", "PooledNodes",
+  "ToBufferGeometryOptions",
   "ToInstancedMeshesOptions", "ToPointsOptions", "ToThreeGeometryOptions",
   "WebGpuInstanceAdapter", "WebGpuInstanceAdapterOptions", "WebGpuInstanceAdapterStats",
   "WebGpuRendererLike", "WorldThreeBinding", "WorldThreeBindingOptions",
 ] as const;
 
 /**
- * What this entry exports as a type AND a value: the one `class` here.
+ * What this entry exports as a type AND a value: the classes here.
  *
  * Kept beside the type list because it is a SUBSET of it, not a third
  * surface -- it already appears in THREE_TYPE_SURFACE and in the value
  * pin.
  *
- * A single entry is not a reason to assert the count instead. It catches
+ * A short list is not a reason to assert the count instead. It catches
  * nothing the other two would miss, and saying so is the honest version:
  * `dual` is `types ∩ values` and BOTH sides are pinned, so demoting
  * `WorldThreeBinding` to an interface fails the value pin next door as
@@ -64,7 +66,7 @@ const THREE_TYPE_SURFACE = [
  * that consequence is worth stating where the name is, rather than
  * inferring it from a name that quietly left another list.
  */
-const DUAL_SURFACE = ["WorldThreeBinding"] as const;
+const DUAL_SURFACE = ["InstancePool", "PooledInstances", "WorldThreeBinding"] as const;
 
 /** Building a program is seconds, not milliseconds. */
 const PROGRAM_MS = 120_000;

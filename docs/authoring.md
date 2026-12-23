@@ -2865,8 +2865,8 @@ here as "this stalls your frame", which is the opposite of what is true.
   `InstancedBufferAttribute` is as valid under `WebGPURenderer` as under
   `WebGLRenderer`. A CPU-produced column reaching a WebGPU material is
   the whole supported path for per-instance data in your shaders, and it
-  is the one to plan on. What the library ships is the DATA, not the
-  shader: nothing here imports `three/tsl` or writes a material, and
+  is the one to plan on. What this route ships is the DATA, not the
+  shader: it imports no `three/tsl` and writes no material, and
   `normalized`/`gpuType` are left at three's defaults, so declaring the
   attribute (a TSL `attribute()` node, a `ShaderMaterial`, an
   `onBeforeCompile` patch) — and the shader-side type of an integer
@@ -4579,9 +4579,8 @@ function frame(seconds: number) {
   change from rest, in the world, with the parents' already in it. So where a
   piece is now is its body's matrix times its instance matrix, and at rest every
   matrix is the identity.
-- With many instances, leave the instance matrices alone. Upload `matrices` and
-  let the vertex shader do the product: `body[bodyIndex] * instanceMatrix`, with
-  `bodyIndex` declared as an `int`.
+- With many instances, leave the instance matrices alone and let the vertex shader
+  do the product. `PooledInstances` does that; see "Drawing many blocks at once".
 - Pick joints by `motion.tag[i]`, which is `jointTag`, or by id with
   `indexOf(hi, lo)`. `min`, `max` and `swing` hold the limits. A body's number
   can change from one cook to the next. Its id lasts as a `pieceId` does.
@@ -4663,7 +4662,8 @@ On the development desktop, 5,000 pieces in three passes cook in about 26 ms,
 and a block of 200 pieces in about 1.5 ms. What moves costs more to place, because
 the room for its whole way is tested: hanging 500 moving bodies, 2,400 pieces in
 all, under that rig takes about 75 ms. A frame of `RigMotion` with 500 bodies and
-500 cables takes about 0.12 ms.
+500 cables takes about 0.12 ms, and 0.27 ms with the pools below filled from it.
+A block of 200 pieces goes into the pools and out again in 0.03 ms.
 
 A field in a rule is evaluated once per wave, over every open socket of that
 wave together, so it costs per wave and not per candidate. A structure that
@@ -4765,6 +4765,66 @@ What this cannot do, because a block never sees the next one:
   socket to tie to, which each side ties its half to.
 - **Structures thin out near the borders**, as nothing but the ports' own pieces
   may go over. More ports, and longer blocks, show it less.
+
+### Drawing many blocks at once
+
+A mesh per block per piece is a draw each, hundreds a frame. `PooledInstances`,
+from `pcg-ts/three`, draws each piece of the kit ONCE, however many blocks are up,
+and moves whole blocks and joints without rewriting an instance.
+
+```ts
+import { firstGeometry } from "pcg-ts";
+import { RigMotion } from "pcg-ts/rig";
+import { PooledInstances } from "pcg-ts/three";
+
+const pools = new PooledInstances();
+for (const [piece, geometry] of Object.entries(models)) pools.mesh(piece, geometry, steel.clone());
+pools.links("cable", tube, rubber); // a tube of radius 1, from x = 0 to x = 1
+scene.add(pools.object);
+
+// A block arrives:
+const rig = firstGeometry(outputs.rig)!;
+const motion = new RigMotion(firstGeometry(outputs.bodies)!, rig);
+const cell = pools.add(rig, { motion, origin: ctx.min, birth: seconds });
+// It moves: set the joints, then
+motion.update();
+pools.pose(cell);
+// It leaves:
+pools.remove(cell);
+
+// Once a frame, before rendering:
+pools.update();
+```
+
+- `add` reads the rig itself, so the graph needs no `spawnInstances`. Any point
+  cloud will do: `assetAttr` names the string attribute that picks the mesh, and
+  what a cloud lacks is left plain. Leave `motion` out when nothing moves and there
+  are no links to draw.
+- **Materials.** A stock or shader material passed to `mesh` or `links` is patched
+  to read the pool, and can draw nothing else until `pools.dispose()`, so pass a
+  clone. Set an `onBeforeCompile` of your own first, on the clone, as `clone()`
+  leaves it out. Displacement, morphs and shadows work. In a `ShaderMaterial` call `poolPoint(position)` and `poolNormal(normal)`
+  for where a vertex is, and `poolRandom()`, `poolAlong()`, `poolGroup()`,
+  `poolGroupIndex()`, `poolSide()` and `poolBirth()` for the rest.
+- **WebGPU.** A node material is not patched. Give it nodes:
+  `const nodes = await pooledNodes(pools)`, then
+  `material.positionNode = nodes.position`, or `nodes.linkPosition` for links.
+- **One piece drawn several ways**, such as a lamp, its lens and its beam: call
+  `mesh` once for each. They share the records.
+- **Far from the origin**, an f32 cannot hold a millimetre. Give each block's own
+  corner as `origin`, and call `pools.setOrigin(x, y, z)` with a point near the
+  camera, which then is drawn at 0,0,0. That rewrites one matrix a body.
+- **Nothing is culled**: a pool draws all it holds, in view or not, and again for
+  each shadow. In the `trusses` demo that took a frame from 947 draws to 26 and the
+  main thread from 2.6 ms to 1.0, and nearly doubled the triangles: 12 million to
+  23, and the GPU from 2.5 ms to 3.5 on a fast card. Hold what is near, and give
+  far or small things simple models.
+- One renderer should draw them. With a second, every change uploads everything.
+
+An instance is 64 bytes, and reaches the shader through one vertex buffer.
+`InstancePool` is the bookkeeping alone, for a host that uploads its own way:
+`alloc`, `free`, `compact`, `highWater`, and `takeDirty` for what to upload. The
+words of a record are listed at the top of `src/three/pooledInstances.ts`.
 
 ## Staged pipelines
 

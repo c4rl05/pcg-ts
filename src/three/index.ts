@@ -88,3 +88,17 @@ export {
   type WebGpuInstanceAdapterStats,
   type WebGpuRendererLike,
 } from "./webgpuInstances.js";
+/**
+ * Every cell's instances of an asset in one draw. `InstancePool` is the
+ * bookkeeping alone, with no renderer in it; `PooledInstances` draws with it,
+ * and `pooledNodes` is what a WebGPU node material reads it through.
+ */
+export { InstancePool, POOL_RECORD_WORDS, type PoolRange } from "./instancePool.js";
+export {
+  PooledInstances,
+  type PooledAddOptions,
+  type PooledCell,
+  type PooledInstancesOptions,
+  type PooledMotion,
+} from "./pooledInstances.js";
+export { pooledNodes, type PooledNodes } from "./pooledNodes.js";

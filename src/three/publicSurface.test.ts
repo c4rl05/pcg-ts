@@ -26,6 +26,9 @@ const THREE_SURFACE = [
   "materialListOf", "ownsGeometry", "ownsMaterial",
   "toBufferGeometry", "toDeviceInstanceObjects",
   "toInstancedMeshes", "toLineGeometry", "toPointsObject",
+  // One draw per asset, whatever the number of cells: the bookkeeping, the
+  // three.js side of it, and what a WebGPU node material reads it through.
+  "InstancePool", "POOL_RECORD_WORDS", "PooledInstances", "pooledNodes",
 ] as const;
 
 describe("public surface: pcg-ts/three", () => {

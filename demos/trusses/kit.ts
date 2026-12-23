@@ -1,6 +1,6 @@
 /**
- * The kit: the rig demo's section, joiner, corners and lamp, and three pieces
- * of this page's own.
+ * The kit: the rig demo's section, joiner, corners and lamp, its bar on a
+ * pole that swings, and three pieces of this page's own.
  *
  * THE LATTICE IS WHAT LETS RUNS MEET. A run of truss is a section, a joint, a
  * section, a joint. The joint is 0.7 m whether it is a joiner or a corner, and
@@ -34,7 +34,7 @@ export const HALF_SECTION = SECTION_LENGTH / 2;
  */
 const PLAY = 0.001;
 
-const KEPT = ["joiner", "cornerLeft", "cornerRight", "head"];
+const KEPT = ["joiner", "cornerLeft", "cornerRight", "bracket", "pole", "bar", "head"];
 const kept = RIG_KIT.pieces.filter((p) => KEPT.includes(p.id));
 const section = {
   ...RIG_KIT.pieces.find((p) => p.id === "section")!,
