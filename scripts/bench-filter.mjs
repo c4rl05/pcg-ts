@@ -19,7 +19,8 @@ const control = makeField("grid-control", 1, ({ geo }) => {
 console.log(process.version, cpus()[0].model, "median ms per uncached cook");
 const rows = [];
 for (const [n, expected, batch] of [[10, 340, 20], [22, 4972, 4], [46, 47932, 1]]) {
-  const graphs = [grid(n, expression), grid(n, control)];
+  // Exposing the grid forces materialization with the same predicate.
+  const graphs = [grid(n, expression), grid(n, control), grid(n, expression, true)];
   const reference = await run(graphs[1], 1, expected);
   const actual = await run(graphs[0], 1, expected);
   for (const key of ["P", "seed"]) {
@@ -27,15 +28,16 @@ for (const [n, expected, batch] of [[10, 340, 20], [22, 4972, 4], [46, 47932, 1]
     const b = reference.attrs.point.require(key).data;
     if (a.length !== b.length || a.some((v, i) => v !== b[i])) throw Error(key + " mismatch");
   }
-  const times = [[], []];
+  const times = graphs.map(() => []);
   for (let round = 0; round < 42; round++) {
-    for (const k of [round % 2, 1 - round % 2]) {
+    for (let offset = 0; offset < graphs.length; offset++) {
+      const k = (round + offset) % graphs.length;
       const start = performance.now();
       for (let i = 0; i < batch; i++) await run(graphs[k], 2 + round * batch + i, expected);
       if (round >= 11) times[k].push((performance.now() - start) / batch);
     }
   }
-  const [standard, onePass] = times.map(t => +t.sort((a, b) => a - b)[15].toFixed(4));
-  rows.push({ candidates: n ** 3, survivors: expected, standard, onePass });
+  const [standard, onePass, exposedGrid] = times.map(t => +t.sort((a, b) => a - b)[15].toFixed(4));
+  rows.push({ candidates: n ** 3, survivors: expected, standard, onePass, exposedGrid });
 }
 console.table(rows);

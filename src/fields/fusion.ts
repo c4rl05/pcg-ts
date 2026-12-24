@@ -1,3 +1,4 @@
+import { position } from "./inputs.js";
 import { peekFieldSpec } from "./spec.js";
 import {
   type ColumnData, type EvalContext, type Field, elementCount, evaluateField, makeField, scalarLiterals,
@@ -14,8 +15,8 @@ export interface Selection {
   keep: number[];
   rejected?: number[];
 }
-type Output = Float32Array | Selection;
-type Kernel = (inputs: ColumnData[], literals: number[], count: number, out: Output) => void;
+type Output = Float32Array | Selection | Uint8Array;
+type Kernel = (inputs: ColumnData[], literals: number[], count: number | Grid, out: Output) => number | void;
 type Run = (ctx: EvalContext, out: Output) => void;
 const plans = new WeakMap<Field, Field>();
 const selectors = new WeakMap<Field, Run | null>();
@@ -65,7 +66,7 @@ function compile(body: string): Kernel | undefined {
   return kernel;
 }
 
-function build(root: Field, select: boolean): Run | undefined {
+function emitPlan(root: Field, grid: boolean) {
   const sources = new Map<string, string>();
   const inputs: Field[] = [];
   const literals: number[] = [];
@@ -109,10 +110,16 @@ function build(root: Field, select: boolean): Run | undefined {
       const width = op.source.tupleSize;
       if (width === undefined || !Number.isSafeInteger(width) ||
           !Number.isSafeInteger(op.index) || op.index < 0 || op.index >= width) return undefined;
+      if (grid) {
+        if (op.source !== position()) return undefined;
+        operations++;
+        return ["px", "py", "pz"][op.index];
+      }
       const source = input(op.source);
       if (!source) return undefined;
       expression = `${source}[i * ${width} + ${op.index}]`;
     } else {
+      if (grid) return undefined;
       const source = input(field);
       if (!source) return undefined;
       // Raw integer attributes and indices have not passed through an f32 store.
@@ -129,7 +136,14 @@ function build(root: Field, select: boolean): Run | undefined {
   const result = emit(root);
   // Require at least two eliminated intermediate columns. The existing
   // scalar kernels already handle a single operation without temporaries.
-  if (!result || !sources.size || operations < 3) return undefined;
+  if (!result || (!grid && !sources.size) || operations < 3) return undefined;
+  return { setup, loop, result, literals, inputs };
+}
+
+function build(root: Field, select: boolean): Run | undefined {
+  const plan = emitPlan(root, false);
+  if (!plan) return undefined;
+  const { setup, loop, result, literals, inputs } = plan;
   // The last operation has already rounded to f32. Apply the filter's
   // nonzero rule here so underflow, signed zero and NaN still drop.
   if (select) {
@@ -149,6 +163,53 @@ function build(root: Field, select: boolean): Run | undefined {
 
 function eligible(field: Field, count: number): boolean {
   return count >= 1024 && !compilationBlocked && scalarOps.get(field)?.kind === "binary";
+}
+
+interface Grid {
+  countX: number;
+  countY: number;
+  countZ: number;
+  origin: readonly number[];
+  spacing: readonly number[];
+}
+type GridSelector = (grid: Grid, flags: Uint8Array) => number;
+const gridSelectors = new WeakMap<Field, GridSelector | null>();
+
+/** Position-only predicates can read the coordinates directly. Round at
+ * exactly the store that would have populated the grid's P column. */
+export function gridSelector(field: Field, count: number): GridSelector | undefined {
+  if (!eligible(field, count)) return undefined;
+  const cached = gridSelectors.get(field);
+  if (cached !== undefined) return cached ?? undefined;
+  const plan = emitPlan(field, true);
+  if (!plan) {
+    gridSelectors.set(field, null);
+    return undefined;
+  }
+  const { setup, loop, result, literals } = plan;
+  const kernel = compile([
+    ...setup,
+    "const { countX, countY, countZ, origin, spacing } = count;",
+    "const [ox, oy, oz] = origin, [sx, sy, sz] = spacing;",
+    "let i = 0, kept = 0;",
+    "for (let z = 0; z < countZ; z++) {",
+    "  const pz = f(oz + z * sz);",
+    "  for (let y = 0; y < countY; y++) {",
+    "    const py = f(oy + y * sy);",
+    "    for (let x = 0; x < countX; x++) {",
+    "      const px = f(ox + x * sx);",
+    ...loop,
+    `      if (${result} > 0 || ${result} < 0) { out[i] = 1; kept++; }`,
+    "      i++;",
+    "    }",
+    "  }",
+    "}",
+    "return kept;",
+  ].join("\n"));
+  if (!kernel) return undefined;
+  const select: GridSelector = (grid, flags) => kernel([], literals, grid, flags) as number;
+  gridSelectors.set(field, select);
+  return select;
 }
 
 /** Returns false without writing anything when ordinary evaluation is needed. */

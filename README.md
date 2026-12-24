@@ -304,6 +304,16 @@ collects point indices directly, skipping the temporary mask column. It
 collects rejected indices only when the graph reads `rest`. Direct field
 evaluation keeps its column cache.
 
+When a `pointGrid` feeds only `filterByExpression` and the graph needs
+only the survivors, eligible scalar expressions over position components
+and constants can run directly on the grid coordinates. The CPU records
+one byte per candidate, then writes positions and seeds for survivors in
+grid order. Seeds use the original grid indices. The cached grid can still
+materialize if a later cook requests it. Exposing the grid as an output,
+requesting `rest`, or enabling the mutation tripwire uses the ordinary
+path. Run `npm run build` followed by `npm run bench:filter` to compare
+the standard graph with one that also exposes the grid (`exposedGrid`).
+
 Fusion uses the JavaScript `Function` constructor with library-defined
 operations. Field names and literal values stay out of the generated source.
 If a content security policy blocks compilation, the first attempt may log

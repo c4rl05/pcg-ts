@@ -21,6 +21,7 @@ import {
   type DataItem,
   type GeometryItem,
 } from "./data.js";
+import { deferredSources } from "./deferred.js";
 import { CookCancelledError, GraphCycleError, GraphValidationError, NodeExecutionError } from "./errors.js";
 import { deriveNodeSeed, type Graph, type NodeState, type OutputDecl } from "./graph.js";
 import { isDataItemValue, isSettled, settledHash } from "./paramValue.js";
@@ -1235,7 +1236,15 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
     } else {
       let outputs: Record<string, DataCollection>;
       try {
-        outputs = await def.execute({
+        // Keep an ordinary revision and cache entry for a deferred source.
+        // Only an untapped edge may skip building its geometry.
+        const defer = !tripwire && deferredSources.get(def);
+        const edges = defer && graph._outFrom.get(id);
+        const item = defer && edges && edges.length === 1 &&
+          !graph._outputs.some(o => o.node === id)
+          ? defer(node.params, seed, graph.require(edges[0].to))
+          : undefined;
+        outputs = item ? { out: [item] } : await def.execute({
           inputs,
           params: node.params,
           seed,

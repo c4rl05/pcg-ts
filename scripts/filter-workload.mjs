@@ -7,7 +7,7 @@ const p = position();
 const x = component(p, 0), y = component(p, 1), z = component(p, 2);
 export const expression = mul(ge(add(mul(x, x), mul(y, y)), 36), eq(mod(z, 4), 2));
 
-export function grid(n, predicate) {
+export function grid(n, predicate, exposeGrid = false) {
   const g = new Graph(0);
   const source = g.add(pointGrid, {
     countX: n, countY: n, countZ: n,
@@ -17,6 +17,7 @@ export function grid(n, predicate) {
     const keep = g.add(filterByExpression, { predicate }, "keep");
     g.connect(source, "out", keep, "in");
     g.output(keep, "out", "out");
+    if (exposeGrid) g.output(source, "out", "full");
   } else {
     g.output(source, "out", "out");
   }

@@ -7,6 +7,8 @@ import { STANDARD_POINT_ATTRS, createPointCloud } from "../data/index.js";
 import { canonicalOneOf } from "../diagnostics/canonical.js";
 import { suggestNames } from "../diagnostics/didYouMean.js";
 import { makeGeometryItem } from "../graph/index.js";
+import { deferredSources } from "../graph/deferred.js";
+import { deferGrid, gridConsumers } from "./gridFilter.js";
 import { hashCombine, hashFloat } from "../random/index.js";
 import { standardNode } from "./registry.js";
 import type {
@@ -63,28 +65,41 @@ export const pointGrid = standardNode<PointGridParams, PointGridInputs, PointGri
     },
   },
   execute({ params, seed }) {
-    const { countX, countY, countZ } = params;
-    const [sx, sy, sz] = params.spacing;
-    const [ox, oy, oz] = params.origin;
-    const n = countX * countY * countZ;
-    const geo = createPointCloud(n);
-    const P = geo.attrs.point.require("P").writable();
-    const seeds = geo.attrs.point.require("seed").writable();
-    let i = 0;
-    for (let z = 0; z < countZ; z++) {
-      for (let y = 0; y < countY; y++) {
-        for (let x = 0; x < countX; x++) {
-          P[i * 3] = ox + x * sx;
-          P[i * 3 + 1] = oy + y * sy;
-          P[i * 3 + 2] = oz + z * sz;
-          seeds[i] = hashCombine(seed, i);
-          i++;
-        }
-      }
-    }
+    const geo = buildGrid(params, seed);
     return { out: [makeGeometryItem(geo)] };
   },
 });
+
+deferredSources.set(pointGrid, (params, seed, consumer) => {
+  if (!gridConsumers.has(consumer.def)) return undefined;
+  const grid = params as unknown as PointGridParams;
+  const n = grid.countX * grid.countY * grid.countZ;
+  if (n < 1024 || n > 0x3fffffff || ![grid.countX, grid.countY, grid.countZ].every(v => Number.isSafeInteger(v) && v > 0)) return undefined;
+  return deferGrid(grid, seed, buildGrid, consumer.params.predicate);
+});
+
+function buildGrid(params: PointGridParams, seed: number) {
+  const { countX, countY, countZ } = params;
+  const [sx, sy, sz] = params.spacing;
+  const [ox, oy, oz] = params.origin;
+  const n = countX * countY * countZ;
+  const geo = createPointCloud(n);
+  const P = geo.attrs.point.require("P").writable();
+  const seeds = geo.attrs.point.require("seed").writable();
+  let i = 0;
+  for (let z = 0; z < countZ; z++) {
+    for (let y = 0; y < countY; y++) {
+      for (let x = 0; x < countX; x++) {
+        P[i * 3] = ox + x * sx;
+        P[i * 3 + 1] = oy + y * sy;
+        P[i * 3 + 2] = oz + z * sz;
+        seeds[i] = hashCombine(seed, i);
+        i++;
+      }
+    }
+  }
+  return geo;
+}
 
 /**
  * The column types `pointList` accepts, in the order its description lists

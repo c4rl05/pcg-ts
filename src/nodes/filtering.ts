@@ -46,6 +46,7 @@ import {
   testedBoxes,
 } from "./boxTable.js";
 import { standardNode } from "./registry.js";
+import { filterGrid, gridConsumers } from "./gridFilter.js";
 import {
   CANCEL_STRIDE,
   type FieldParam,
@@ -55,6 +56,7 @@ import {
   readComp,
   requireFinitePlainParam,
   requireGeometry,
+  requireGeometryItem,
   requireScalarColumn,
   requireVec3Column,
   resolveOn,
@@ -1256,11 +1258,16 @@ export const filterByExpression = standardNode<
     topology: TOPOLOGY_PARAM,
   },
   execute({ inputs, params, seed: nodeSeed, readOutputs }) {
-    const geo = requireGeometry(inputs, "in", "filterByExpression");
+    const item = requireGeometryItem(inputs, "in", "filterByExpression");
     const keepTopology = requireTopologyRule("filterByExpression", params.topology);
     // Decided once: absent `readOutputs` (a direct execute call) builds
     // every output, so skipping `rest` is never the default.
     const buildRest = readOutputs === undefined || readOutputs.has("rest");
+    if (!buildRest) {
+      const selected = filterGrid(item, params.predicate);
+      if (selected) return { out: [makeGeometryItem(selected)], rest: [] };
+    }
+    const geo = item.geo;
     const seed = params.seed === 0 ? nodeSeed : hashCombine(nodeSeed, params.seed);
     // Deliberately NOT a `gpu: "fields"` adopter, unlike every other node
     // with a field-capable param. The device path is a documented
@@ -1308,6 +1315,8 @@ export const filterByExpression = standardNode<
     };
   },
 });
+
+gridConsumers.add(filterByExpression);
 
 /**
  * Resolve one of {@link selfPrune}'s field-capable params to exactly one
