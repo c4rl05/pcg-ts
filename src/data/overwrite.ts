@@ -47,6 +47,40 @@ function state(set: AttributeSet): SetState {
   return set as unknown as SetState;
 }
 
+// Like SetState, keep this construction path out of the public API.
+// Only fresh numeric columns known to hold the default at every slot can
+// use it. Attribute clears the marker before exposing any dense storage.
+interface UniformState {
+  _uniformCapacity: number;
+}
+
+export function isUniformDefault(attr: Attribute): boolean {
+  return (attr as unknown as UniformState)._uniformCapacity > 0;
+}
+
+/** Initialize a fresh column at its default. For an exact-sized numeric
+ * column we can defer full allocation until a caller needs the array. */
+export function addUniformDefault(
+  set: AttributeSet,
+  name: string,
+  type: AttrType,
+  tupleSize: number,
+  value: AttrDefault,
+  defer = true,
+): void {
+  const s = state(set);
+  if (s.map.has(name)) throw new Error(`attribute "${name}" already exists`);
+  const compact = defer && type !== "string" && s._capacity === s._count && s._count > 1;
+  const attr = new Attribute(name, type, tupleSize, compact ? 1 : s._capacity, value);
+  const tuple = attr.defaultValue;
+  // Fresh storage already holds +0. String defaults occupy table slot 0.
+  if (s._count && typeof tuple !== "string" && !tuple.every(v => Object.is(v, 0))) {
+    attr.fillDefault(0, compact ? 1 : s._count);
+  }
+  if (compact) (attr as unknown as UniformState)._uniformCapacity = s._capacity;
+  s.map.set(name, attr);
+}
+
 /**
  * {@link AttributeSet.resize} for a caller that knows the FINAL count and
  * writes every element in `[previous count, count)` of every column before

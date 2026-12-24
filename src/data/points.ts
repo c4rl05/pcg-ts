@@ -1,5 +1,5 @@
 import { Geometry } from "./geometry.js";
-import { addForOverwrite, resizeForOverwrite } from "./overwrite.js";
+import { addUniformDefault, resizeForOverwrite } from "./overwrite.js";
 import type { AttrType } from "./types.js";
 
 /** Descriptor of one standard point attribute. */
@@ -36,16 +36,13 @@ export const STANDARD_POINT_ATTRS: readonly StandardPointAttr[] = [
 export function createPointCloud(count = 0): Geometry {
   const geo = new Geometry();
   const points = geo.attrs.point;
-  // Size the empty set first so each column allocates just once.
+  // Size the empty set first so dense arrays have no spare slots.
   resizeForOverwrite(points, count);
   for (const spec of STANDARD_POINT_ATTRS) {
-    const attr = addForOverwrite(points, spec.name, spec.type, spec.tupleSize, spec.defaultValue);
-    // Only fresh typed arrays already contain +0 throughout. Reused
-    // storage still needs the normal resize fill, even for zero defaults.
-    const value = attr.defaultValue;
-    if (count && (typeof value === "string" || !value.every(v => Object.is(v, 0)))) {
-      attr.fillDefault(0, count);
-    }
+    // Sources normally write positions and seeds immediately. The remaining
+    // attributes often stay at their defaults through several filters.
+    const defer = spec.name !== "P" && spec.name !== "seed";
+    addUniformDefault(points, spec.name, spec.type, spec.tupleSize, spec.defaultValue, defer);
   }
   return geo;
 }

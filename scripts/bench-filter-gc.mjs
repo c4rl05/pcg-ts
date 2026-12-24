@@ -30,14 +30,21 @@ if (census) {
 const { expression, grid, run } = await import("./filter-workload.mjs");
 const counts = { 10: 340, 22: 4972, 46: 47932 };
 const scenarios = [
-  ["grid", [46]], ["filtered", [46]], ["varying", [10, 22, 46]],
+  ["grid", [46]], ["filtered", [46]], ["varying", [10, 22, 46]], ["dense output", [46]],
 ];
 const rows = [];
 for (const [name, sizes] of scenarios) {
   const graphs = sizes.map(n => grid(n, name === "grid" ? undefined : expression));
-  const cook = i => {
+  const cook = async i => {
     const k = i % sizes.length, n = sizes[k];
-    return run(graphs[k], i + 1, name === "grid" ? n ** 3 : counts[n]);
+    const geo = await run(graphs[k], i + 1, name === "grid" ? n ** 3 : counts[n]);
+    // Charge materialization to consumers that request all output buffers.
+    // This includes obtaining the arrays, not iterating over their contents.
+    if (name === "dense output") {
+      for (const attr of geo.attrs.point) {
+        if (attr.data.length !== geo.pointCount * attr.tupleSize) throw Error("Bad dense length");
+      }
+    }
   };
   if (census) {
     for (let i = 0; i < sizes.length; i++) await cook(i);

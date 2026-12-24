@@ -136,7 +136,7 @@ describe("addForOverwrite", () => {
 });
 
 describe("the overwrite sizing is not public", () => {
-  const INTERNAL = ["resizeForOverwrite", "addForOverwrite"];
+  const INTERNAL = ["resizeForOverwrite", "addForOverwrite", "addUniformDefault", "isUniformDefault"];
 
   it("is absent from the root import", () => {
     for (const name of INTERNAL) expect(name in root).toBe(false);

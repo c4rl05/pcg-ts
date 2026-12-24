@@ -46,7 +46,7 @@ function normalizeDefault(
 }
 
 /**
- * A single named attribute column: SoA typed-array storage holding
+ * A single named attribute column. The dense view always holds
  * `capacity * tupleSize` scalars. Values follow typed-array conversion
  * semantics (`bool` stores 0/1 bytes, integer types truncate/wrap).
  * String attributes store Uint32 indices into {@link Attribute.stringTable}.
@@ -74,6 +74,19 @@ export class Attribute<T extends AttrType = AttrType> {
   readonly stringTable: string[] = [];
 
   private _data: AttrTypeMap[T];
+  // A fresh uniform column stores one typed tuple until it exposes dense
+  // storage. Never infer uniformity again once a caller can hold that array.
+  private _uniformCapacity = 0;
+
+  private materialize(capacity: number): void {
+    const tuple = this._data;
+    const previous = this._uniformCapacity;
+    this._data = new ATTR_CTORS[this.type](capacity * this.tupleSize);
+    this._uniformCapacity = 0;
+    // Use the original typed tuple, including signed zeros. Newly allocated
+    // storage already holds +0. Only the old range is live on growth.
+    if (!tuple.every(v => Object.is(v, 0))) this.fill(tuple, 0, previous);
+  }
   /**
    * Whether `_data` may also be reached from another {@link Attribute} —
    * set on BOTH columns when one is derived from the other, cleared on
@@ -108,6 +121,7 @@ export class Attribute<T extends AttrType = AttrType> {
    * `resize` or a {@link writable} call.
    */
   get data(): ReadonlyAttrData<AttrTypeMap[T]> {
+    if (this._uniformCapacity) this.materialize(this._uniformCapacity);
     // The one cast the read view costs. `AttrTypeMap[T]` is assignable to
     // `ReadonlyAttrData<AttrTypeMap[T]>` for every concrete `T` (the
     // conditional resolves and the array has every member the view names),
@@ -129,6 +143,7 @@ export class Attribute<T extends AttrType = AttrType> {
    * is the pre-write copy.
    */
   writable(): AttrTypeMap[T] {
+    if (this._uniformCapacity) this.materialize(this._uniformCapacity);
     if (this._shared) {
       const next = new ATTR_CTORS[this.type](this._data.length);
       next.set(this._data);
@@ -142,9 +157,9 @@ export class Attribute<T extends AttrType = AttrType> {
     return this._name;
   }
 
-  /** Elements this column can hold without reallocating. */
+  /** Logical storage capacity, including a deferred dense allocation. */
   get capacity(): number {
-    return this._data.length / this.tupleSize;
+    return this._uniformCapacity || this._data.length / this.tupleSize;
   }
 
   /**
@@ -157,7 +172,11 @@ export class Attribute<T extends AttrType = AttrType> {
 
   /** Read one component of an element. */
   get(index: number, component = 0): number {
-    return this._data[index * this.tupleSize + component];
+    const offset = index * this.tupleSize + component;
+    if (this._uniformCapacity && offset >= 0 && offset < this._uniformCapacity * this.tupleSize) {
+      return this._data[offset % this.tupleSize];
+    }
+    return this._data[offset];
   }
 
   /** Write one component of an element. */
@@ -168,6 +187,11 @@ export class Attribute<T extends AttrType = AttrType> {
   /** Read a whole element tuple, reusing `out` when provided. */
   getTuple(index: number, out: number[] = []): number[] {
     const ts = this.tupleSize;
+    if (this._uniformCapacity) {
+      out.length = ts;
+      for (let k = 0; k < ts; k++) out[k] = this.get(index, k);
+      return out;
+    }
     const offset = index * ts;
     const data = this._data;
     out.length = ts;
@@ -375,6 +399,10 @@ export class Attribute<T extends AttrType = AttrType> {
    * changes nothing, sharing included.
    */
   _grow(capacity: number): void {
+    if (this._uniformCapacity) {
+      if (capacity > this._uniformCapacity) this.materialize(capacity);
+      return;
+    }
     const needed = capacity * this.tupleSize;
     if (this._data.length >= needed) return;
     const next = new ATTR_CTORS[this.type](needed);
@@ -390,6 +418,7 @@ export class Attribute<T extends AttrType = AttrType> {
 
   /** @internal Reset the default value (re-normalized and validated). */
   _setDefault(defaultValue: AttrDefault | undefined): void {
+    if (this._uniformCapacity) this.materialize(this._uniformCapacity);
     this._default = normalizeDefault(this.type, this.tupleSize, defaultValue);
   }
 

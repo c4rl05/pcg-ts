@@ -1,13 +1,13 @@
 // NOTE: this helper lives in src/graph for now to keep module ownership
 // clean during parallel development; it may move to src/data later.
 import { DOMAINS, Geometry, type Domain } from "../data/index.js";
-import { addForOverwrite, resizeForOverwrite } from "../data/overwrite.js";
+import { addForOverwrite, addUniformDefault, isUniformDefault, resizeForOverwrite } from "../data/overwrite.js";
 
 // ONE PASS PER COLUMN. `to` is a fresh geometry's set and holds no
 // columns yet — the point set is empty, and the topology install and the
 // constructor only SIZE the vertex, primitive and detail sets — so it is
 // sized first, at exactly `from.count`, while that is still just a number.
-// Each column is then created uninitialized and written whole by one
+// Uniform defaults get their own tuple. Other columns are written by one
 // `copyFrom` over `[0, from.count)`: the default fill this used to run
 // first was overwritten element for element before anything read it.
 function copyDomain(src: Geometry, dst: Geometry, domain: Domain): void {
@@ -16,6 +16,10 @@ function copyDomain(src: Geometry, dst: Geometry, domain: Domain): void {
   const n = from.count;
   resizeForOverwrite(to, n);
   for (const attr of from) {
+    if (isUniformDefault(attr)) {
+      addUniformDefault(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
+      continue;
+    }
     addForOverwrite(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue).copyFrom(
       attr,
       0,

@@ -76,7 +76,7 @@
  */
 import { Attribute, type AttributeSet } from "./attribute.js";
 import { Geometry } from "./geometry.js";
-import { addForOverwrite, resizeForOverwrite } from "./overwrite.js";
+import { addForOverwrite, addUniformDefault, isUniformDefault, resizeForOverwrite } from "./overwrite.js";
 import { DOMAINS, type AttrData, type Domain } from "./types.js";
 
 /**
@@ -139,7 +139,7 @@ function shareColumn(set: AttributeSet, src: Attribute, count: number): void {
 // ONE PASS PER COLUMN, and the same shape as the clone's: `to` is a fresh
 // geometry's set and holds no columns yet, so it is sized first, at
 // exactly `from.count`, while that is still just a number. Each column
-// then either lends its storage or — a string column — is created
+// then lends its dense storage, copies its uniform tuple, or (for strings) is created
 // uninitialized and written whole by one `copyFrom`, whose re-interning is
 // what the fingerprint depends on.
 function deriveDomain(src: Geometry, dst: Geometry, domain: Domain): void {
@@ -148,7 +148,10 @@ function deriveDomain(src: Geometry, dst: Geometry, domain: Domain): void {
   const n = from.count;
   resizeForOverwrite(to, n);
   for (const attr of from) {
-    if (attr.type === "string") {
+    if (isUniformDefault(attr)) {
+      // A private tuple costs less than sharing a materialized column.
+      addUniformDefault(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
+    } else if (attr.type === "string") {
       addForOverwrite(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue).copyFrom(
         attr,
         0,

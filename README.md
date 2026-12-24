@@ -289,6 +289,12 @@ Raw numbers and tuples coerce to constants wherever a field is accepted
 attribute storage: treat them as read-only, and re-evaluate with a fresh
 context after mutating the geometry.
 
+`createPointCloud` allocates positions and seeds up front. Rotation, scale,
+density, bounds and color each start as one default tuple. Use `get` or
+`getTuple` to read individual values without expanding the column. The
+first request for `data` or `writable()` allocates the full typed array.
+Cloning and filtering can keep untouched defaults compact.
+
 When resolving node parameters on the CPU, pcg-ts can fuse a chain of scalar
 arithmetic and comparisons into one loop. It rounds intermediate results to
 Float32 as usual. This applies to domains of at least 1,024 elements and

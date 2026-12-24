@@ -18,7 +18,7 @@ import {
 // internal to the library and no barrel re-exports them (see the module
 // docs there).
 import { adoptTopology } from "../data/adoptTopology.js";
-import { addForOverwrite, resizeForOverwrite } from "../data/overwrite.js";
+import { addForOverwrite, addUniformDefault, isUniformDefault, resizeForOverwrite } from "../data/overwrite.js";
 import {
   type Column,
   type Field,
@@ -723,6 +723,13 @@ function firstOutOfRange(indices: ArrayLike<number>, count: number, srcCount: nu
   return -1;
 }
 
+function allIntegerIndices(indices: ArrayLike<number>, count: number): boolean {
+  for (let i = 0; i < count; i++) {
+    if (!Number.isInteger(indices[i])) return false;
+  }
+  return true;
+}
+
 /*
  * ONE GATHER LOOP PER TUPLE WIDTH, and they are as dull as they look.
  *
@@ -881,8 +888,9 @@ function gatherRuns(
  * capacity is set to exactly `count`, since the result is built once at a
  * known size.
  *
- * Every column this creates is written whole, so the columns are NOT
- * default-initialized first. Columns `to` already held are none of this
+ * Untouched uniform defaults can be copied as a single tuple for any
+ * valid integer selection. Other new columns are written whole without
+ * a prior default fill. Columns `to` already held are none of this
  * function's business and keep `resize`'s defaults on any new range.
  *
  * The gather reads and writes the raw storage rather than calling
@@ -968,9 +976,6 @@ export function copyElements(
   // them.
   if (to.size === 0) resizeForOverwrite(to, count);
   else if (to.count !== count) to.resize(count);
-  for (const attr of from) {
-    addForOverwrite(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
-  }
   // THE SOURCE INDICES ARE CHECKED ONCE HERE, NOT ONCE PER ELEMENT COPIED
   // — see {@link firstOutOfRange} for why, and for why no isolated speed
   // figure is quoted for it. Raised from inside the column loop rather
@@ -986,9 +991,24 @@ export function copyElements(
   // now is.
   const bad = indices === undefined ? -1 : firstOutOfRange(indices, count, srcCount);
   const ends = indices !== undefined && bad < 0 ? contiguousEnds(indices, count) : undefined;
+  // Fractional or NaN indices follow the ordinary typed-array read rules.
+  // A successful run scan already proves integrality. Check other maps at
+  // most once, and only if a uniform column can actually use the answer.
+  let whole = indices === undefined ? count <= srcCount : undefined;
+  for (const attr of from) {
+    if (bad < 0 && count >= 2 && count === to.capacity && isUniformDefault(attr)) {
+      whole ??= ends !== undefined || (indices !== undefined && allIntegerIndices(indices, count));
+      if (whole) {
+        addUniformDefault(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
+        continue;
+      }
+    }
+    addForOverwrite(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
+  }
   for (const attr of from) {
     const dst = to.require(attr.name);
     if (bad >= 0) throw copyRangeError(dst.name);
+    if (isUniformDefault(dst)) continue;
     if (indices === undefined) {
       if (count > srcCount) throw copyRangeError(dst.name);
       dst.copyFrom(attr, 0, 0, count);
