@@ -1,7 +1,60 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Attribute } from "./attribute.js";
 import { STANDARD_POINT_ATTRS, createPointCloud } from "./points.js";
 
 describe("createPointCloud", () => {
+  it.each([0, 1, 7, 8, 9, 97_336])("allocates exactly %i point slots", (count) => {
+    const points = createPointCloud(count).attrs.point;
+    expect(points.count).toBe(count);
+    expect(points.capacity).toBe(count);
+    for (const attr of points) {
+      expect(attr.capacity).toBe(count);
+      expect(attr.data.length).toBe(count * attr.tupleSize);
+      expect(attr.data.buffer.byteLength).toBe(count * attr.tupleSize * 4);
+    }
+  });
+
+  it.each([-1, 1.5, NaN, Infinity])("rejects an invalid initial count of %s", (count) => {
+    expect(() => createPointCloud(count)).toThrow(/count must be a non-negative integer/);
+  });
+
+  it("only fills nonzero defaults on fresh storage", () => {
+    const fill = vi.spyOn(Attribute.prototype, "fillDefault");
+    try {
+      const points = createPointCloud(11).attrs.point;
+      const filled = [...points].filter(attr => fill.mock.contexts.some(target => target === attr));
+      expect(filled.map(attr => attr.name)).toEqual(["rot", "scale", "density", "color"]);
+      for (const spec of STANDARD_POINT_ATTRS) {
+        const tuple = typeof spec.defaultValue === "number" ? [spec.defaultValue] : spec.defaultValue;
+        const attr = points.require(spec.name);
+        expect(attr.defaultValue).toEqual(tuple);
+        for (let i = 0; i < points.count; i++) expect(attr.getTuple(i)).toEqual(tuple);
+      }
+    } finally {
+      fill.mockRestore();
+    }
+  });
+
+  it("clears stale slots on regrowth and doubles from the exact initial capacity", () => {
+    const points = createPointCloud(11).attrs.point;
+    for (const attr of points) attr.writable().fill(42);
+    points.resize(3);
+    points.resize(9);
+    expect(points.capacity).toBe(11);
+    for (const attr of points) {
+      expect(attr.getTuple(2)).toEqual(Array(attr.tupleSize).fill(42));
+      expect(attr.getTuple(3)).toEqual(attr.defaultValue);
+      expect(attr.getTuple(8)).toEqual(attr.defaultValue);
+    }
+    points.resize(12);
+    expect(points.capacity).toBe(22);
+    for (const attr of points) {
+      expect(attr.getTuple(2)).toEqual(Array(attr.tupleSize).fill(42));
+      expect(attr.getTuple(10)).toEqual(attr.defaultValue);
+      expect(attr.getTuple(11)).toEqual(attr.defaultValue);
+    }
+  });
+
   it("creates a points-only geometry", () => {
     const geo = createPointCloud(5);
     expect(geo.pointCount).toBe(5);

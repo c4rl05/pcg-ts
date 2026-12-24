@@ -8,7 +8,7 @@
  * no error and no warning, which turns a truncated result into something
  * that looks like a successful cook. These tests pin the diagnostic.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AttributeSet, createPointCloud } from "../data/index.js";
 import { makeGeometryItem, makeValueItem, type GeometryItem } from "../graph/index.js";
 import { spawnInstances } from "../spawn/index.js";
@@ -573,6 +573,102 @@ describe("copyElements: one gather loop per tuple width", () => {
     const whole = new AttributeSet();
     copyElements(src, whole, [1, 2], 2);
     expect(Array.from(whole.require("a").data)).toEqual([100, 200]);
+  });
+});
+
+describe("copyElements: contiguous numeric runs", () => {
+  const range = (start: number, length: number) => Array.from({ length }, (_, i) => start + i);
+
+  it("uses one view per long run and none for small or fragmented maps", () => {
+    const src = new AttributeSet();
+    src.resize(1024);
+    const data = src.add("v", "f32", 3).writable();
+    const views = vi.spyOn(data, "subarray");
+    try {
+      copyElements(src, new AttributeSet(), range(0, 64), 64);
+      copyElements(src, new AttributeSet(), range(0, 512).map(i => 2 * i), 512);
+      expect(views).not.toHaveBeenCalled();
+      copyElements(src, new AttributeSet(), [...range(600, 256), ...range(30, 256)], 512);
+      expect(views.mock.calls).toEqual([[1800, 2568], [90, 858]]);
+    } finally {
+      views.mockRestore();
+    }
+  });
+
+  it("copies reordered, overlapping and repeated runs at every width, including a one-point tail", () => {
+    const from = new AttributeSet();
+    from.resize(1024);
+    for (const [name, type, width] of [
+      ["id", "u32", 1], ["flags", "bool", 2], ["P", "f32", 3],
+      ["rgba", "i32", 4], ["wide", "f32", 9],
+    ] as const) {
+      const data = from.add(name, type, width).writable();
+      for (let i = 0; i < data.length; i++) {
+        data[i] = type === "bool" ? (i >> 2) % 2 : type === "u32" ? 0xffffffff - i : -i;
+      }
+    }
+    const labels = from.add("label", "string", 1, "none");
+    labels.setString(700, "late");
+    labels.setString(20, "early");
+    const map = [...range(700, 324), ...range(20, 200), ...range(100, 230), ...range(20, 200), 700];
+    const to = new AttributeSet();
+    // The map can be a larger scratch buffer. Ignore its unused suffix.
+    copyElements(from, to, Uint32Array.from([...map, 99999]), map.length);
+    expect(to.count).toBe(map.length);
+    expect(to.capacity).toBe(map.length);
+    for (const attr of from) {
+      const result = to.require(attr.name);
+      expect(result.defaultValue).toEqual(attr.defaultValue);
+      if (attr.type === "string") {
+        expect(result.stringTable).toEqual(["none", "late", "early"]);
+        expect(map.map((_, i) => result.getString(i))).toEqual(map.map(i => labels.getString(i)));
+      } else {
+        expect(result.data.buffer).not.toBe(attr.data.buffer);
+        expect(Array.from(result.data)).toEqual(map.flatMap(i => attr.getTuple(i)));
+      }
+    }
+  });
+
+  it("copies a contiguous subset into a populated destination without touching its own columns", () => {
+    const src = createPointCloud(600).attrs.point;
+    const seed = src.require("seed");
+    for (let i = 0; i < 600; i++) seed.set(i, i);
+    const to = new AttributeSet();
+    to.resize(300);
+    to.add("own", "f32", 1, 3).set(0, 9);
+    const map = range(200, 400);
+    copyElements([seed], to, map, map.length, src.count);
+    expect(Array.from(to.require("seed").data.subarray(0, 400))).toEqual(map);
+    expect(to.require("own").get(0)).toBe(9);
+    expect(to.require("own").get(399)).toBe(3);
+  });
+
+  it("falls back for a scattered tail and preserves fractional and NaN reads", () => {
+    const src = new AttributeSet();
+    src.resize(1024);
+    const a = src.add("a", "f32");
+    a.writable().set(range(0, 1024));
+    for (const map of [
+      [...range(50, 512), ...range(0, 256).map(i => i * 2)],
+      [...range(0, 300), 301.5, 302.5, ...range(450, 300)],
+      [NaN, ...range(10, 512)],
+      [...range(10, 512), NaN],
+    ]) {
+      const to = new AttributeSet();
+      copyElements(src, to, map, map.length);
+      expect(Array.from(to.require("a").data)).toEqual(map.map(i => Number(a.data[i])));
+    }
+  });
+
+  it("validates the entire map before copying even a long valid prefix", () => {
+    const src = new AttributeSet();
+    src.resize(700);
+    src.add("first", "i32", 1, 7);
+    const to = new AttributeSet();
+    expect(() => copyElements(src, to, [...range(0, 700), 700], 701)).toThrow(
+      /attribute "first": copyFrom range out of bounds/,
+    );
+    expect(to.require("first").data.every(v => v === 0)).toBe(true);
   });
 });
 

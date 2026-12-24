@@ -289,6 +289,18 @@ Raw numbers and tuples coerce to constants wherever a field is accepted
 attribute storage: treat them as read-only, and re-evaluate with a fresh
 context after mutating the geometry.
 
+When resolving node parameters on the CPU, pcg-ts can fuse a chain of scalar
+arithmetic and comparisons into one loop. It rounds intermediate results to
+Float32 as usual. This applies to domains of at least 1,024 elements and
+supports fixed-width numeric attributes, position components, indices and
+scalar constants. Direct field evaluation keeps its column cache.
+
+Fusion uses the JavaScript `Function` constructor with library-defined
+operations. Field names and literal values stay out of the generated source.
+If a content security policy blocks compilation, the first attempt may log
+a policy violation. The library then uses its ordinary evaluator for the
+rest of that module's lifetime. Keep your existing security policy in place.
+
 A string attribute drives a field through `attributeIs(name, value)` — 1
 where it matches, 0 elsewhere — and through nothing else. A fn returning
 the string's table INDEX would look more general and be a determinism

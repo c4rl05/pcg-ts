@@ -170,6 +170,11 @@ export function makeField<N extends number = number>(
   return { key, tupleSize, evaluate, [FIELD_BRAND]: true } as Field<N>;
 }
 
+// Internal only. A one-element operand for scalar kernels, never returned
+// as an evaluated column. Only constant() registers entries, so custom
+// fields and fields without a JSON representation need no special rules.
+export const scalarLiterals = new WeakMap<Field, Column>();
+
 const evalCaches = new WeakMap<EvalContext, Map<string, Column>>();
 
 /**

@@ -64,6 +64,67 @@ function cloudCtx(positions: number[], seed = 0): EvalContext {
 const asArray = (ctx: EvalContext, field: Parameters<typeof evaluateField>[0]) =>
   Array.from(evaluateField(field, ctx).data);
 
+describe("scalar binary evaluation", () => {
+  // The same field resolves to scalar columns or the generic tuple loop
+  // depending on the runtime attribute widths. Compare every pair, including
+  // signed zero, non-finite values and quotients close to integer boundaries.
+  const values = [-Infinity, -7.25, -2, -0, 0, 0.1, 1, 3, 16777216, Infinity, NaN];
+  const left = values.flatMap(x => values.map(() => x));
+  const right = values.flatMap(() => values);
+  function context(width: number): EvalContext {
+    const geo = createPointCloud(left.length);
+    const a = geo.attrs.point.add("a", "f32", width).writable();
+    a.set(width === 1 ? left : left.flatMap(x => [x, x]));
+    geo.attrs.point.add("b", "f32", 1).writable().set(right);
+    return { geo, domain: "point", seed: 0 };
+  }
+
+  for (const [name, op] of Object.entries({
+    add, sub, mul, div, min, max, mod, rem, lt, le, gt, ge, eq, ne,
+  })) {
+    it(name + " agrees with the broadcast evaluator", () => {
+      const field = op(attribute("a"), attribute("b"));
+      const scalar = evaluateField(field, context(1));
+      const tuple = evaluateField(field, context(2));
+      expect(scalar.tupleSize).toBe(1);
+      expect(tuple.tupleSize).toBe(2);
+      expect(Array.from(scalar.data)).toEqual(left.map((_, i) => tuple.data[2 * i]));
+    });
+
+    it(name + " repeats scalar literals on either side with f32 precision", () => {
+      const a = attribute("a");
+      const scalar = context(1), tuple = context(2);
+      for (const value of [0.1, -0, -3, NaN, Infinity, 16777217]) {
+        for (const field of [op(a, value), op(constant([value]), a)]) {
+          const expected = asArray(tuple, field);
+          expect(asArray(scalar, field)).toEqual(left.map((_, i) => expected[2 * i]));
+        }
+      }
+    });
+  }
+
+  it("preserves full literal columns for other consumers and rounds both constants", () => {
+    const ctx = cloudCtx([0, 0, 0, 1, 1, 1]);
+    const k = constant(16777217);
+    expect(asArray(ctx, sub(k, 16777216))).toEqual([0, 0]);
+    expect(asArray(ctx, k)).toEqual([16777216, 16777216]);
+    expect(asArray(ctx, mul(-0, 1))).toEqual([-0, -0]);
+  });
+
+  it("keeps integer operands exact until each result is stored as f32", () => {
+    const ctx = cloudCtx([0, 0, 0, 1, 1, 1]);
+    ctx.geo.attrs.point.add("id", "u32", 1).writable().set([16777217, 16777216]);
+    const id = attribute("id");
+    expect(asArray(ctx, sub(id, 16777216))).toEqual([1, 0]);
+    expect(asArray(ctx, eq(id, 16777216))).toEqual([0, 1]);
+    expect(asArray(ctx, sub(add(id, 0), 16777216))).toEqual([0, 0]);
+  });
+
+  it("handles an empty domain", () => {
+    expect(asArray(cloudCtx([]), mul(ge(2, 1), eq(mod(6, 4), 2)))).toEqual([]);
+  });
+});
+
 describe("arithmetic and broadcasting", () => {
   it("composition equals a hand-computed eager result", () => {
     const positions = [0.1, -2.7, 3.3, 4.25, 0, -0.5, 100.125, 7.75, -9.875];

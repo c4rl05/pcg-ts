@@ -1,4 +1,5 @@
 import { Geometry } from "./geometry.js";
+import { addForOverwrite, resizeForOverwrite } from "./overwrite.js";
 import type { AttrType } from "./types.js";
 
 /** Descriptor of one standard point attribute. */
@@ -29,16 +30,22 @@ export const STANDARD_POINT_ATTRS: readonly StandardPointAttr[] = [
 
 /**
  * Create a points-only Geometry (no vertices or primitives) with the
- * standard point attributes initialized to their defaults. This is the
- * hot-path data type of the library: all storage is SoA typed arrays,
- * never per-point objects.
+ * standard point attributes initialized to their defaults. Initial
+ * capacity is exactly count. Later resizes grow by doubling as usual.
  */
 export function createPointCloud(count = 0): Geometry {
   const geo = new Geometry();
   const points = geo.attrs.point;
+  // Size the empty set first so each column allocates just once.
+  resizeForOverwrite(points, count);
   for (const spec of STANDARD_POINT_ATTRS) {
-    points.add(spec.name, spec.type, spec.tupleSize, spec.defaultValue);
+    const attr = addForOverwrite(points, spec.name, spec.type, spec.tupleSize, spec.defaultValue);
+    // Only fresh typed arrays already contain +0 throughout. Reused
+    // storage still needs the normal resize fill, even for zero defaults.
+    const value = attr.defaultValue;
+    if (count && (typeof value === "string" || !value.every(v => Object.is(v, 0)))) {
+      attr.fillDefault(0, count);
+    }
   }
-  points.resize(count);
   return geo;
 }

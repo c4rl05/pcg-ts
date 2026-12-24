@@ -36,6 +36,7 @@ import { countNonFiniteElements, firstNonFinite } from "../fields/finite.js";
 // which `../fields/index.js` deliberately does not re-export (importing it
 // there would close a cycle — see that barrel).
 import { foldDomainConstants } from "../fields/fold.js";
+import { fuseScalar } from "../fields/fusion.js";
 import type { DataCollection, GeometryItem } from "../graph/index.js";
 import type { PositionView } from "../spatial/index.js";
 
@@ -314,10 +315,11 @@ export function resolveOnAllowingNonFinite(
   param: string,
 ): Column {
   try {
+    const count = geo.attrs[domain].count;
     const field: Field = isField(value)
-      ? foldDomainConstants(value, seed, geo.attrs[domain].count)
+      ? foldDomainConstants(value, seed, count)
       : resolveField(value);
-    return evaluateField(field, { geo, domain, seed });
+    return evaluateField(fuseScalar(field, count), { geo, domain, seed });
   } catch (err) {
     if (err instanceof AttributeNotFoundError) {
       throw err.withPrefix(`${nodeType}: param "${param}": `, param);
@@ -725,23 +727,8 @@ function firstOutOfRange(indices: ArrayLike<number>, count: number, srcCount: nu
  * Every one assumes its indices are in range: {@link firstOutOfRange} has
  * already said so.
  *
- * NO BULK PATH SITS IN FRONT OF THEM, and the measurement is worth
- * keeping because the idea is an obvious one to have twice. A gather
- * under an index map is a real permutation, so the only maps a
- * `set`/`subarray` copy could serve are the ones that are secretly
- * contiguous. On the eiffel demo they are 0.2-0.8% of gather time, and
- * inside the arbitrary and monotonic maps that carry the rest, 0-1.2% of
- * elements sit in a contiguous run of eight or more — a run detector
- * would walk the map and find nothing. THE CORPUS IS NOT LIKE THAT: 25%
- * of the elements its non-trivial maps gather are in runs of eight or
- * more, twenty times the eiffel figure, because its gathers are mostly
- * filters keeping long stretches of a cloud. It changes no decision, and
- * the reason is scope rather than the ratio: all 95 corpus graphs move
- * about 3% of the scalars one rivets cook does, and the gather is 1.2% of
- * that cook to begin with. A run path would be real work for a fraction
- * of a percent of the smaller of the two workloads. If a future workload
- * gathers corpus-shaped maps at eiffel scale, this is the paragraph that
- * was wrong.
+ * Fragmented maps (including most of the eiffel demo) stay on these
+ * loops. Long stretches of consecutive indices can use bulk copies.
  */
 function gather1(
   out: AttrData,
@@ -808,6 +795,48 @@ function gatherWide(
 }
 
 /**
+ * Exclusive destination ends, shared by every numeric column. Only a +1
+ * step can extend a run. Blocks may repeat, overlap or arrive out of order.
+ * Keep non-integral indices on the gather loops: subarray would round them.
+ *
+ * Each block costs one temporary view per column. Budget one block per
+ * 64 selected elements (see bench:compact). Allow a few early breaks
+ * but abandon a fragmented prefix before building a large throwaway list.
+ */
+function contiguousEnds(indices: ArrayLike<number>, count: number): number[] | undefined {
+  if (count < 256 || !Number.isInteger(indices[0])) return undefined;
+  const limit = Math.ceil(count / 64);
+  const ends: number[] = [];
+  let previous = indices[0];
+  for (let i = 1; i < count; i++) {
+    const next = indices[i];
+    if (next !== previous + 1) {
+      if (!Number.isInteger(next) || ends.length + 1 >= limit) return undefined;
+      if (ends.length >= 8 + i / 64) return undefined;
+      ends.push(i);
+    }
+    previous = next;
+  }
+  ends.push(count);
+  return ends;
+}
+
+function gatherRuns(
+  out: AttrData,
+  src: ReadonlyAttrData,
+  indices: ArrayLike<number>,
+  ends: readonly number[],
+  ts: number,
+): void {
+  let start = 0;
+  for (const end of ends) {
+    const offset = indices[start] * ts;
+    out.set(src.subarray(offset, offset + (end - start) * ts), start * ts);
+    start = end;
+  }
+}
+
+/**
  * Copy `count` elements of every attribute in `from` into `to`, creating
  * the columns (types, tuple sizes, defaults and string tables) as it goes.
  * `indices` selects which source element lands at each destination slot;
@@ -842,8 +871,8 @@ function gatherWide(
  * match — and so, since 2026-09-20, is the SOURCE INDEX: one pass over the
  * index map ahead of the columns ({@link firstOutOfRange}) decides what a
  * test inside every copy loop used to, and raises exactly what `copyFrom`
- * would have, naming the same column. What is left is one straight-line
- * loop per tuple width ({@link gather3} and its siblings). String columns
+ * would have, naming the same column. Numeric columns use bulk copies
+ * for long runs and otherwise a loop per tuple width. String columns
  * keep the `copyFrom` path: their values are indices into a per-attribute
  * table and have to be re-interned into the destination's, which is
  * knowledge the attribute owns — and they are 0.6% of the corpus' gathered
@@ -932,6 +961,7 @@ export function copyElements(
   // that moved; the doc comment above states it as the precondition it
   // now is.
   const bad = indices === undefined ? -1 : firstOutOfRange(indices, count, srcCount);
+  const ends = indices !== undefined && bad < 0 ? contiguousEnds(indices, count) : undefined;
   for (const attr of from) {
     const dst = to.require(attr.name);
     if (bad >= 0) throw copyRangeError(dst.name);
@@ -947,7 +977,8 @@ export function copyElements(
     const src = attr.data;
     const out = dst.writable();
     const ts = attr.tupleSize;
-    if (ts === 1) gather1(out, src, indices, count);
+    if (ends) gatherRuns(out, src, indices, ends, ts);
+    else if (ts === 1) gather1(out, src, indices, count);
     else if (ts === 2) gather2(out, src, indices, count);
     else if (ts === 3) gather3(out, src, indices, count);
     else if (ts === 4) gather4(out, src, indices, count);

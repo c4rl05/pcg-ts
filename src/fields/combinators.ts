@@ -1,7 +1,9 @@
 import { hashCombine, hashFloat, hashString } from "../random/index.js";
 import { resolveField } from "./inputs.js";
+import { scalarOps } from "./fusion.js";
 import { MAX_LOOKUP_TABLE, attachArgsSpec, isSpecNumber, recordWithheld } from "./spec.js";
 import {
+  type ColumnData,
   type Field,
   type FieldLike,
   elementCount,
@@ -9,6 +11,7 @@ import {
   keyNum,
   keyRef,
   makeField,
+  scalarLiterals,
 } from "./types.js";
 import { broadcastTupleSize, readColumnAt as readAt } from "./broadcast.js";
 
@@ -20,11 +23,30 @@ function elementwise(
   kind: string,
   inputs: readonly FieldLike[],
   fn: (args: readonly number[]) => number,
+  scalarPair?: (
+    left: ColumnData, right: ColumnData, out: Float32Array, leftStride: number, rightStride: number,
+  ) => void,
 ): Field {
   const fields = inputs.map(resolveField);
   const staticTs = broadcastTupleSize(kind, fields.map((f) => f.tupleSize));
   const key = `${kind}(${fields.map((f) => keyRef(f.key)).join(",")})`;
+  // Stride zero repeats the literal's correctly rounded f32 without
+  // materializing a domain-sized column. Resolve dynamic widths at cook time.
+  const left = scalarPair && scalarLiterals.get(fields[0]);
+  const right = scalarPair && scalarLiterals.get(fields[1]);
   const field = makeField(key, staticTs, (ctx) => {
+    if (scalarPair && (staticTs === 1 || staticTs === undefined)) {
+      const a = left ?? evaluateField(fields[0], ctx);
+      const b = right ?? evaluateField(fields[1], ctx);
+      if (a.tupleSize === 1 && b.tupleSize === 1) {
+        const out = new Float32Array(elementCount(ctx));
+        if (left && right) out.fill(fn([a.data[0], b.data[0]]));
+        else scalarPair(a.data, b.data, out, left ? 0 : 1, right ? 0 : 1);
+        return { data: out, tupleSize: 1 };
+      }
+    }
+    // Dynamic vectors fall back to full columns. evaluateField reuses
+    // any nonliteral inputs already evaluated in this context.
     const cols = fields.map((f) => evaluateField(f, ctx));
     const ts = broadcastTupleSize(kind, cols.map((c) => c.tupleSize)) ?? 1;
     const n = elementCount(ctx);
@@ -39,6 +61,9 @@ function elementwise(
     }
     return { data: out, tupleSize: ts };
   });
+  if (scalarPair && staticTs === 1) {
+    scalarOps.set(field, { kind: "binary", op: kind, left: fields[0], right: fields[1] });
+  }
   // `kind` IS the grammar fn name for every elementwise combinator — one
   // derivation covers all 34. "names 28 constructors, each a registered fn"
   // in spec.test.ts pins that correspondence so it cannot drift.
@@ -47,32 +72,44 @@ function elementwise(
 
 /** Elementwise a + b. */
 export function add(a: FieldLike, b: FieldLike): Field {
-  return elementwise("add", [a, b], (v) => v[0] + v[1]);
+  return elementwise("add", [a, b], (v) => v[0] + v[1], (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] + y[i * dy];
+  });
 }
 
 /** Elementwise a - b. */
 export function sub(a: FieldLike, b: FieldLike): Field {
-  return elementwise("sub", [a, b], (v) => v[0] - v[1]);
+  return elementwise("sub", [a, b], (v) => v[0] - v[1], (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] - y[i * dy];
+  });
 }
 
 /** Elementwise a * b. */
 export function mul(a: FieldLike, b: FieldLike): Field {
-  return elementwise("mul", [a, b], (v) => v[0] * v[1]);
+  return elementwise("mul", [a, b], (v) => v[0] * v[1], (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] * y[i * dy];
+  });
 }
 
 /** Elementwise a / b. */
 export function div(a: FieldLike, b: FieldLike): Field {
-  return elementwise("div", [a, b], (v) => v[0] / v[1]);
+  return elementwise("div", [a, b], (v) => v[0] / v[1], (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] / y[i * dy];
+  });
 }
 
 /** Elementwise minimum. */
 export function min(a: FieldLike, b: FieldLike): Field {
-  return elementwise("min", [a, b], (v) => Math.min(v[0], v[1]));
+  return elementwise("min", [a, b], (v) => Math.min(v[0], v[1]), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = Math.min(x[i * dx], y[i * dy]);
+  });
 }
 
 /** Elementwise maximum. */
 export function max(a: FieldLike, b: FieldLike): Field {
-  return elementwise("max", [a, b], (v) => Math.max(v[0], v[1]));
+  return elementwise("max", [a, b], (v) => Math.max(v[0], v[1]), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = Math.max(x[i * dx], y[i * dy]);
+  });
 }
 
 /** Elementwise absolute value. */
@@ -165,9 +202,13 @@ export function fract(a: FieldLike): Field {
  * is infinite, and `0 * Infinity` is NaN.
  */
 export function mod(a: FieldLike, b: FieldLike): Field {
-  return elementwise("mod", [a, b], (v) =>
-    Math.fround(v[0] - Math.fround(v[1] * Math.floor(Math.fround(v[0] / v[1])))),
-  );
+  return elementwise("mod", [a, b], (v) => modValue(v[0], v[1]), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = modValue(x[i * dx], y[i * dy]);
+  });
+}
+
+function modValue(a: number, b: number): number {
+  return Math.fround(a - Math.fround(b * Math.floor(Math.fround(a / b))));
 }
 
 /**
@@ -205,9 +246,13 @@ export function mod(a: FieldLike, b: FieldLike): Field {
  * because `trunc(x / 0)` is infinite and `0 * Infinity` is NaN.
  */
 export function rem(a: FieldLike, b: FieldLike): Field {
-  return elementwise("rem", [a, b], (v) =>
-    Math.fround(v[0] - Math.fround(v[1] * Math.trunc(Math.fround(v[0] / v[1])))),
-  );
+  return elementwise("rem", [a, b], (v) => remValue(v[0], v[1]), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = remValue(x[i * dx], y[i * dy]);
+  });
+}
+
+function remValue(a: number, b: number): number {
+  return Math.fround(a - Math.fround(b * Math.trunc(Math.fround(a / b))));
 }
 
 /**
@@ -497,27 +542,37 @@ export function select(cond: FieldLike, a: FieldLike, b: FieldLike): Field {
 
 /** Elementwise a < b as 1/0. */
 export function lt(a: FieldLike, b: FieldLike): Field {
-  return elementwise("lt", [a, b], (v) => (v[0] < v[1] ? 1 : 0));
+  return elementwise("lt", [a, b], (v) => (v[0] < v[1] ? 1 : 0), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] < y[i * dy] ? 1 : 0;
+  });
 }
 
 /** Elementwise a <= b as 1/0. */
 export function le(a: FieldLike, b: FieldLike): Field {
-  return elementwise("le", [a, b], (v) => (v[0] <= v[1] ? 1 : 0));
+  return elementwise("le", [a, b], (v) => (v[0] <= v[1] ? 1 : 0), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] <= y[i * dy] ? 1 : 0;
+  });
 }
 
 /** Elementwise a > b as 1/0. */
 export function gt(a: FieldLike, b: FieldLike): Field {
-  return elementwise("gt", [a, b], (v) => (v[0] > v[1] ? 1 : 0));
+  return elementwise("gt", [a, b], (v) => (v[0] > v[1] ? 1 : 0), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] > y[i * dy] ? 1 : 0;
+  });
 }
 
 /** Elementwise a >= b as 1/0. */
 export function ge(a: FieldLike, b: FieldLike): Field {
-  return elementwise("ge", [a, b], (v) => (v[0] >= v[1] ? 1 : 0));
+  return elementwise("ge", [a, b], (v) => (v[0] >= v[1] ? 1 : 0), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] >= y[i * dy] ? 1 : 0;
+  });
 }
 
 /** Elementwise exact equality as 1/0. */
 export function eq(a: FieldLike, b: FieldLike): Field {
-  return elementwise("eq", [a, b], (v) => (v[0] === v[1] ? 1 : 0));
+  return elementwise("eq", [a, b], (v) => (v[0] === v[1] ? 1 : 0), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] === y[i * dy] ? 1 : 0;
+  });
 }
 
 /**
@@ -528,7 +583,9 @@ export function eq(a: FieldLike, b: FieldLike): Field {
  * `gt(abs(sub(a, b)), epsilon)` when you meant approximate.
  */
 export function ne(a: FieldLike, b: FieldLike): Field {
-  return elementwise("ne", [a, b], (v) => (v[0] !== v[1] ? 1 : 0));
+  return elementwise("ne", [a, b], (v) => (v[0] !== v[1] ? 1 : 0), (x, y, out, dx, dy) => {
+    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] !== y[i * dy] ? 1 : 0;
+  });
 }
 
 /** Dot product per element (scalars broadcast): sum over components of a*b. */
@@ -740,6 +797,7 @@ export function component(a: FieldLike, componentIndex: number): Field<1> {
     for (let i = 0; i < n; i++) out[i] = ca.data[i * ts + componentIndex];
     return { data: out, tupleSize: 1 };
   });
+  scalarOps.set(field, { kind: "component", source: fa, index: componentIndex });
   // `componentIndex` was already validated exactly as the grammar does.
   return attachArgsSpec(field, "component", [fa], { index: componentIndex });
 }

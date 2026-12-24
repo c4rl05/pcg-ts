@@ -21,6 +21,7 @@ import {
   keyNum,
   keyRef,
   makeField,
+  scalarLiterals,
 } from "./types.js";
 import { broadcastTupleSize, readColumnAt } from "./broadcast.js";
 
@@ -43,6 +44,7 @@ export function constant(value: number | readonly number[]): Field {
     }
     return { data, tupleSize: ts };
   });
+  if (ts === 1) scalarLiterals.set(field, { data: new Float32Array(values), tupleSize: 1 });
   // The grammar's `constant` takes a finite number or a non-empty array
   // of finite numbers; this constructor accepts NaN/±Infinity too, and a
   // spec carrying one would be rejected by `fieldFromJson`.
