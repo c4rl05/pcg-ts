@@ -5,7 +5,7 @@ import {
   add, component, div, eq, ge, gt, le, lt, max, min, mod, mul, ne, rem, sub,
 } from "./combinators.js";
 import { fieldFromJson, fieldToJson } from "./fieldJson.js";
-import { fuseScalar } from "./fusion.js";
+import { fuseScalar, selectFused } from "./fusion.js";
 import { attribute, index, position } from "./inputs.js";
 import { type Field, evaluateField, makeField } from "./types.js";
 
@@ -22,6 +22,11 @@ function compare(field: Field, geo = createPointCloud(n)) {
   const actual = read(fused);
   expect(actual).toBeInstanceOf(Float32Array);
   expect(Array.from(actual)).toEqual(Array.from(expected));
+  const keep: number[] = [], rejected: number[] = [];
+  expect(selectFused(field, { geo, domain: "point", seed: 42 }, { keep, rejected })).toBe(true);
+  const all = Array.from(expected.keys());
+  expect(keep).toEqual(all.filter(i => Boolean(expected[i])));
+  expect(rejected).toEqual(all.filter(i => !expected[i]));
   return actual;
 }
 
@@ -80,6 +85,18 @@ describe("CPU scalar fusion", () => {
     }
   });
 
+  it("selects after the final f32 round and does not need a rejected output", () => {
+    const cloud = createPointCloud(n);
+    cloud.attrs.point.require("P").writable().set([
+      1e-30, 1e-30, 0, -1e-30, 1e-30, 0, -1, 3, 0, Infinity, 0, 0, -Infinity, 1, 0,
+    ]);
+    const keep: number[] = [];
+    const column = resolveOnAllowingNonFinite(cloud, "point", mul(x, y), 0,
+      "filterByExpression", "predicate", { keep });
+    expect(column).toBeUndefined();
+    expect(keep).toEqual([2, 4]);
+  });
+
   it("preserves attribute diagnostics and rejects invalid components through the ordinary path", () => {
     const missing = add(mul(x, x), attribute("missing", 1));
     expect(fuseScalar(missing, n)).not.toBe(missing);
@@ -99,13 +116,16 @@ describe("CPU scalar fusion", () => {
     for (const field of [add(x, 1), add(grid, position()), add(grid, attribute("seed")),
       add(grid, custom), deep]) {
       expect(fuseScalar(field, n)).toBe(field);
+      const keep: number[] = [], rejected: number[] = [];
+      expect(selectFused(field, { geo, domain: "point", seed: 0 }, { keep, rejected })).toBe(false);
+      expect([keep, rejected]).toEqual([[], []]);
     }
   });
 
   it("falls back without retrying when runtime compilation is blocked", async () => {
     // Isolate the module's one-way policy decision from the other tests.
     vi.resetModules();
-    const { fuseScalar: fuse } = await import("./fusion.js");
+    const { fuseScalar: fuse, selectFused: select } = await import("./fusion.js");
     const { add, mul, sub } = await import("./combinators.js");
     const { index } = await import("./inputs.js");
     const first = add(mul(sub(index(), 1), 2), 3);
@@ -118,6 +138,7 @@ describe("CPU scalar fusion", () => {
       },
     }));
     try {
+      expect(select(first, { geo, domain: "point", seed: 0 }, { keep: [] })).toBe(false);
       expect(fuse(first, n)).toBe(first);
       expect(fuse(second, n)).toBe(second);
       expect(attempts).toBe(1);

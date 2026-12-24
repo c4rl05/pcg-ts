@@ -1,6 +1,6 @@
 import { peekFieldSpec } from "./spec.js";
 import {
-  type ColumnData, type Field, elementCount, evaluateField, makeField, scalarLiterals,
+  type ColumnData, type EvalContext, type Field, elementCount, evaluateField, makeField, scalarLiterals,
 } from "./types.js";
 
 // Only the constructors register operations. Never parse field keys or
@@ -10,8 +10,15 @@ type Operation =
   | { kind: "component"; source: Field; index: number };
 export const scalarOps = new WeakMap<Field, Operation>();
 
-type Kernel = (inputs: ColumnData[], literals: number[], out: Float32Array) => void;
+export interface Selection {
+  keep: number[];
+  rejected?: number[];
+}
+type Output = Float32Array | Selection;
+type Kernel = (inputs: ColumnData[], literals: number[], count: number, out: Output) => void;
+type Run = (ctx: EvalContext, out: Output) => void;
 const plans = new WeakMap<Field, Field>();
+const selectors = new WeakMap<Field, Run | null>();
 // Folding can produce a new field per seed. Share code across equal shapes,
 // without retaining the geometry, literals, or field instances here.
 const kernels = new Map<string, Kernel>();
@@ -45,7 +52,7 @@ function compile(body: string): Kernel | undefined {
   if (cached) return cached;
   let kernel: Kernel;
   try {
-    kernel = new Function("inputs", "literals", "out", body) as Kernel;
+    kernel = new Function("inputs", "literals", "count", "out", body) as Kernel;
   } catch (error) {
     // CSP, Trusted Types or a runtime with dynamic compilation disabled.
     // Do not retry (and emit another violation) on subsequent cooks.
@@ -58,7 +65,7 @@ function compile(body: string): Kernel | undefined {
   return kernel;
 }
 
-function build(root: Field): Field | undefined {
+function build(root: Field, select: boolean): Run | undefined {
   const sources = new Map<string, string>();
   const inputs: Field[] = [];
   const literals: number[] = [];
@@ -123,25 +130,52 @@ function build(root: Field): Field | undefined {
   // Require at least two eliminated intermediate columns. The existing
   // scalar kernels already handle a single operation without temporaries.
   if (!result || !sources.size || operations < 3) return undefined;
-  const kernel = compile([
-    ...setup, "for (let i = 0; i < out.length; i++) {", ...loop, `out[i] = ${result};`, "}",
-  ].join("\n"));
+  // The last operation has already rounded to f32. Apply the filter's
+  // nonzero rule here so underflow, signed zero and NaN still drop.
+  if (select) {
+    setup.push("const keep = out.keep, rejected = out.rejected;");
+    loop.push(`if (${result} > 0 || ${result} < 0) keep.push(i);`,
+      "else if (rejected) rejected.push(i);");
+  } else {
+    loop.push(`out[i] = ${result};`);
+  }
+  const kernel = compile([...setup, "for (let i = 0; i < count; i++) {", ...loop, "}"].join("\n"));
   if (!kernel) return undefined;
-  return makeField(root.key, 1, ctx => {
+  return (ctx, out) => {
     const columns = inputs.map(field => evaluateField(field, ctx).data);
-    const out = new Float32Array(elementCount(ctx));
-    kernel(columns, literals, out);
-    return { data: out, tupleSize: 1 };
-  });
+    kernel(columns, literals, elementCount(ctx), out);
+  };
+}
+
+function eligible(field: Field, count: number): boolean {
+  return count >= 1024 && !compilationBlocked && scalarOps.get(field)?.kind === "binary";
+}
+
+/** Returns false without writing anything when ordinary evaluation is needed. */
+export function selectFused(field: Field, ctx: EvalContext, selection: Selection): boolean {
+  if (!eligible(field, elementCount(ctx))) return false;
+  let run = selectors.get(field);
+  if (run === undefined) {
+    run = build(field, true) ?? null;
+    selectors.set(field, run);
+  }
+  if (!run) return false;
+  run(ctx, selection);
+  return true;
 }
 
 /** Internal CPU node resolve only. Public field evaluation keeps its
  * per-context cache of intermediate columns, including for custom fields. */
 export function fuseScalar(field: Field, count: number): Field {
-  if (count < 1024 || compilationBlocked || scalarOps.get(field)?.kind !== "binary") return field;
+  if (!eligible(field, count)) return field;
   const cached = plans.get(field);
   if (cached) return cached;
-  const plan = build(field) ?? field;
+  const run = build(field, false);
+  const plan = run ? makeField(field.key, 1, ctx => {
+    const data = new Float32Array(elementCount(ctx));
+    run(ctx, data);
+    return { data, tupleSize: 1 };
+  }) : field;
   plans.set(field, plan);
   return plan;
 }

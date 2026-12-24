@@ -293,7 +293,10 @@ When resolving node parameters on the CPU, pcg-ts can fuse a chain of scalar
 arithmetic and comparisons into one loop. It rounds intermediate results to
 Float32 as usual. This applies to domains of at least 1,024 elements and
 supports fixed-width numeric attributes, position components, indices and
-scalar constants. Direct field evaluation keeps its column cache.
+scalar constants. For a fused `filterByExpression` predicate the loop
+collects point indices directly, skipping the temporary mask column. It
+collects rejected indices only when the graph reads `rest`. Direct field
+evaluation keeps its column cache.
 
 Fusion uses the JavaScript `Function` constructor with library-defined
 operations. Field names and literal values stay out of the generated source.

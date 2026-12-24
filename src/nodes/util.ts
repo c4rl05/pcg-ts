@@ -36,7 +36,7 @@ import { countNonFiniteElements, firstNonFinite } from "../fields/finite.js";
 // which `../fields/index.js` deliberately does not re-export (importing it
 // there would close a cycle — see that barrel).
 import { foldDomainConstants } from "../fields/fold.js";
-import { fuseScalar } from "../fields/fusion.js";
+import { type Selection, fuseScalar, selectFused } from "../fields/fusion.js";
 import type { DataCollection, GeometryItem } from "../graph/index.js";
 import type { PositionView } from "../spatial/index.js";
 
@@ -313,13 +313,37 @@ export function resolveOnAllowingNonFinite(
   seed: number,
   nodeType: string,
   param: string,
-): Column {
+): Column;
+/** With a selection destination, undefined means the predicate already
+ * populated the indices. Otherwise the caller consumes the returned column. */
+export function resolveOnAllowingNonFinite(
+  geo: Geometry,
+  domain: "point",
+  value: FieldLike,
+  seed: number,
+  nodeType: "filterByExpression",
+  param: "predicate",
+  selection: Selection,
+): Column | undefined;
+export function resolveOnAllowingNonFinite(
+  geo: Geometry,
+  domain: "point" | "vertex" | "primitive" | "detail",
+  value: FieldLike,
+  seed: number,
+  nodeType: string,
+  param: string,
+  selection?: Selection,
+): Column | undefined {
   try {
     const count = geo.attrs[domain].count;
     const field: Field = isField(value)
       ? foldDomainConstants(value, seed, count)
       : resolveField(value);
-    return evaluateField(fuseScalar(field, count), { geo, domain, seed });
+    const ctx = { geo, domain, seed };
+    if (selection) {
+      return selectFused(field, ctx, selection) ? undefined : evaluateField(field, ctx);
+    }
+    return evaluateField(fuseScalar(field, count), ctx);
   } catch (err) {
     if (err instanceof AttributeNotFoundError) {
       throw err.withPrefix(`${nodeType}: param "${param}": `, param);

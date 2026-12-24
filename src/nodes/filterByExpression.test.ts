@@ -317,6 +317,24 @@ describe("filterByExpression rest", () => {
     return { g, f };
   }
 
+  it("a fused predicate partitions in order when rest is requested after an out-only cook", async () => {
+    const geo = createPointCloud(2048);
+    const ids = Array.from({ length: geo.pointCount }, (_, i) => i);
+    geo.attrs.point.add("idx", "i32").writable().set(ids);
+    const p = geo.attrs.point.require("P").writable();
+    ids.forEach(i => p.set([PRED[i % PRED.length], 1, 0], i * 3));
+    const predicate = mul(component(position(), 0), component(position(), 1));
+    const { g, f } = splitGraph(1, predicate, geo);
+    const first = await cook(g);
+    expect(g.require("f").cache?.outputs.rest).toEqual([]);
+    g.output(f, "rest", "rest");
+    const split = await cook(g);
+    const kept = ids.filter(i => Boolean(PRED[i % PRED.length]));
+    expect(idxOf(firstGeo(first.outputs.kept))).toEqual(kept);
+    expect(idxOf(firstGeo(split.outputs.kept))).toEqual(kept);
+    expect(idxOf(firstGeo(split.outputs.rest))).toEqual(ids.filter(i => !PRED[i % PRED.length]));
+  });
+
   it("in a graph, rest is built only when wired, and out is the same bytes either way", async () => {
     const pred = fieldFromJson({ fn: "attribute", name: "pred", tupleSize: 1 });
     const unread = splitGraph(4, pred);

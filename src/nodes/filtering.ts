@@ -1276,6 +1276,8 @@ export const filterByExpression = standardNode<
     // means DROP THIS POINT, which this node's own description states and
     // the `> 0 || < 0` test below implements. A throw would delete a
     // documented meaning — see resolveOnAllowingNonFinite.
+    const keep: number[] = [];
+    const rejected: number[] = [];
     const col = resolveOnAllowingNonFinite(
       geo,
       "point",
@@ -1283,22 +1285,22 @@ export const filterByExpression = standardNode<
       seed,
       "filterByExpression",
       "predicate",
+      { keep, rejected: buildRest ? rejected : undefined },
     );
-    if (col.tupleSize !== 1) {
+    if (col && col.tupleSize !== 1) {
       throw new Error(
         `filterByExpression: predicate must evaluate to tuple size 1 (one flag per point), got tuple size ${col.tupleSize}; field comparisons broadcast elementwise, so comparing a vector such as gt(position(), 0) yields one flag per component — compare a single component instead, e.g. gt(component(position(), 1), 0)`,
       );
     }
-    const data = col.data;
-    const keep: number[] = [];
-    const rejected: number[] = [];
-    for (let i = 0; i < geo.pointCount; i++) {
-      // `> 0 || < 0` is the non-zero test that also rejects NaN, where
-      // `!== 0` would keep it. Its negation is exactly what `rest` gets, so
-      // the two outputs partition the input.
-      const v = data[i];
-      if (v > 0 || v < 0) keep.push(i);
-      else if (buildRest) rejected.push(i);
+    // Fused predicates populate both lists directly. All other fields
+    // retain the column path, including dynamic-width and custom fields.
+    if (col) {
+      const data = col.data;
+      for (let i = 0; i < geo.pointCount; i++) {
+        const v = data[i];
+        if (v > 0 || v < 0) keep.push(i);
+        else if (buildRest) rejected.push(i);
+      }
     }
     return {
       out: [makeGeometryItem(rebuildFiltered(geo, keep, keepTopology))],
