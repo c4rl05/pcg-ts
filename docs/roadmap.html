@@ -50,7 +50,7 @@
       <a href="./editor/">Tool</a>
     </nav>
     <div class="sitehdr-meta">
-      <span class="sitehdr-ver">v0.20.0</span>
+      <span class="sitehdr-ver">v0.21.0</span>
       <a href="https://www.npmjs.com/package/pcg-ts">npm</a>
       <a href="https://github.com/C4RL05/pcg-ts" aria-label="Source on GitHub"><svg class="sitehdr-gh" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg></a>
     </div>
@@ -306,6 +306,16 @@
         </div>
       </li>
       <li>
+        <div class="rm-ver">v0.21.0 <small>2026-12-24</small></div>
+        <div class="rm-body">
+          <span class="chip shipped">shipped</span>
+          <p>Runs that find their way. Pipes and trusses grown by <code>rigGrow</code> now end blocked far less often. A rule can look <code>ahead</code>, refusing a piece that would lead into something solid, out of its block or into a closed region. With <code>joins</code>, two open ends that meet face to face become one run. Undoing pieces with <code>retreat</code> still works, and is no longer the first thing to try.</p>
+          <p>On a block of pipes 6 cells a side, with about half the cells closed by a noise, 0.20.0 took 6.7&nbsp;ms with <code>retreat</code> and left 28 loose ends per 100 joints. Looking ahead and joining take 1.3&nbsp;ms and leave 12; with <code>retreat</code> as well, 2.0&nbsp;ms and 4. The new section of the guide is <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/authoring.md#runs-that-do-not-end-blocked">Runs that do not end blocked</a>.</p>
+          <p><code>inside</code> and <code>outside</code> can read their region at points you list, where one is enough on a grid, and regions are no longer read for places a rig never gets to. The landing page and README show the rig, cladding and endless trusses demos.</p>
+          <p><b>Breaking:</b> no node, param or export was removed, the format version is still 1, and rigs that use none of this are the same. In TypeScript, <code>RigGrowParams</code> gains a required <code>joins</code>, and <code>RigMust</code> has one more kind. A region that reads <code>index</code> or <code>fraction</code> can answer differently when one step holds more than 256 places. A graph with <code>rigGrow</code> saved by this version does not load in 0.20.0. The steps for each are in <a href="https://github.com/C4RL05/pcg-ts/blob/main/docs/upgrading.md">upgrading</a>. 10,521 tests.</p>
+        </div>
+      </li>
+      <li>
         <div class="rm-ver">next <small>unscheduled</small></div>
         <div class="rm-body">
           <span class="chip next">exploring</span>
@@ -329,7 +339,7 @@
 
 <footer>
   <div class="wrap" style="display:flex; flex-wrap:wrap; gap:8px 28px;">
-    <span>PCG-TS <!--pcg:version-->v0.20.0<!--/pcg:version--></span>
+    <span>PCG-TS <!--pcg:version-->v0.21.0<!--/pcg:version--></span>
     <span>MIT license</span>
     <a href="./manual.html">user manual</a>
     <a href="./architecture.html">architecture</a>

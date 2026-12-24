@@ -1,3 +1,69 @@
+# Upgrading from 0.20.0 to 0.21.0
+
+Coming from 0.19.0? Do [0.19.0 to 0.20.0](#upgrading-from-0190-to-0200) first.
+
+Most projects need no change. No node type, param or export was removed, the
+format version is still 1, and the graphs shipped in 0.20.0 cook the same. So
+do rigs that use none of the new options: 360 blocks of pipes gave identical
+output, every column, on both versions.
+
+## Breaks
+
+### 1. TypeScript: `RigGrowParams` and `RigMust`
+
+**Who:** code that writes out a whole `RigGrowParams`, or handles every kind of
+`RigMust`. Passing some of the params to `Graph.add` is not affected.
+
+**How it shows:** `joins` is reported missing, or a `switch` over `rule` no
+longer covers every case:
+
+```
+error TS2366: Function lacks ending return statement and return type does not include 'undefined'.
+```
+
+**Fix:** add `joins: []`, which is the default, and a case for `"ahead"`.
+
+### 2. A rig region that reads `index` or `fraction`
+
+An `inside` or `outside` region is a field of `P`. One that read `index` got the
+place's number in the whole growth step. It now gets its number in a batch of
+places, 256 of them at first.
+
+**Who:** rules with such a region, in steps of more than 256 places.
+
+**How it shows:** there is no error, and other pieces are placed. With
+`{ "fn": "sub", "args": [1000, { "fn": "index" }] }` and 3,600 roots, 0.20.0
+gave 3,711 pieces and 0.21.0 gives 4,044. With 100 roots both give 211.
+
+**Fix:** write the region from `position`. To choose by number, list the sockets
+with `rigSockets`, filter them, and use the `sockets` pin.
+
+### 3. Errors at places a rig never reaches
+
+A region that gives NaN at some place, or two joints that meet, is an error only
+if the rig gets to that place. A graph that failed for one its limits kept it
+from now cooks. This one was read from the code and not reproduced. A region
+that cannot be read at all is still an error at once.
+
+### 4. Graphs with `rigGrow` saved by 0.21.0 do not load in 0.20.0
+
+**Who:** teams or services running both versions. A saved graph lists every
+param, so this holds for each `rigGrow`, whether or not it uses `joins`. The
+other rig nodes are refused only when a rule has `at` or `ahead`.
+
+**How it shows:** 0.20.0 refuses the graph:
+
+```
+node "w": unknown param "joins" for type "rigGrow"; valid params: kit, rules, ...
+```
+
+**Fix:** upgrade every reader before you save such a graph. Graphs saved by
+0.20.0 load in 0.21.0.
+
+### 5. `pcg agents --check` fails until the block is rewritten
+
+This happens on every upgrade. Run `npx pcg agents --write`, then commit.
+
 # Upgrading from 0.19.0 to 0.20.0
 
 Coming from 0.18.0? Do
