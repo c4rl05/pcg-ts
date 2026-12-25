@@ -138,6 +138,11 @@ And fifteen demos, each one something a single graph cannot be on its own:
 
 ## Install
 
+**Upgrading to 0.22.0?** See the [upgrade notes](docs/upgrading.md) and
+[performance guide](docs/performance.md). Existing graphs benefit from
+automatic CPU optimisations. The [runnable example](examples/filtered-grid.mjs)
+builds a graph once, edits it and reads positions in order.
+
 ```sh
 npm install pcg-ts
 # optional, only for the pcg-ts/three adapter:

@@ -1,4 +1,4 @@
-export const VERSION = "0.21.0";
+export const VERSION = "0.22.0";
 
 export * from "./data/index.js";
 export * from "./random/index.js";

@@ -1,6 +1,6 @@
 {
   "name": "pcg-ts",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Deterministic procedural content generation for TypeScript: domain attributes, node graphs, deferred fields, hierarchical streaming. Optional three.js interop.",
   "license": "MIT",
   "author": "C4RL05 <carlos@helloenjoy.com>",
@@ -41,6 +41,9 @@
     "docs/primitives.json",
     "docs/graph.schema.json",
     "docs/authoring.md",
+    "docs/performance.md",
+    "docs/upgrading.md",
+    "examples/filtered-grid.mjs",
     "docs/design.md",
     "docs/graphs.md",
     "docs/graphs.json",

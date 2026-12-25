@@ -1,5 +1,8 @@
 # Authoring graphs
 
+For a complete grid and filter example, repeated edits and typed-array
+consumption, see [Efficient graphs and geometry](performance.md).
+
 How to author PCG-TS graphs as JSON (the interchange format used by
 `serializeGraph` / `deserializeGraph`) and in code. Node-by-node schemas
 live in [nodes.md](./nodes.md) (generated; machine-readable twin:

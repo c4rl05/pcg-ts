@@ -1,3 +1,23 @@
+# Upgrading from 0.21.0 to 0.22.0
+
+Existing graphs keep format version 1. Start by
+running the same graph and seed without changing the graph. Compare output
+counts, ordering and attribute values, then measure a fresh cook, an
+unchanged cook and a typical edit separately.
+
+Install with `npm install --save-exact pcg-ts@0.22.0`. To test a local build,
+substitute the path to `pcg-ts-0.22.0.tgz` for the package specifier. Run
+`node node_modules/pcg-ts/examples/filtered-grid.mjs` in the consuming project.
+To roll back, restore the project's previous manifest and lockfile and
+reinstall from that lockfile.
+
+CPU execution plans, scalar field fusion, compact defaults and geometry reuse
+are automatic where eligible. Keep the graph alive between edits. An optional
+new helper, `immutableParamArray`, snapshots large flat parameters. Check
+consumers that assume typed arrays are always exact-sized, write into cached
+outputs or transfer their buffers. The [performance guide](performance.md)
+shows how to read only the active elements and keep ownership clear.
+
 # Upgrading from 0.20.0 to 0.21.0
 
 Coming from 0.19.0? Do [0.19.0 to 0.20.0](#upgrading-from-0190-to-0200) first.
