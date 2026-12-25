@@ -7,7 +7,7 @@ import { addForOverwrite, addUniformDefault, isUniformDefault, resizeForOverwrit
 // columns yet — the point set is empty, and the topology install and the
 // constructor only SIZE the vertex, primitive and detail sets — so it is
 // sized first, at exactly `from.count`, while that is still just a number.
-// Uniform defaults get their own tuple. Other columns are written by one
+// Uniform defaults stay compact. Other columns are written by one
 // `copyFrom` over `[0, from.count)`: the default fill this used to run
 // first was overwritten element for element before anything read it.
 function copyDomain(src: Geometry, dst: Geometry, domain: Domain): void {

@@ -18,12 +18,12 @@ describe("createPointCloud", () => {
     expect(() => createPointCloud(count)).toThrow(/count must be a non-negative integer/);
   });
 
-  it("only fills nonzero defaults on fresh storage", () => {
+  it.each([1, 11])("only fills nonzero dense defaults for %i points", (count) => {
     const fill = vi.spyOn(Attribute.prototype, "fillDefault");
     try {
-      const points = createPointCloud(11).attrs.point;
+      const points = createPointCloud(count).attrs.point;
       const filled = [...points].filter(attr => fill.mock.contexts.some(target => target === attr));
-      expect(filled.map(attr => attr.name)).toEqual(["rot", "scale", "density", "color"]);
+      expect(filled.map(attr => attr.name)).toEqual(count === 1 ? ["rot", "scale", "density", "color"] : []);
       for (const spec of STANDARD_POINT_ATTRS) {
         const tuple = typeof spec.defaultValue === "number" ? [spec.defaultValue] : spec.defaultValue;
         const attr = points.require(spec.name);

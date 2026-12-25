@@ -8,6 +8,21 @@ import {
 
 const MIN_CAPACITY = 8;
 
+// Standard point defaults are f32 tuples of +0 and 1. A leading 1 bit
+// encodes the width, so the pool has at most 30 entries (widths 1..4).
+// Never expose these arrays, even to a reader of Attribute.data.
+const uniformTuples: Float32Array[] = [];
+
+function sharedTuple(values: number[]): Float32Array | undefined {
+  if (values.length > 4) return undefined;
+  let key = 1;
+  for (const v of values) {
+    if (v !== 1 && !Object.is(v, 0)) return undefined;
+    key = key * 2 + v;
+  }
+  return uniformTuples[key] ??= new Float32Array(values);
+}
+
 /**
  * One bound of {@link Attribute.fill} as an element index: truncated toward
  * zero, NaN read as 0 (what `ToIntegerOrInfinity` does for the language's
@@ -74,7 +89,7 @@ export class Attribute<T extends AttrType = AttrType> {
   readonly stringTable: string[] = [];
 
   private _data: AttrTypeMap[T];
-  // A fresh uniform column stores one typed tuple until it exposes dense
+  // A fresh uniform column stores one immutable tuple until it exposes dense
   // storage. Never infer uniformity again once a caller can hold that array.
   private _uniformCapacity = 0;
 
@@ -85,7 +100,8 @@ export class Attribute<T extends AttrType = AttrType> {
     this._uniformCapacity = 0;
     // Use the original typed tuple, including signed zeros. Newly allocated
     // storage already holds +0. Only the old range is live on growth.
-    if (!tuple.every(v => Object.is(v, 0))) this.fill(tuple, 0, previous);
+    // Keep the shared tuple out of the overridable public fill method.
+    if (!tuple.every(v => Object.is(v, 0))) this.fillNumeric(tuple, 0, previous * this.tupleSize);
   }
   /**
    * Whether `_data` may also be reached from another {@link Attribute} —
@@ -102,7 +118,8 @@ export class Attribute<T extends AttrType = AttrType> {
   private _default: number[] | string;
   private readonly stringIndices = new Map<string, number>();
 
-  constructor(name: string, type: T, tupleSize = 1, capacity = 0, defaultValue?: AttrDefault) {
+  constructor(name: string, type: T, tupleSize?: number, capacity?: number, defaultValue?: AttrDefault);
+  constructor(name: string, type: T, tupleSize = 1, capacity = 0, defaultValue?: AttrDefault, compact = false) {
     if (!Number.isInteger(tupleSize) || tupleSize < 1) {
       throw new Error(`attribute "${name}": tupleSize must be a positive integer`);
     }
@@ -110,6 +127,17 @@ export class Attribute<T extends AttrType = AttrType> {
     this.type = type;
     this.tupleSize = tupleSize;
     this._default = normalizeDefault(type, tupleSize, defaultValue);
+    if (compact && typeof this._default !== "string") {
+      const shared = type === "f32" && sharedTuple(this._default);
+      if (shared) {
+        this._data = shared as AttrTypeMap[T];
+      } else {
+        this._data = new ATTR_CTORS[type](tupleSize);
+        for (let i = 0; i < tupleSize; i++) this._data[i] = this._default[i];
+      }
+      this._uniformCapacity = capacity;
+      return;
+    }
     this._data = new ATTR_CTORS[type](capacity * tupleSize);
     // Intern the default at index 0 so zero-initialized storage reads as it.
     if (type === "string") this.internString(this._default as string);
@@ -290,6 +318,12 @@ export class Attribute<T extends AttrType = AttrType> {
       throw new Error(`attribute "${this._name}": fill tuple length ${value.length} !== ${ts}`);
     }
     if (hi <= lo) return;
+    this.fillNumeric(value, lo, hi);
+  }
+
+  private fillNumeric(value: number | ArrayLike<number>, lo: number, hi: number): void {
+    const ts = this.tupleSize;
+    const scalar = typeof value === "number";
     const data = this.writable();
     // SEED ONE TUPLE WITH INDEXED STORES — the very writes this replaces,
     // component for component — and spread those STORED BYTES over the

@@ -139,7 +139,7 @@ function shareColumn(set: AttributeSet, src: Attribute, count: number): void {
 // ONE PASS PER COLUMN, and the same shape as the clone's: `to` is a fresh
 // geometry's set and holds no columns yet, so it is sized first, at
 // exactly `from.count`, while that is still just a number. Each column
-// then lends its dense storage, copies its uniform tuple, or (for strings) is created
+// then lends its dense storage, preserves a uniform default, or (for strings) is created
 // uninitialized and written whole by one `copyFrom`, whose re-interning is
 // what the fingerprint depends on.
 function deriveDomain(src: Geometry, dst: Geometry, domain: Domain): void {
@@ -149,7 +149,6 @@ function deriveDomain(src: Geometry, dst: Geometry, domain: Domain): void {
   resizeForOverwrite(to, n);
   for (const attr of from) {
     if (isUniformDefault(attr)) {
-      // A private tuple costs less than sharing a materialized column.
       addUniformDefault(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
     } else if (attr.type === "string") {
       addForOverwrite(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue).copyFrom(

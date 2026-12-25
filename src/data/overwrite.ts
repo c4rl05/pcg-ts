@@ -54,6 +54,12 @@ interface UniformState {
   _uniformCapacity: number;
 }
 
+// The implementation-only overload initializes storage before any dense
+// allocation. Keep the public constructor's normal zeroed storage contract.
+const UniformAttribute = Attribute as new (
+  name: string, type: AttrType, tupleSize: number, capacity: number, value: AttrDefault, compact: true,
+) => Attribute;
+
 export function isUniformDefault(attr: Attribute): boolean {
   return (attr as unknown as UniformState)._uniformCapacity > 0;
 }
@@ -71,13 +77,16 @@ export function addUniformDefault(
   const s = state(set);
   if (s.map.has(name)) throw new Error(`attribute "${name}" already exists`);
   const compact = defer && type !== "string" && s._capacity === s._count && s._count > 1;
-  const attr = new Attribute(name, type, tupleSize, compact ? 1 : s._capacity, value);
+  if (compact) {
+    s.map.set(name, new UniformAttribute(name, type, tupleSize, s._capacity, value, true));
+    return;
+  }
+  const attr = new Attribute(name, type, tupleSize, s._capacity, value);
   const tuple = attr.defaultValue;
   // Fresh storage already holds +0. String defaults occupy table slot 0.
   if (s._count && typeof tuple !== "string" && !tuple.every(v => Object.is(v, 0))) {
-    attr.fillDefault(0, compact ? 1 : s._count);
+    attr.fillDefault(0, s._count);
   }
-  if (compact) (attr as unknown as UniformState)._uniformCapacity = s._capacity;
   s.map.set(name, attr);
 }
 

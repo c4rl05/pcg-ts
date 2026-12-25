@@ -7,6 +7,40 @@ import { addUniformDefault, isUniformDefault, resizeForOverwrite } from "./overw
 import { createPointCloud, STANDARD_POINT_ATTRS } from "./points.js";
 
 describe("uniform point attributes", () => {
+  it("shares only the compact tuple across unrelated clouds, copies and smaller gathers", () => {
+    const src = createPointCloud(17);
+    const other = createPointCloud(9);
+    const columns = [src, other, deriveGeometry(src), cloneGeometry(src), gatherPoints(src, [8, 2, 2])]
+      .map(g => g.attrs.point.require("scale"));
+    const tuple = (attr: typeof columns[number]) => (attr as unknown as { _data: Float32Array })._data;
+    const shared = tuple(columns[0]);
+    expect(shared.length).toBe(3);
+    expect(columns.every(a => tuple(a) === shared)).toBe(true);
+    expect(columns.map(a => a.capacity)).toEqual([17, 9, 17, 17, 3]);
+    columns[0].writable()[0] = 7;
+    columns[2].set(0, 8);
+    other.attrs.point.resize(20);
+    columns[1].fill([2, 2, 2]);
+    expect(tuple(columns[3])).toBe(shared);
+    expect(tuple(columns[4])).toBe(shared);
+    expect(columns.map(a => a.get(0))).toEqual([7, 2, 8, 1, 1]);
+    expect(columns[4].data.length).toBe(9);
+    expect(new Set(columns.map(a => a.data.buffer)).size).toBe(columns.length);
+    expect(createPointCloud(5).attrs.point.require("scale").getTuple(4)).toEqual([1, 1, 1]);
+  });
+
+  it("distinguishes tuple width, component order, signed zero and nonstandard values", () => {
+    const set = new AttributeSet();
+    resizeForOverwrite(set, 3);
+    const values = [[1], [0, 1], [1, 0], [-0, 1], [0, 0, 1], [1, 1, 0, 0, 1], [0.1, NaN]];
+    for (const [i, v] of values.entries()) addUniformDefault(set, String(i), "f32", v.length, v);
+    for (const [i, v] of values.entries()) {
+      const attr = set.require(String(i));
+      expect(attr.getTuple(2)).toEqual(v.map(Math.fround));
+      expect(Array.from(attr.data)).toEqual([...v, ...v, ...v].map(Math.fround));
+    }
+  });
+
   it("reads every standard tuple without expanding untouched defaults", () => {
     const points = createPointCloud(97_336).attrs.point;
     for (const spec of STANDARD_POINT_ATTRS) {
