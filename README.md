@@ -318,6 +318,8 @@ materialize if a later cook requests it. Exposing the grid as an output,
 requesting `rest`, or enabling the mutation tripwire uses the ordinary
 path. Run `npm run build` followed by `npm run bench:filter` to compare
 the standard graph with one that also exposes the grid (`exposedGrid`).
+For isolated allocation, GC and graph measurements, see the
+[CPU benchmark guide](scripts/benchmarks.md).
 
 Fusion uses the JavaScript `Function` constructor with library-defined
 operations. Field names and literal values stay out of the generated source.

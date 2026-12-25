@@ -1,7 +1,7 @@
 import {
   Graph, add, component, cook, eq, filterByExpression, firstGeometry, ge,
   mod, mul, pointGrid, position,
-} from "../dist/index.js";
+} from "pcg-ts";
 
 const p = position();
 const x = component(p, 0), y = component(p, 1), z = component(p, 2);
