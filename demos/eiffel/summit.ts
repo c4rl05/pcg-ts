@@ -2708,25 +2708,34 @@ function polygon(sides: number, radius: number, y: number): Vec3[] {
  * end rings' levels), which is its depth. Outside, the value is the most
  * any one plane has it out, a lower bound on its distance off the walls.
  */
-function facetDepth(rings: ReadonlyArray<readonly [number, number]>, sides: number, p: Vec3): number {
+export function prepareFacetDepth(rings: ReadonlyArray<readonly [number, number]>, sides: number): (p: Vec3) => number {
+  // Every foot probe uses the same planes. Prepare them once per cupola,
+  // keeping the original subtraction and division order at the boundary.
   const c = Math.cos(Math.PI / sides);
-  let depth = Math.min(p[1] - rings[0]![0], rings[rings.length - 1]![0] - p[1]);
+  const bottom = rings[0]![0], top = rings[rings.length - 1]![0];
+  const axes: { x: number; z: number }[] = [];
   for (let k = 0; k < sides; k++) {
     const t = (2 * Math.PI * (k + 0.5)) / sides;
-    const out = p[0] * Math.cos(t) + p[2] * Math.sin(t);
-    for (let j = 0; j + 1 < rings.length; j++) {
-      const [y0, r0] = rings[j]!;
-      const [y1, r1] = rings[j + 1]!;
-      // In the wall's middle plane its line runs (r0 c, y0) to (r1 c, y1);
-      // its outward normal is (dy, -dr) over the length.
-      const dy = y1 - y0;
-      const dr = (r1 - r0) * c;
-      const l = Math.hypot(dy, dr);
-      if (l === 0) continue;
-      depth = Math.min(depth, (dr * (p[1] - y0) - dy * (out - r0 * c)) / l);
-    }
+    axes.push({ x: Math.cos(t), z: Math.sin(t) });
   }
-  return depth;
+  const bands: { y0: number; radius: number; dy: number; dr: number; length: number }[] = [];
+  for (let j = 0; j + 1 < rings.length; j++) {
+    const [y0, r0] = rings[j]!;
+    const [y1, r1] = rings[j + 1]!;
+    const dy = y1 - y0, dr = (r1 - r0) * c;
+    const length = Math.hypot(dy, dr);
+    if (length !== 0) bands.push({ y0, radius: r0 * c, dy, dr, length });
+  }
+  return (p) => {
+    let depth = Math.min(p[1] - bottom, top - p[1]);
+    for (const axis of axes) {
+      const out = p[0] * axis.x + p[2] * axis.z;
+      for (const b of bands) {
+        depth = Math.min(depth, (b.dr * (p[1] - b.y0) - b.dy * (out - b.radius)) / b.length);
+      }
+    }
+    return depth;
+  };
 }
 
 /** Circumradius of a regular polygon from its width across the flats. */
@@ -2983,7 +2992,7 @@ function lantern(g: Graph, crownY: number): NodeHandle[] {
   // is solved post by post so the foot BEARS on the cupola as built: the
   // deepest point of its square end — the lower edge, across the bar —
   // lies on the flat facets the prism above sweeps (`cupola`'s rings,
-  // `cupolaSides` round, see `facetDepth`), not on the sphere they
+  // `cupolaSides` round, see `prepareFacetDepth`), not on the sphere they
   // approximate. Those facets stand up to 0.013 inside the sphere over a
   // facet's middle and touch it on the ridges between, and the posts fall
   // every 36 degrees against facets every 15, each at its own place on
@@ -2994,6 +3003,7 @@ function lantern(g: Graph, crownY: number): NodeHandle[] {
   // cupola where the ladders rise]. Until 2026-09-26 the posts stopped at
   // the 0.275 in the air, 0.10 over the cupola.
   const footLen = 0.14;
+  const depthAt = prepareFacetDepth(cupola, L.cupolaSides);
   const footAt = (t: number): Vec3 => {
     const dir: Vec3 = [Math.cos(t), 0, Math.sin(t)];
     const across: Vec3 = [-dir[2], 0, dir[0]];
@@ -3008,7 +3018,7 @@ function lantern(g: Graph, crownY: number): NodeHandle[] {
       let d = -Infinity;
       for (let k = 0; k <= 60; k++) {
         const v = a * (k / 30 - 1);
-        d = Math.max(d, facetDepth(cupola, L.cupolaSides, [dir[0] * r + across[0] * v, y, dir[2] * r + across[2] * v]));
+        d = Math.max(d, depthAt([dir[0] * r + across[0] * v, y, dir[2] * r + across[2] * v]));
       }
       return d;
     };

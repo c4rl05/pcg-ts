@@ -355,6 +355,30 @@ export function spiralSlots(risers: number, landings?: Landings): number {
   return risers + (landings === undefined ? 0 : landings.span * landingSteps(risers, landings).length);
 }
 
+/** Index a flight once, including the flat spans between rising treads. */
+export function spiralIndex(risers: number, landings?: Landings) {
+  const after = landingSteps(risers, landings);
+  const span = landings?.span ?? 0;
+  const starts = new Float64Array(risers + 1);
+  let passed = 0;
+  for (let i = 1; i <= risers; i++) {
+    while (passed < after.length && after[passed]! < i) passed++;
+    starts[i] = i - 1 + span * passed;
+  }
+  // At a boundary the new step has not yet been climbed. Preserve the
+  // same tolerance for rail endpoints that fall just beyond a boundary.
+  function climbed(u: number): number {
+    let lo = 0, hi = risers;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (starts[mid]! < u - 1e-9) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+  return { after, slots: risers + span * after.length, slotOf: (i: number) => starts[i]!, climbed };
+}
+
 /**
  * The most a helix's hand rail may stand off its true circle between two
  * vertices, 5 mm: at eye level, from the next turn, a rail drawn one chord
@@ -432,27 +456,21 @@ export function sectorLanding(
 export function spiral(o: SpiralSpec): StairParts {
   const out = empty();
   const rise = (o.y1 - o.y0) / o.risers;
-  const slots = spiralSlots(o.risers, o.landings);
+  const { after, slots, slotOf, climbed } = spiralIndex(o.risers, o.landings);
   const dPhi = (o.turns * 2 * Math.PI) / slots;
   const outer = o.diameter / 2;
   const mid = outer - o.tread / 2;
   const dir = (phi: number): Vec3 => add3(mul3(o.frameX, Math.cos(phi)), mul3(o.frameZ, Math.sin(phi)));
   const wide = Math.max(0.2, mid * dPhi * 1.4);
   // The slot each riser's tread takes, and the landings between.
-  const after = landingSteps(o.risers, o.landings);
   const span = o.landings?.span ?? 0;
-  const slotOf = (i: number) => (i - 1) + span * after.filter((k) => k < i).length;
   const last = o.slab ? o.risers - 1 : o.risers;
   const railH = o.rail ?? 0;
   // The rail's open arcs, in slots from each end.
   const openFoot = (o.railOpen?.foot ?? 0) / dPhi;
   const openHead = slots - (o.railOpen?.head ?? 0) / dPhi;
   // The walking line's height at a slot boundary u (0 … slots).
-  const heightAt = (u: number): number => {
-    let risers = 0;
-    for (let i = 1; i <= o.risers; i++) if (slotOf(i) < u - 1e-9) risers = i;
-    return o.y0 + risers * rise;
-  };
+  const heightAt = (u: number): number => o.y0 + climbed(u) * rise;
   // The hand rail's height over the treads at u: over each tread's slot it
   // climbs from its tread's height to the next one's (at a slot boundary,
   // the tread it starts).
