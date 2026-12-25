@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPointCloud } from "../data/index.js";
+import { valueNoise } from "../noise/index.js";
 import { resolveOnAllowingNonFinite } from "../nodes/util.js";
 import {
-  add, component, div, eq, ge, gt, le, lt, max, min, mod, mul, ne, rem, sub,
+  abs, acos, add, asin, atan, atan2, clamp, component, cos, div, eq, exp, exp2, floor, fract,
+  ge, gt, le, length, lerp, log, log2, lt, max, min, mod, mul, ne, pow, rem, remap, select,
+  sign, sin, smoothstep, sqrt, step, sub, tan, trunc, vec,
 } from "./combinators.js";
 import { fieldFromJson, fieldToJson } from "./fieldJson.js";
 import { fuseScalar, gridSelector, selectFused } from "./fusion.js";
@@ -146,12 +149,96 @@ describe("CPU scalar fusion", () => {
       .toThrow(/index 3 out of range/);
   });
 
-  it("declines small, dynamic, vector, custom, and oversized expressions", () => {
+  it("computes repeated noise once per context and collects both sides in order", () => {
+    const cloud = createPointCloud(n);
+    const p = cloud.attrs.point.require("P").writable();
+    for (let i = 0; i < n; i++) p[i * 3] = i / 13;
+    const noise = valueNoise({ frequency: 0.3 });
+    const predicate = mul(lt(length(position()), 120), gt(add(noise, valueNoise({ frequency: 0.3 })), 1));
+    expect(gridSelector(predicate, n)).toBeUndefined();
+    const spy = vi.spyOn(noise, "evaluate");
+    try {
+      const result = compare(predicate, cloud);
+      expect(result.some(v => v === 1)).toBe(true);
+      expect(result.some(v => v === 0)).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(3); // ordinary, fused value, fused selection
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("checks dynamic widths before writing, then reuses the plan on scalar input", () => {
+    const field = add(mul(attribute("a"), 2), sub(x, 1));
+    const fused = fuseScalar(field, n);
+    expect(fused).not.toBe(field);
+    expect(fused.tupleSize).toBeUndefined();
+    for (const width of [1, 3, 1]) {
+      const cloud = createPointCloud(n);
+      cloud.attrs.point.add("a", "f32", width, 2);
+      const ctx = { geo: cloud, domain: "point" as const, seed: 1 };
+      const keep = [99], rejected = [100];
+      expect(selectFused(field, ctx, { keep, rejected })).toBe(width === 1);
+      expect(keep).toHaveLength(width === 1 ? n + 1 : 1);
+      expect(rejected).toEqual([100]);
+      const expected = evaluateField(field, { ...ctx });
+      const actual = resolveOnAllowingNonFinite(cloud, "point", field, 1, "test", "p");
+      expect(actual.tupleSize).toBe(width);
+      expect(actual.data).toEqual(expected.data);
+    }
+  });
+
+  it("preserves component validation and broadcast diagnostics across opaque boundaries", () => {
+    const cloud = createPointCloud(n);
+    cloud.attrs.point.add("a", "f32", 2, [1, 4]);
+    cloud.attrs.point.add("b", "f32", 3, 2);
+    const a = attribute("a");
+    const chain = (f: Field) => add(mul(f, 2), sub(x, 1));
+    expect(compare(chain(component(a, 1)), cloud)[0]).toBe(7);
+    expect(() => resolveOnAllowingNonFinite(cloud, "point", chain(component(a, 2)), 1, "test", "p"))
+      .toThrow(/index 2 out of range/);
+    expect(() => resolveOnAllowingNonFinite(cloud, "point", chain(add(a, attribute("b"))), 1, "test", "p"))
+      .toThrow(/incompatible tuple sizes/);
+  });
+
+  it("fuses beneath vector roots only in node evaluation and respects the context seed", () => {
+    const cloud = createPointCloud(n);
+    const noise = valueNoise({ seed: { from: "node", variant: 7 } });
+    const child = mul(add(noise, 1), 2);
+    const chain = sub(child, 3);
+    const root = vec(chain, chain);
+    const spy = vi.spyOn(child, "evaluate");
+    try {
+      for (const seed of [3, 19]) {
+        const expected = evaluateField(root, { geo: cloud, domain: "point", seed });
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockClear();
+        const actual = resolveOnAllowingNonFinite(cloud, "point", root, seed, "test", "p");
+        expect(actual.data).toEqual(expected.data);
+        expect(spy).not.toHaveBeenCalled();
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("matches the stored f32 result for scalar functions and special values", () => {
+    const input = add(x, mul(y, 0.25));
+    for (const op of [abs, acos, asin, atan, cos, exp, exp2, floor, fract, log, log2, sign, sin, sqrt, tan, trunc]) {
+      compare(op(input), geo);
+    }
+    for (const field of [
+      atan2(input, y), step(y, input), clamp(input, y, z), lerp(input, x, y), select(input, y, x),
+      remap(input, x, y, -1, 3), remap(input, 1, 1, -0, 3),
+      add(mul(pow(x, y), 3), sub(smoothstep(0, 1, x), 4)),
+    ]) compare(field, geo);
+  });
+
+  it("declines small, vector, custom, and oversized expressions", () => {
     expect(fuseScalar(grid, 100)).toBe(grid);
     const custom = makeField("custom", 1, () => ({ data: new Float32Array(n), tupleSize: 1 }));
     let deep = x as Field;
     for (let i = 0; i < 70; i++) deep = add(deep, 1);
-    for (const field of [add(x, 1), add(grid, position()), add(grid, attribute("seed")),
+    for (const field of [add(x, 1), add(grid, position()),
       add(grid, custom), deep]) {
       expect(fuseScalar(field, n)).toBe(field);
       const keep: number[] = [], rejected: number[] = [];

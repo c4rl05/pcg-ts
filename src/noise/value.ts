@@ -1,6 +1,6 @@
 import type { Field } from "../fields/index.js";
-import { hashFloat } from "../random/hash.js";
-import { NOISE_RAW_RANGES, type NoiseOpts, fade, hash4, makeNoiseField, mix } from "./util.js";
+import { hashFinalize, hashFloat, hashMix, hashSeed } from "../random/hash.js";
+import { NOISE_RAW_RANGES, type NoiseOpts, fade, makeNoiseField, mix } from "./util.js";
 
 /** Kind salt decorrelating value noise from other noise types ("valu"). */
 export const VALUE_SALT = 0x76616c75;
@@ -23,14 +23,19 @@ export function valueNoise(opts: NoiseOpts = {}): Field<1> {
     const u = fade(fx);
     const v = fade(fy);
     const w = fade(fz);
-    const v000 = hashFloat(hash4(seed, x0, y0, z0));
-    const v100 = hashFloat(hash4(seed, x0 + 1, y0, z0));
-    const v010 = hashFloat(hash4(seed, x0, y0 + 1, z0));
-    const v110 = hashFloat(hash4(seed, x0 + 1, y0 + 1, z0));
-    const v001 = hashFloat(hash4(seed, x0, y0, z0 + 1));
-    const v101 = hashFloat(hash4(seed, x0 + 1, y0, z0 + 1));
-    const v011 = hashFloat(hash4(seed, x0, y0 + 1, z0 + 1));
-    const v111 = hashFloat(hash4(seed, x0 + 1, y0 + 1, z0 + 1));
+    // Share the first three rounds of hash4(seed, x, y, z) across the two z planes.
+    const h = hashMix(hashSeed(4), seed);
+    const hx0 = hashMix(h, x0), hx1 = hashMix(h, x0 + 1);
+    const xy00 = hashMix(hx0, y0), xy10 = hashMix(hx1, y0);
+    const xy01 = hashMix(hx0, y0 + 1), xy11 = hashMix(hx1, y0 + 1);
+    const v000 = hashFloat(hashFinalize(hashMix(xy00, z0)));
+    const v100 = hashFloat(hashFinalize(hashMix(xy10, z0)));
+    const v010 = hashFloat(hashFinalize(hashMix(xy01, z0)));
+    const v110 = hashFloat(hashFinalize(hashMix(xy11, z0)));
+    const v001 = hashFloat(hashFinalize(hashMix(xy00, z0 + 1)));
+    const v101 = hashFloat(hashFinalize(hashMix(xy10, z0 + 1)));
+    const v011 = hashFloat(hashFinalize(hashMix(xy01, z0 + 1)));
+    const v111 = hashFloat(hashFinalize(hashMix(xy11, z0 + 1)));
     return mix(
       mix(mix(v000, v100, u), mix(v010, v110, u), v),
       mix(mix(v001, v101, u), mix(v011, v111, u), v),

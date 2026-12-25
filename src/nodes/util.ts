@@ -36,7 +36,8 @@ import { countNonFiniteElements, firstNonFinite } from "../fields/finite.js";
 // which `../fields/index.js` deliberately does not re-export (importing it
 // there would close a cycle — see that barrel).
 import { foldDomainConstants } from "../fields/fold.js";
-import { type Selection, fuseScalar, selectFused } from "../fields/fusion.js";
+import { MIN_FUSION_ELEMENTS, type Selection, fuseScalar, selectFused } from "../fields/fusion.js";
+import { nodeFieldPlan } from "../fields/types.js";
 import type { DataCollection, GeometryItem } from "../graph/index.js";
 import type { PositionView } from "../spatial/index.js";
 
@@ -339,11 +340,9 @@ export function resolveOnAllowingNonFinite(
     const field: Field = isField(value)
       ? foldDomainConstants(value, seed, count)
       : resolveField(value);
-    const ctx = { geo, domain, seed };
-    if (selection) {
-      return selectFused(field, ctx, selection) ? undefined : evaluateField(field, ctx);
-    }
-    return evaluateField(fuseScalar(field, count), ctx);
+    const ctx = { geo, domain, seed, [nodeFieldPlan]: count >= MIN_FUSION_ELEMENTS ? fuseScalar : undefined };
+    if (selection && selectFused(field, ctx, selection)) return undefined;
+    return evaluateField(field, ctx);
   } catch (err) {
     if (err instanceof AttributeNotFoundError) {
       throw err.withPrefix(`${nodeType}: param "${param}": `, param);

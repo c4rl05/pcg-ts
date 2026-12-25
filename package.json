@@ -130,6 +130,7 @@
     "capture:landing": "node scripts/capture-landing.mjs",
     "bench:rig": "node scripts/bench-rig.mjs",
     "bench:filter": "node scripts/bench-filter.mjs",
+    "bench:partial": "node --expose-gc scripts/bench-partial-fusion.mjs",
     "bench:filter:gc": "node --expose-gc scripts/bench-filter-gc.mjs",
     "bench:compact": "node scripts/bench-compact.mjs",
     "preview": "node scripts/preview.mjs",

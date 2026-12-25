@@ -176,6 +176,12 @@ export const scalarLiterals = new WeakMap<Field, number>();
 
 const evalCaches = new WeakMap<EvalContext, Map<string, Column>>();
 
+// Only CPU node resolution opts in. Looking up a plan after a cache miss
+// also reaches scalar chains beneath vector operations and noise inputs.
+// The symbol stays internal and avoids importing the compiler here.
+export const nodeFieldPlan = Symbol("nodeFieldPlan");
+type NodeContext = EvalContext & { [nodeFieldPlan]?: (field: Field, count: number) => Field };
+
 /**
  * Evaluate a field with per-evaluation memoization: within one context
  * object, each distinct field KEY is evaluated at most once. Combinators
@@ -210,7 +216,8 @@ export function evaluateField(field: Field, ctx: EvalContext): Column {
   }
   const hit = cache.get(field.key);
   if (hit) return hit;
-  const column = field.evaluate(ctx);
+  const plan = (ctx as NodeContext)[nodeFieldPlan];
+  const column = (plan ? plan(field, elementCount(ctx)) : field).evaluate(ctx);
   cache.set(field.key, column);
   return column;
 }

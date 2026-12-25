@@ -7,7 +7,7 @@ import {
 // Only the constructors register operations. Never parse field keys or
 // compile authored JSON, which may also describe bindings and substitutions.
 type Operation =
-  | { kind: "binary"; op: string; left: Field; right: Field }
+  | { kind: "elementwise"; op: string; fields: readonly Field[] }
   | { kind: "component"; source: Field; index: number };
 export const scalarOps = new WeakMap<Field, Operation>();
 
@@ -17,13 +17,18 @@ export interface Selection {
 }
 type Output = Float32Array | Selection | Uint8Array;
 type Kernel = (inputs: ColumnData[], literals: Float32Array, count: number | Grid, out: Output) => number | void;
-type Run = (ctx: EvalContext, out: Output) => void;
+interface Plan {
+  inputs: Field[];
+  literals: Float32Array;
+  kernel: Kernel;
+}
 const plans = new WeakMap<Field, Field>();
-const selectors = new WeakMap<Field, Run | null>();
+const selectors = new WeakMap<Field, Plan | null>();
 // Folding can produce a new field per seed. Share code across equal shapes,
 // without retaining the geometry, literals, or field instances here.
 const kernels = new Map<string, Kernel>();
 const MAX_KERNELS = 64;
+export const MIN_FUSION_ELEMENTS = 1024;
 const MAX_NODES = 64;
 const NO_LITERALS = new Float32Array(0);
 let compilationBlocked = false;
@@ -36,8 +41,20 @@ function packLiterals(values: number[]): Float32Array {
 
 // Operands are compiler-generated local identifiers. Nothing from a field
 // name, key, or literal value is ever interpolated into executable source.
-function binary(op: string, a: string, b: string): string | undefined {
+function elementwise(op: string, [a, b, c, d, e]: string[]): string | undefined {
   switch (op) {
+    case "abs": case "floor": case "trunc": case "sqrt": case "exp":
+    case "log": case "log2": case "sin": case "cos": case "tan":
+    case "asin": case "acos": case "atan": return `Math.${op}(${a})`;
+    case "exp2": return `Math.pow(2, ${a})`;
+    case "sign": return `(${a} > 0 ? 1 : 0) - (${a} < 0 ? 1 : 0)`;
+    case "fract": return `${a} - Math.floor(${a})`;
+    case "atan2": return `Math.atan2(${a}, ${b})`;
+    case "step": return `${b} >= ${a} ? 1 : 0`;
+    case "clamp": return `Math.min(Math.max(${a}, ${b}), ${c})`;
+    case "lerp": return `${a} + (${b} - ${a}) * ${c}`;
+    case "select": return `${a} !== 0 ? ${b} : ${c}`;
+    case "remap": return `(${c} - ${b}) === 0 ? ${d} : ${d} + ((${a} - ${b}) / (${c} - ${b})) * (${e} - ${d})`;
     case "add": return `${a} + ${b}`;
     case "sub": return `${a} - ${b}`;
     case "mul": return `${a} * ${b}`;
@@ -83,8 +100,10 @@ function emitPlan(root: Field, grid: boolean) {
   let visited = 0, operations = 0;
 
   function input(field: Field): string | undefined {
-    const fn = peekFieldSpec(field)?.fn;
-    if (fn !== "position" && fn !== "attribute" && fn !== "index") return undefined;
+    // Stop at a built-in field we cannot inline (noise, a ramp, a vector
+    // calculation, ...). Its ordinary evaluator supplies a column once per
+    // context. Never interpret its spec or key as executable source.
+    if (!peekFieldSpec(field)) return undefined;
     if (!sources.has(field.key)) {
       const name = `c${inputs.length}`;
       setup.push(`const ${name} = inputs[${inputs.length}];`);
@@ -97,9 +116,13 @@ function emitPlan(root: Field, grid: boolean) {
   function emit(field: Field): string | undefined {
     const hit = locals.get(field.key);
     if (hit) return hit;
-    if (++visited > MAX_NODES || field.tupleSize !== 1) return undefined;
+    if (++visited > MAX_NODES || (field.tupleSize !== 1 && field.tupleSize !== undefined)) return undefined;
     const literal = scalarLiterals.get(field);
-    const op = scalarOps.get(field);
+    // A component of a runtime-width vector still has scalar output. Let
+    // the component evaluator check its index and handle the unknown stride.
+    const candidate = scalarOps.get(field);
+    const op = candidate?.kind === "component" && candidate.source.tupleSize === undefined
+      ? undefined : candidate;
     let expression: string | undefined;
     if (literal !== undefined) {
       const name = `k${literals.length}`;
@@ -107,12 +130,14 @@ function emitPlan(root: Field, grid: boolean) {
       literals.push(literal);
       locals.set(field.key, name);
       return name;
-    } else if (op?.kind === "binary") {
-      const a = emit(op.left);
-      if (!a) return undefined;
-      const b = emit(op.right);
-      if (!b) return undefined;
-      expression = binary(op.op, a, b);
+    } else if (op?.kind === "elementwise") {
+      const args: string[] = [];
+      for (const child of op.fields) {
+        const arg = emit(child);
+        if (!arg) return undefined;
+        args.push(arg);
+      }
+      expression = elementwise(op.op, args);
     } else if (op?.kind === "component") {
       const width = op.source.tupleSize;
       if (width === undefined || !Number.isSafeInteger(width) ||
@@ -147,7 +172,7 @@ function emitPlan(root: Field, grid: boolean) {
   return { setup, loop, result, literals, inputs };
 }
 
-function build(root: Field, select: boolean): Run | undefined {
+function build(root: Field, select: boolean): Plan | undefined {
   const plan = emitPlan(root, false);
   if (!plan) return undefined;
   const { setup, loop, result, literals, inputs } = plan;
@@ -162,15 +187,24 @@ function build(root: Field, select: boolean): Run | undefined {
   }
   const kernel = compile([...setup, "for (let i = 0; i < count; i++) {", ...loop, "}"].join("\n"));
   if (!kernel) return undefined;
-  const packed = packLiterals(literals);
-  return (ctx, out) => {
-    const columns = inputs.map(field => evaluateField(field, ctx).data);
-    kernel(columns, packed, elementCount(ctx), out);
-  };
+  return { inputs, literals: packLiterals(literals), kernel };
+}
+
+// An untyped attribute can change width across geometries. Check on each
+// execution, before allocating the output or appending any indices. The
+// ordinary broadcast path can reuse inputs already cached in this context.
+function columnsFor(plan: Plan, ctx: EvalContext): ColumnData[] | undefined {
+  const columns: ColumnData[] = [];
+  for (const input of plan.inputs) {
+    const column = evaluateField(input, ctx);
+    if (input.tupleSize === undefined && column.tupleSize !== 1) return undefined;
+    columns.push(column.data);
+  }
+  return columns;
 }
 
 function eligible(field: Field, count: number): boolean {
-  return count >= 1024 && !compilationBlocked && scalarOps.get(field)?.kind === "binary";
+  return count >= MIN_FUSION_ELEMENTS && !compilationBlocked && scalarOps.get(field)?.kind === "elementwise";
 }
 
 interface Grid {
@@ -224,13 +258,15 @@ export function gridSelector(field: Field, count: number): GridSelector | undefi
 /** Returns false without writing anything when ordinary evaluation is needed. */
 export function selectFused(field: Field, ctx: EvalContext, selection: Selection): boolean {
   if (!eligible(field, elementCount(ctx))) return false;
-  let run = selectors.get(field);
-  if (run === undefined) {
-    run = build(field, true) ?? null;
-    selectors.set(field, run);
+  let plan = selectors.get(field);
+  if (plan === undefined) {
+    plan = build(field, true) ?? null;
+    selectors.set(field, plan);
   }
-  if (!run) return false;
-  run(ctx, selection);
+  if (!plan) return false;
+  const columns = columnsFor(plan, ctx);
+  if (!columns) return false;
+  plan.kernel(columns, plan.literals, elementCount(ctx), selection);
   return true;
 }
 
@@ -240,12 +276,14 @@ export function fuseScalar(field: Field, count: number): Field {
   if (!eligible(field, count)) return field;
   const cached = plans.get(field);
   if (cached) return cached;
-  const run = build(field, false);
-  const plan = run ? makeField(field.key, 1, ctx => {
+  const plan = build(field, false);
+  const fused = plan ? makeField(field.key, field.tupleSize, ctx => {
+    const columns = columnsFor(plan, ctx);
+    if (!columns) return field.evaluate(ctx);
     const data = new Float32Array(elementCount(ctx));
-    run(ctx, data);
+    plan.kernel(columns, plan.literals, elementCount(ctx), data);
     return { data, tupleSize: 1 };
   }) : field;
-  plans.set(field, plan);
-  return plan;
+  plans.set(field, fused);
+  return fused;
 }

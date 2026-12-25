@@ -41,6 +41,18 @@ function sample(field: Field, positions: ArrayLike<number>): Float32Array {
   return data as Float32Array;
 }
 
+it("keeps the independent eight-corner lattice results after sharing hash rounds", () => {
+  // Captured from the original hash4 per corner, including negative cells
+  // and samples on lattice planes.
+  const p = [-2.25, 0, 1.5, 0, -1, -0.01, 11.2, 44.8, -79.125, 65536.5, -8, -0.25];
+  expect([...sample(valueNoise({ seed: 17 }), p)]).toEqual([
+    0.5295274257659912, 0.7936794757843018, 0.4453626275062561, 0.4936128854751587,
+  ]);
+  expect([...sample(perlinNoise({ seed: 17 }), p)]).toEqual([
+    -0.031695056706666946, -0.00000796255062596174, -0.2988419830799103, -0.15488716959953308,
+  ]);
+});
+
 function variance(values: Float32Array): number {
   let mean = 0;
   for (let i = 0; i < values.length; i++) mean += values[i];
@@ -246,7 +258,7 @@ describe("worley cell output", () => {
     x: number,
     y: number,
     z: number,
-  ): { key: string; hash: number } {
+  ): { key: string; hash: number; feature: number[] } {
     const s = hash2(WORLEY_SALT, seed >>> 0);
     const qx = Math.fround(x); // P storage rounds positions to f32
     const qy = Math.fround(y);
@@ -280,10 +292,23 @@ describe("worley cell output", () => {
         }
       }
     }
-    return { key: `${wx},${wy},${wz}`, hash: hashFloat(hash5(s, wx, wy, wz, 3)) };
+    const feature = [wx, wy, wz].map((cell, axis) =>
+      Math.fround(cell + hashFloat(hash5(s, wx, wy, wz, axis))));
+    return { key: `${wx},${wy},${wz}`, hash: hashFloat(hash5(s, wx, wy, wz, 3)), feature };
   }
 
   const POSITIONS = gridPositions(11, 0.29);
+
+  it("matches independent five-word hashes for all three feature coordinates", () => {
+    const positions = [-2.25, 0, 1.5, 0, -1, -0.01, 11.2, 44.8, -79.125];
+    for (const seed of [0, 17, 0xffffffff]) {
+      const actual = evaluateField(worleyFeature({ seed }), cloudCtx(positions)).data;
+      for (let i = 0; i < positions.length; i += 3) {
+        const expected = bruteForceWinner(seed, positions[i], positions[i + 1], positions[i + 2]);
+        expect(Array.from(actual.slice(i, i + 3))).toEqual(expected.feature);
+      }
+    }
+  });
 
   it("hashes the cell brute force says won", () => {
     const values = sample(worleyNoise({ seed: 5, output: "cell" }), POSITIONS);

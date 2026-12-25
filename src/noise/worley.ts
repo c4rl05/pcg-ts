@@ -1,6 +1,6 @@
 import { type Field, elementCount, evaluateField, makeField } from "../fields/index.js";
 import type { WithheldReason } from "../fields/spec.js";
-import { hashFloat } from "../random/hash.js";
+import { hashFinalize, hashFloat, hashMix, hashSeed } from "../random/hash.js";
 import {
   NOISE_RAW_RANGES,
   type NoiseOpts,
@@ -10,6 +10,16 @@ import {
   makeNoiseField,
   noisePlumbing,
 } from "./util.js";
+
+// The three feature offsets are hash5(seed, x, y, z, axis). Share the
+// first four rounds, retaining the five-word length and the original salt.
+function cellPrefix(seed: number, x: number, y: number, z: number): number {
+  return hashMix(hashMix(hashMix(hashMix(hashSeed(5), seed), x), y), z);
+}
+
+function offset(prefix: number, axis: number): number {
+  return hashFloat(hashFinalize(hashMix(prefix, axis)));
+}
 
 /**
  * How {@link worleyFeature}'s sampler answers: by WRITING three lanes,
@@ -190,9 +200,10 @@ export function worleyNoise(opts: WorleyNoiseOpts = {}): Field<1> {
           const gx = cx + dx;
           const gy = cy + dy;
           const gz = cz + dz;
-          const px = gx + hashFloat(hash5(seed, gx, gy, gz, 0));
-          const py = gy + hashFloat(hash5(seed, gx, gy, gz, 1));
-          const pz = gz + hashFloat(hash5(seed, gx, gy, gz, 2));
+          const prefix = cellPrefix(seed, gx, gy, gz);
+          const px = gx + offset(prefix, 0);
+          const py = gy + offset(prefix, 1);
+          const pz = gz + offset(prefix, 2);
           const ddx = px - x;
           const ddy = py - y;
           const ddz = pz - z;
@@ -240,9 +251,10 @@ export function worleyNoise(opts: WorleyNoiseOpts = {}): Field<1> {
               const gx = cx + dx;
               const gy = cy + dy;
               const gz = cz + dz;
-              const px = gx + hashFloat(hash5(seed, gx, gy, gz, 0));
-              const py = gy + hashFloat(hash5(seed, gx, gy, gz, 1));
-              const pz = gz + hashFloat(hash5(seed, gx, gy, gz, 2));
+              const prefix = cellPrefix(seed, gx, gy, gz);
+              const px = gx + offset(prefix, 0);
+              const py = gy + offset(prefix, 1);
+              const pz = gz + offset(prefix, 2);
               const ddx = px - x;
               const ddy = py - y;
               const ddz = pz - z;
@@ -384,9 +396,10 @@ export function worleyFeature(opts: WorleyFeatureOpts = {}): Field<3> {
             const gx = cx + dx;
             const gy = cy + dy;
             const gz = cz + dz;
-            const px = gx + hashFloat(hash5(seed, gx, gy, gz, 0));
-            const py = gy + hashFloat(hash5(seed, gx, gy, gz, 1));
-            const pz = gz + hashFloat(hash5(seed, gx, gy, gz, 2));
+            const prefix = cellPrefix(seed, gx, gy, gz);
+            const px = gx + offset(prefix, 0);
+            const py = gy + offset(prefix, 1);
+            const pz = gz + offset(prefix, 2);
             const ddx = px - x;
             const ddy = py - y;
             const ddz = pz - z;
@@ -417,9 +430,10 @@ export function worleyFeature(opts: WorleyFeatureOpts = {}): Field<3> {
                 const gx = cx + dx;
                 const gy = cy + dy;
                 const gz = cz + dz;
-                const px = gx + hashFloat(hash5(seed, gx, gy, gz, 0));
-                const py = gy + hashFloat(hash5(seed, gx, gy, gz, 1));
-                const pz = gz + hashFloat(hash5(seed, gx, gy, gz, 2));
+                const prefix = cellPrefix(seed, gx, gy, gz);
+                const px = gx + offset(prefix, 0);
+                const py = gy + offset(prefix, 1);
+                const pz = gz + offset(prefix, 2);
                 const ddx = px - x;
                 const ddy = py - y;
                 const ddz = pz - z;

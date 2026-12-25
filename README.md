@@ -298,8 +298,13 @@ Cloning and filtering can keep untouched defaults compact.
 When resolving node parameters on the CPU, pcg-ts can fuse a chain of scalar
 arithmetic and comparisons into one loop. It rounds intermediate results to
 Float32 as usual. This applies to domains of at least 1,024 elements and
-supports fixed-width numeric attributes, position components, indices and
-scalar constants. For a fused `filterByExpression` predicate the loop
+supports numeric attributes, position components, indices and scalar
+constants. Noise, ramps and vector calculations can supply columns to a
+fused loop. Scalar branches inside a vector expression can fuse separately.
+Attributes with unspecified widths are checked each time and fall back to
+ordinary broadcasting for vectors. Run `npm run bench:partial` to compare
+these paths with ordinary field evaluation on the same point cloud.
+For a fused `filterByExpression` predicate the loop
 collects point indices directly, skipping the temporary mask column. It
 collects rejected indices only when the graph reads `rest`. Direct field
 evaluation keeps its column cache.

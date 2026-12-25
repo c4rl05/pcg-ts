@@ -1,5 +1,6 @@
+import { hashFinalize, hashMix, hashSeed } from "../random/hash.js";
 import type { Field } from "../fields/index.js";
-import { GRAD3, NOISE_RAW_RANGES, type NoiseOpts, fade, hash4, makeNoiseField, mix } from "./util.js";
+import { GRAD3, NOISE_RAW_RANGES, type NoiseOpts, fade, makeNoiseField, mix } from "./util.js";
 
 /** Kind salt decorrelating perlin noise from other noise types ("perl"). */
 export const PERLIN_SALT = 0x7065726c;
@@ -18,8 +19,8 @@ export const PERLIN_SCALE = 2 / Math.sqrt(6);
  */
 export function perlinNoise(opts: NoiseOpts = {}): Field<1> {
   return makeNoiseField("perlin", PERLIN_SALT, opts, NOISE_RAW_RANGES.perlinNoise, (seed) => {
-    const gdot = (xi: number, yi: number, zi: number, dx: number, dy: number, dz: number) => {
-      const g = (hash4(seed, xi, yi, zi) % 12) * 3;
+    const gdot = (xy: number, zi: number, dx: number, dy: number, dz: number) => {
+      const g = (hashFinalize(hashMix(xy, zi)) % 12) * 3;
       return GRAD3[g] * dx + GRAD3[g + 1] * dy + GRAD3[g + 2] * dz;
     };
     return (x, y, z) => {
@@ -32,14 +33,19 @@ export function perlinNoise(opts: NoiseOpts = {}): Field<1> {
       const u = fade(fx);
       const v = fade(fy);
       const w = fade(fz);
-      const n000 = gdot(x0, y0, z0, fx, fy, fz);
-      const n100 = gdot(x0 + 1, y0, z0, fx - 1, fy, fz);
-      const n010 = gdot(x0, y0 + 1, z0, fx, fy - 1, fz);
-      const n110 = gdot(x0 + 1, y0 + 1, z0, fx - 1, fy - 1, fz);
-      const n001 = gdot(x0, y0, z0 + 1, fx, fy, fz - 1);
-      const n101 = gdot(x0 + 1, y0, z0 + 1, fx - 1, fy, fz - 1);
-      const n011 = gdot(x0, y0 + 1, z0 + 1, fx, fy - 1, fz - 1);
-      const n111 = gdot(x0 + 1, y0 + 1, z0 + 1, fx - 1, fy - 1, fz - 1);
+      // Share the first three rounds of hash4(seed, x, y, z) across the two z planes.
+      const h = hashMix(hashSeed(4), seed);
+      const hx0 = hashMix(h, x0), hx1 = hashMix(h, x0 + 1);
+      const xy00 = hashMix(hx0, y0), xy10 = hashMix(hx1, y0);
+      const xy01 = hashMix(hx0, y0 + 1), xy11 = hashMix(hx1, y0 + 1);
+      const n000 = gdot(xy00, z0, fx, fy, fz);
+      const n100 = gdot(xy10, z0, fx - 1, fy, fz);
+      const n010 = gdot(xy01, z0, fx, fy - 1, fz);
+      const n110 = gdot(xy11, z0, fx - 1, fy - 1, fz);
+      const n001 = gdot(xy00, z0 + 1, fx, fy, fz - 1);
+      const n101 = gdot(xy10, z0 + 1, fx - 1, fy, fz - 1);
+      const n011 = gdot(xy01, z0 + 1, fx, fy - 1, fz - 1);
+      const n111 = gdot(xy11, z0 + 1, fx - 1, fy - 1, fz - 1);
       return (
         PERLIN_SCALE *
         mix(

@@ -63,8 +63,11 @@ function elementwise(
     }
     return { data: out, tupleSize: ts };
   });
-  if (scalarPair && staticTs === 1) {
-    scalarOps.set(field, { kind: "binary", op: kind, left: fields[0], right: fields[1] });
+  // Unknown widths can still resolve to scalar columns. Leave the
+  // domain-specific rounding and exceptional cases of these two to their
+  // ordinary evaluators, even when a surrounding expression is fused.
+  if ((staticTs === 1 || staticTs === undefined) && kind !== "pow" && kind !== "smoothstep") {
+    scalarOps.set(field, { kind: "elementwise", op: kind, fields });
   }
   // `kind` IS the grammar fn name for every elementwise combinator — one
   // derivation covers all 34. "names 28 constructors, each a registered fn"
