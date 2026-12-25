@@ -16,7 +16,7 @@ export interface Selection {
   rejected?: number[];
 }
 type Output = Float32Array | Selection | Uint8Array;
-type Kernel = (inputs: ColumnData[], literals: number[], count: number | Grid, out: Output) => number | void;
+type Kernel = (inputs: ColumnData[], literals: Float32Array, count: number | Grid, out: Output) => number | void;
 type Run = (ctx: EvalContext, out: Output) => void;
 const plans = new WeakMap<Field, Field>();
 const selectors = new WeakMap<Field, Run | null>();
@@ -25,7 +25,14 @@ const selectors = new WeakMap<Field, Run | null>();
 const kernels = new Map<string, Kernel>();
 const MAX_KERNELS = 64;
 const MAX_NODES = 64;
+const NO_LITERALS = new Float32Array(0);
 let compilationBlocked = false;
+
+// Pack only after compilation succeeds. Each cached plan owns its values
+// while kernels of the same shape share code across fields and seeds.
+function packLiterals(values: number[]): Float32Array {
+  return values.length ? Float32Array.from(values) : NO_LITERALS;
+}
 
 // Operands are compiler-generated local identifiers. Nothing from a field
 // name, key, or literal value is ever interpolated into executable source.
@@ -155,9 +162,10 @@ function build(root: Field, select: boolean): Run | undefined {
   }
   const kernel = compile([...setup, "for (let i = 0; i < count; i++) {", ...loop, "}"].join("\n"));
   if (!kernel) return undefined;
+  const packed = packLiterals(literals);
   return (ctx, out) => {
     const columns = inputs.map(field => evaluateField(field, ctx).data);
-    kernel(columns, literals, elementCount(ctx), out);
+    kernel(columns, packed, elementCount(ctx), out);
   };
 }
 
@@ -207,7 +215,8 @@ export function gridSelector(field: Field, count: number): GridSelector | undefi
     "return kept;",
   ].join("\n"));
   if (!kernel) return undefined;
-  const select: GridSelector = (grid, flags) => kernel([], literals, grid, flags) as number;
+  const packed = packLiterals(literals);
+  const select: GridSelector = (grid, flags) => kernel([], packed, grid, flags) as number;
   gridSelectors.set(field, select);
   return select;
 }

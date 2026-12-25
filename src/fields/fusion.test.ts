@@ -5,7 +5,7 @@ import {
   add, component, div, eq, ge, gt, le, lt, max, min, mod, mul, ne, rem, sub,
 } from "./combinators.js";
 import { fieldFromJson, fieldToJson } from "./fieldJson.js";
-import { fuseScalar, selectFused } from "./fusion.js";
+import { fuseScalar, gridSelector, selectFused } from "./fusion.js";
 import { attribute, index, position } from "./inputs.js";
 import { type Field, evaluateField, makeField } from "./types.js";
 
@@ -31,6 +31,36 @@ function compare(field: Field, geo = createPointCloud(n)) {
 }
 
 describe("CPU scalar fusion", () => {
+  it("packs deduplicated literals once per cached scalar, selection and grid plan", () => {
+    const field = gt(add(mul(x, 0.1), 0.1), 1);
+    const cloud = createPointCloud(n);
+    const params = { countX: n, countY: 1, countZ: 1, origin: [0, 0, 0], spacing: [1, 1, 1] };
+    const pack = vi.spyOn(Float32Array, "from");
+    try {
+      for (let seed = 0; seed < 2; seed++) {
+        const ctx = { geo: cloud, domain: "point" as const, seed };
+        expect(evaluateField(fuseScalar(field, n), ctx).data[0]).toBe(0);
+        expect(selectFused(field, ctx, { keep: [] })).toBe(true);
+        expect(gridSelector(field, n)!(params, new Uint8Array(n))).toBe(n - 10);
+      }
+      expect(pack).toHaveBeenCalledTimes(3);
+      for (const [values] of pack.mock.calls) expect(values).toEqual([Math.fround(0.1), 1]);
+    } finally {
+      pack.mockRestore();
+    }
+  });
+
+  it("keeps grid literals independent when cached kernels share their shape", () => {
+    const params = { countX: n, countY: 1, countZ: 1, origin: [0, 0, 0], spacing: [1, 1, 1] };
+    const first = gridSelector(lt(add(x, 2), 7), n)!;
+    const second = gridSelector(lt(add(x, 3), 11), n)!;
+    for (const [select, count] of [[first, 5], [second, 8], [first, 5]] as const) {
+      const flags = new Uint8Array(n);
+      expect(select(params, flags)).toBe(count);
+      expect(flags).toEqual(new Uint8Array(n).fill(1, 0, count));
+    }
+  });
+
   it("fuses falsy scalar operands and preserves signed zero and f32 rounding", () => {
     const cloud = createPointCloud(n);
     for (const value of [0, -0, NaN, -1e-50, 16777217, 1e40]) {
