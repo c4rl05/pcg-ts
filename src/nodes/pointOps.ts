@@ -18,6 +18,7 @@ import { adoptTopology } from "../data/adoptTopology.js";
 import { isUniformDefault, resizeForOverwrite } from "../data/overwrite.js";
 import { appendBlock, concatPointClouds, sizeMergedPoints, unionColumns } from "./pointUnion.js";
 import { pointIdentities } from "../data/identity.js";
+import { GeometryMemo } from "./geometryMemo.js";
 import { deriveGeometry } from "../data/derive.js";
 import { type GeometryItem, makeGeometryItem } from "../graph/index.js";
 import { hashCombine, hashFloat } from "../random/index.js";
@@ -36,6 +37,7 @@ import {
   readComp,
   requireFinitePlainParam,
   requireGeometry,
+  requireGeometryItem,
   requireTuple,
   requireVec3Column,
   resolveOn,
@@ -180,6 +182,8 @@ export const transformPoints = standardNode<
   },
 });
 
+const jitterIdentities = new GeometryMemo<Uint32Array>(4 * 1024 * 1024);
+
 /** Deterministic random offset per point. */
 export const jitterPoints = standardNode<
   JitterPointsParams,
@@ -216,7 +220,8 @@ export const jitterPoints = standardNode<
   // multiply-add in f32.
   resident: { kind: "jitterPoints" },
   async execute({ inputs, params, seed: nodeSeed, gpu }) {
-    const geo = deriveGeometry(requireGeometry(inputs, "in", "jitterPoints"));
+    const input = requireGeometryItem(inputs, "in", "jitterPoints");
+    const geo = deriveGeometry(input.geo);
     const seed = hashCombine(nodeSeed, params.seed);
     const amount = requireTuple(await resolveOnMaybeGpu(gpu, geo, "point", params.amount, seed, "jitterPoints", "amount"), [1, 3], "jitterPoints", "amount");
     const P = geo.attrs.point.require("P");
@@ -230,7 +235,11 @@ export const jitterPoints = standardNode<
     // the same context `amount` was resolved in. Keying on `i` instead
     // would tie the offset to the slot rather than to the point, so a
     // reordered cloud would land somewhere else entirely.
-    const ident = pointIdentities(geo, "jitterPoints");
+    // Only the incoming positions and point seeds determine identity.
+    // The node seed and amount still affect every offset below.
+    const cached = jitterIdentities.get(input);
+    const ident = cached ?? pointIdentities(geo, "jitterPoints");
+    if (!cached) jitterIdentities.remember(input, ident.byteLength, () => ident);
     for (let i = 0; i < n; i++) {
       for (let k = 0; k < 3; k++) {
         pd[i * ps + k] +=

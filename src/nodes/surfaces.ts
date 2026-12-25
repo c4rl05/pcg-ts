@@ -35,6 +35,8 @@ import { makeGeometryItem } from "../graph/index.js";
 import { requireAttributeOn } from "../data/attributeNotFound.js";
 import { earClip, isConvexLoop, loopArea2, pointInLoop } from "./earClip.js";
 import { standardNode } from "./registry.js";
+import { GeometryMemo } from "./geometryMemo.js";
+import { rememberSweep, reuseSweep } from "./sweepStructure.js";
 import {
   type PolylineArcTable,
   carryPrimitiveAttributes,
@@ -45,6 +47,7 @@ import {
   polylineArcTables,
   readComp,
   requireGeometry,
+  requireGeometryItem,
   requireReportSlot,
   requireTuple,
   resolveOn,
@@ -492,10 +495,15 @@ function segmentDirs(table: PolylineArcTable): SegmentDirs {
   return { dir, fwd, bwd, first, last };
 }
 
-/** Per-path bookkeeping shared by the counting pass and the writing pass. */
-interface SweepLayout {
-  readonly table: PolylineArcTable;
+interface SweepPath {
+  readonly table: Pick<PolylineArcTable, "points" | "cum" | "closed" | "prim" | "length">;
   readonly dirs: SegmentDirs;
+}
+
+const sweepPaths = new GeometryMemo<SweepPath[]>(8 * 1024 * 1024);
+
+/** Per-path bookkeeping shared by the counting pass and the writing pass. */
+interface SweepLayout extends SweepPath {
   /** Rings emitted: a closed path shares its first and last. */
   readonly rings: number;
   /** Ring-to-ring bands: `rings` when closed, `rings - 1` when open. */
@@ -681,7 +689,8 @@ export const sweepProfile = standardNode<
       scalarLimit = plainLimit;
     }
 
-    const src = requireGeometry(inputs, "in", "sweepProfile");
+    const input = requireGeometryItem(inputs, "in", "sweepProfile");
+    const src = input.geo;
     // `normal` and `uv` are this node's own shapes, not the author's, so a
     // differently shaped column under either name is refused rather than
     // deleted and re-added — the same rule writeTangents and
@@ -709,7 +718,8 @@ export const sweepProfile = standardNode<
     });
 
     // An empty input (a partitioned cook's empty cell) sweeps to an empty mesh.
-    const tables = polylineArcTables(src, "sweepProfile", "emptyInput");
+    const paths = sweepPaths.get(input);
+    const tables = paths ?? polylineArcTables(src, "sweepProfile", "emptyInput");
     // The profile and the anchor are decided HERE, once: every string is
     // compared before the ring loop, which reads only the numbers and
     // booleans the chosen ProfileSpec carries (see the note in
@@ -845,11 +855,12 @@ export const sweepProfile = standardNode<
     const layouts: SweepLayout[] = [];
     let nPoints = 0;
     let nTris = 0;
-    for (const table of tables) {
+    for (const path of tables) {
+      const table = "table" in path ? path.table : path;
       const nv = table.points.length;
       const rings = table.closed ? nv - 1 : nv;
       if (rings < 2) continue;
-      const dirs = segmentDirs(table);
+      const dirs = "dirs" in path ? path.dirs : segmentDirs(path);
       if (dirs.first < 0) continue; // every segment degenerate: no direction anywhere
       const bands = table.closed ? rings : rings - 1;
       const caps = capable && !table.closed;
@@ -877,15 +888,26 @@ export const sweepProfile = standardNode<
       );
     }
 
-    // Which input point every output point came from, in write order.
-    // This is the whole attribute story on the point domain: one gather,
-    // no interpolation, values replicated around each ring.
-    const srcPoint = new Uint32Array(nPoints);
-    const v2p = new Uint32Array(nTris * 3);
-    const primStart = new Uint32Array(nTris);
-    const primCount = new Uint32Array(nTris);
-    const primSrc = new Uint32Array(nTris);
-    {
+    if (!paths && layouts.length) {
+      // Keep only what later sweeps read. The arc builder's start, delta
+      // and length arrays can go once we have directions and distances.
+      const bytes = src.vertexCount * 44 + layouts.length * 512;
+      sweepPaths.remember(input, bytes, () => layouts.map(({ table, dirs }) => {
+        const { points, cum, closed, prim, length } = table;
+        return { table: { points, cum, closed, prim, length }, dirs };
+      }));
+    }
+
+    const shape = profileName === "polygon" ? "" : `${profileName}/${params.sides}/${capable}`;
+    const cached = reuseSweep(input, shape);
+    const out = cached ?? new Geometry();
+    if (!cached) {
+      // Gather each input attribute once, replicating values around rings.
+      const srcPoint = new Uint32Array(nPoints);
+      const v2p = new Uint32Array(nTris * 3);
+      const primStart = new Uint32Array(nTris);
+      const primCount = new Uint32Array(nTris);
+      const primSrc = new Uint32Array(nTris);
       let t = 0;
       for (const L of layouts) {
         const pts = L.table.points;
@@ -936,10 +958,11 @@ export const sweepProfile = standardNode<
         primStart[i] = i * 3;
         primCount[i] = 3;
       }
+      copyElements(src.attrs.point, out.attrs.point, srcPoint, nPoints);
+      adoptTopology(out, v2p, primStart, primCount);
+      out.attrs.primitive.add(PRIMTYPE_ATTR, "string", 1, "poly" satisfies PrimType);
+      carryPrimitiveAttributes(src.attrs.primitive, out.attrs.primitive, primSrc, "sweepProfile", "primitive");
     }
-
-    const out = new Geometry();
-    copyElements(src.attrs.point, out.attrs.point, srcPoint, nPoints);
     const P = out.attrs.point.require("P");
     const pOut = P.writable();
     const pStride = P.tupleSize;
@@ -962,7 +985,7 @@ export const sweepProfile = standardNode<
       const table = L.table;
       const pts = table.points;
       const dirs = L.dirs;
-      const nSeg = table.segLen.length;
+      const nSeg = table.points.length - 1;
       const arc = table.length;
       for (let k = 0; k < L.rings; k++) {
         if ((rings++ & (CANCEL_STRIDE - 1)) === 0) checkCancelled();
@@ -1185,17 +1208,7 @@ export const sweepProfile = standardNode<
       }
     }
 
-    // Allocated for this output in the layout pass above and written only
-    // there; nothing keeps them, so the output adopts them, not a copy.
-    adoptTopology(out, v2p, primStart, primCount);
-    out.attrs.primitive.add(PRIMTYPE_ATTR, "string", 1, "poly" satisfies PrimType);
-    carryPrimitiveAttributes(
-      src.attrs.primitive,
-      out.attrs.primitive,
-      primSrc,
-      "sweepProfile",
-      "primitive",
-    );
+    if (!cached) rememberSweep(input, shape, out);
     copyElements(src.attrs.detail, out.attrs.detail, undefined, src.attrs.detail.count);
     return { out: [makeGeometryItem(out)] };
   },
