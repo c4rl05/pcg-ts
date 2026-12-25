@@ -23,6 +23,7 @@ import {
   type GeometryItem,
 } from "./data.js";
 import { deferredSources } from "./deferred.js";
+import { cpuPlan, cpuStep } from "./cpuPlan.js";
 import { CookCancelledError, GraphCycleError, GraphValidationError, NodeExecutionError } from "./errors.js";
 import { deriveNodeSeed, type Graph, type NodeState, type OutputDecl } from "./graph.js";
 import { isDataItemValue, isSettled, settledHash } from "./paramValue.js";
@@ -1095,7 +1096,8 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
   checkCancelled();
 
   const decls = selectOutputs(graph, opts.outputs);
-  const order = topoOrder(graph, decls);
+  const plan = gpu === undefined ? cpuPlan(graph, decls, topoOrder) : undefined;
+  const order = plan?.order ?? topoOrder(graph, decls);
 
   // Device-resident runs exist only when the resolver implements both
   // optional run methods; otherwise (including CPU-only cooks, and any
@@ -1188,7 +1190,21 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
     return { inputs, inputSig };
   };
 
-  /** The unchanged per-node cook: memoize on the node key, else execute. */
+  const reportHit = (node: NodeState, nodeStart: number, selfMetered: boolean): void => {
+    node.dirty = false;
+    stats.cached++;
+    onNodeDone?.({
+      id: node.id,
+      type: node.def.type,
+      cached: true,
+      elapsedMs: performance.now() - nodeStart,
+      selfMetered,
+    });
+    // Watch both kinds of hit: downstream nodes can corrupt cached bytes.
+    tripwire?.record(node.id, node.def.type, node.cache!.outputs);
+  };
+
+  /** A plan can prove a hit. Otherwise the original key decides. */
   const cookNode = async (id: string): Promise<void> => {
     const node = graph.require(id);
     const def = node.def;
@@ -1198,10 +1214,15 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
     // declaring it, with nothing in the executor to keep in step. See
     // NodeDef.selfMetered.
     const selfMetered = def.selfMetered === true;
-    const { inputs, inputSig } = assembleInputs(id, def);
-
-    const seed = deriveNodeSeed(graph.seed, id);
+    const graphSeed = graph.seed;
     const extra = def.memoKey?.() ?? "";
+    const step = plan && cpuStep(graph, plan, id);
+    const signature = step?.parameters(node, stableValueHash);
+    if (step && node.cache && !node.cache.volatile && step.matches(node.cache, graphSeed, extra)) {
+      return reportHit(node, nodeStart, selfMetered);
+    }
+    const { inputs, inputSig } = assembleInputs(id, def);
+    const seed = deriveNodeSeed(graphSeed, id);
     // GPU provenance: when this cook carries a resolver and the node
     // declares adoption, fold the device identity into the key — see
     // NodeDef.gpu for the "fields" vs "always" rule. Without a resolver
@@ -1218,24 +1239,13 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
     // their keys and their execute args are exactly what they were.
     const readOutputs = readOnDemandOutputs(graph, id, def);
     const readMark = readOutputs === undefined ? "" : `|r${[...readOutputs].join(",")}`;
-    const key = `${def.type}|s${seed}|p${stableValueHash(node.params, "params")}|i${inputSig.join(
+    const key = `${def.type}|s${seed}|p${signature ?? stableValueHash(node.params, "params")}|i${inputSig.join(
       ";",
     )}|x${extra}${readMark}${gpuMark}`;
 
     if (node.cache !== undefined && node.cache.key === key && node.cache.volatile !== true) {
-      node.dirty = false;
-      stats.cached++;
-      onNodeDone?.({
-        id,
-        type: def.type,
-        cached: true,
-        elapsedMs: performance.now() - nodeStart,
-        selfMetered,
-      });
-      // A cache HIT is watched too: the bytes served from it are exactly
-      // the bytes a later node could scribble on, and a cache filled by an
-      // earlier cook is the one whose corruption survives longest.
-      tripwire?.record(id, def.type, node.cache.outputs);
+      step?.remember(node.cache, graphSeed, extra);
+      reportHit(node, nodeStart, selfMetered);
     } else {
       let outputs: Record<string, DataCollection>;
       try {
@@ -1286,6 +1296,7 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
         }
       }
       node.cache = { key, outputs };
+      step?.remember(node.cache, graphSeed, extra);
       node.dirty = false;
       stats.cooked++;
       onNodeDone?.({

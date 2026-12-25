@@ -379,7 +379,12 @@ and pin named.
   item revisions). Data items carry monotonically assigned `rev` ids, so
   caching never deep-hashes geometry; unchanged outputs keep their revs
   and cleanliness propagates downstream. `CookResult.stats` reports
-  cooked vs cached counts.
+  cooked vs cached counts. Repeated CPU cooks reuse the traversal order
+  and prepare per-node cache checks on the second pass. Editing the wiring
+  or choosing a different set of outputs rebuilds the plan. Parameter and
+  seed changes keep the order and recheck affected results. The executor
+  checks flat arrays against snapshots and uses structural hashing for
+  more complex mutable values. GPU cooks use their own execution path.
 - **Budgeted cooking.** `cook(graph, { budgetMs })` yields to the event
   loop between nodes once the budget elapses — cooking always completes,
   it just shares the thread.

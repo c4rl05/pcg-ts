@@ -6,6 +6,7 @@ import { type Field, isField } from "../fields/index.js";
 // expressions that read it, and building is the only door a value has into
 // `Field.key`.
 import { frozenParamValue, settledJson } from "./paramValue.js";
+import { invalidateParams, invalidatePlan } from "./cpuPlan.js";
 import { fieldFromJson } from "../fields/fieldJson.js";
 import { hashCombine, hashString } from "../random/index.js";
 import type { DataCollection } from "./data.js";
@@ -709,6 +710,7 @@ export class Graph {
       dirty: true,
       cache: undefined,
     });
+    invalidatePlan(this);
     this._version++;
     return { id: nodeId };
   }
@@ -769,6 +771,7 @@ export class Graph {
     if (!outOf) this._outFrom.set(src.id, (outOf = []));
     outOf.push(conn);
     dst.dirty = true;
+    invalidatePlan(this);
     this._version++;
   }
 
@@ -809,6 +812,7 @@ export class Graph {
     const outOf = this._outFrom.get(conn.from);
     if (outOf) outOf.splice(outOf.indexOf(conn), 1);
     dst.dirty = true;
+    invalidatePlan(this);
     this._version++;
     return true;
   }
@@ -865,6 +869,7 @@ export class Graph {
       if (this._outputs[i].node === id) this._outputs.splice(i, 1);
     }
     this._nodes.delete(id);
+    invalidatePlan(this);
     this._version++;
   }
 
@@ -914,6 +919,7 @@ export class Graph {
   ): void {
     const node = this.require(handle.id);
     node.params[key] = value;
+    invalidateParams(this, node.id);
     node.dirty = true;
   }
 
@@ -983,6 +989,7 @@ export class Graph {
     this._outputs.push(
       role === "asset" ? { name: outName, node: node.id, pin, role } : { name: outName, node: node.id, pin },
     );
+    invalidatePlan(this);
     this._version++;
   }
 
@@ -1012,6 +1019,7 @@ export class Graph {
       );
     }
     this._outputs.splice(idx, 1);
+    invalidatePlan(this);
     this._version++;
   }
 
