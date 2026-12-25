@@ -91,6 +91,7 @@
 // `../graph/index.js`, for the reason `forEach.ts` gives: the wrapper
 // machinery is `@internal` and re-exporting it there would carry it out
 // through `src/index.ts` into the package surface.
+import { raycastScope } from "../data/transferMapping.js";
 import { deviceInstanceAttributesOf } from "../fields/index.js";
 import type { DataCollection } from "../graph/data.js";
 import { makeValueItem } from "../graph/data.js";
@@ -443,7 +444,7 @@ export function repeatUntilNode(
     // an uninterrupted block. See NodeDef.selfMetered.
     selfMetered: true,
     memoKey: () => transitiveVersionKey(inner, new Set()),
-    async execute({ inputs, params, seed, signal, budgetMs, gpu, tripwire, checkCancelled }) {
+    async execute({ inputs, params, seed, signal, budgetMs, gpu, [raycastScope]: scope, tripwire, checkCancelled }) {
       const maxRounds = params.maxRounds as number;
       const settleAttr = params.settleAttr as string;
       // Checked here as well as in the schema, because a def built by this
@@ -514,7 +515,7 @@ export function repeatUntilNode(
               }
               let result;
               try {
-                result = await cook(inner, { signal, budgetMs, gpu, tripwireSession: tripwire });
+                result = await cook(inner, { signal, budgetMs, gpu, tripwireSession: tripwire, [raycastScope]: scope });
               } catch (err) {
                 // Cancellation passes through UNWRAPPED, and this branch
                 // has to come FIRST — `forEach.ts` documents the exact

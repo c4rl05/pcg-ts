@@ -52,6 +52,7 @@
 // `../graph/index.js`: the wrapper machinery below is `@internal` and
 // re-exporting it there would carry it out through `src/index.ts` into the
 // package surface, where nothing outside needs it.
+import { raycastScope } from "../data/transferMapping.js";
 import {
   type DataCollection,
   type DataItem,
@@ -215,7 +216,7 @@ export function forEachNode(
     // executor's seam can see inside an execute. See NodeDef.selfMetered.
     selfMetered: true,
     memoKey: () => transitiveVersionKey(inner, new Set()),
-    async execute({ inputs, params, seed, signal, budgetMs, gpu, tripwire, checkCancelled }) {
+    async execute({ inputs, params, seed, signal, budgetMs, gpu, [raycastScope]: scope, tripwire, checkCancelled }) {
       const source = inputs[iterated.name] ?? [];
       return withExclusiveGraph(inner, async () => {
         checkExposedValues(inner, paramList, params);
@@ -265,7 +266,7 @@ export function forEachNode(
             }
             let result;
             try {
-              result = await cook(inner, { signal, budgetMs, gpu, tripwireSession: tripwire });
+              result = await cook(inner, { signal, budgetMs, gpu, tripwireSession: tripwire, [raycastScope]: scope });
             } catch (err) {
               // Cancellation passes through UNWRAPPED, and this branch has
               // to come first. The executor rethrows a cancelled cook as

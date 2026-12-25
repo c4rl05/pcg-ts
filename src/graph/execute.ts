@@ -1,3 +1,4 @@
+import { type RaycastScope, raycastScope } from "../data/transferMapping.js";
 import {
   createGpuCookStats,
   deviceInstanceAttributesOf,
@@ -102,6 +103,7 @@ export interface NodeDoneInfo {
 
 /** Options for {@link cook}. */
 export interface CookOptions {
+  [raycastScope]?: RaycastScope;
   /**
    * Soft time budget: after a node completes, if more than this many ms
    * ran since the last yield, the cook yields to the event loop before
@@ -1056,6 +1058,7 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
   // mode), three on a miss (scope, record, mode), plus one at the end of
   // the cook. None of them is inside a node's own loops.
   const tripwire = resolveTripwire(opts.tripwire, opts.tripwireSession);
+  const raycasts: RaycastScope = opts[raycastScope] ?? {};
   const start = performance.now();
   let sliceStart = start;
   const gpuStats = opts.gpu !== undefined ? createGpuCookStats() : undefined;
@@ -1252,6 +1255,7 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
           budgetMs,
           gpu,
           checkCancelled,
+          [raycastScope]: raycasts,
           // Scoped to this node, so a wrapper's body reports its nodes as
           // `thisNode/innerNode` and the outermost cook sweeps them all.
           tripwire: tripwire?.scope(id),
@@ -1588,6 +1592,10 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
     // pass minted is unreachable — free it rather than strand it.
     disposeUndelivered(undefined);
     throw err;
+  } finally {
+    // Nested graphs borrow the outer cook's preparation. Only its owner
+    // releases the tables, including on cancellation and failed execution.
+    if (!opts[raycastScope]) raycasts.entries = undefined;
   }
   disposeUndelivered(outputs);
   // The final sweep, and only from the session's own cook: a nested cook

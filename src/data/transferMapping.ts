@@ -723,8 +723,8 @@ function resolveRayDirection(
 interface CompactedTriangles {
   /** `[A, edge1, edge2]` per triangle, 9 float64 each. */
   readonly triGeo: Float64Array;
-  /** Attribute element id per corner, 3 each. */
-  readonly triCorner: Uint32Array;
+  /** First vertex and primitive index, independent of the attribute domain. */
+  readonly triSource: Uint32Array;
   /** Padded world bbox per triangle, 6 float64 each. */
   readonly triBox: Float64Array;
   /** Count of usable triangles; the arrays are allocated for the full set. */
@@ -740,18 +740,13 @@ function compactRaycastTriangles(
   src: Geometry,
   pd: ReadonlyAttrData<Float32Array>,
   ps: number,
-  attrDomain: TransferAttrDomain,
   fn: string,
 ): CompactedTriangles {
   const { start: triStart, prim: triPrim } = collectTriangles(src, fn);
-  const perPrim = attrDomain === "primitive";
-  // Positive, and settled before the per-triangle walk, for the reason
-  // `transferUv` gives above its own pair.
-  const attrIsVertex = attrDomain === "vertex";
   const v2p = src.vertexToPoint;
   const ntAll = triStart.length;
   const triGeo = new Float64Array(ntAll * 9);
-  const triCorner = new Uint32Array(ntAll * 3);
+  const triSource = new Uint32Array(ntAll * 2);
   const triBox = new Float64Array(ntAll * 6);
   let nt = 0;
   for (let t = 0; t < ntAll; t++) {
@@ -784,18 +779,8 @@ function compactRaycastTriangles(
     triGeo[o9 + 6] = e2x;
     triGeo[o9 + 7] = e2y;
     triGeo[o9 + 8] = e2z;
-    const o3 = nt * 3;
-    if (perPrim) {
-      // One element for all three corners: the triangle's own primitive.
-      const p = triPrim[t];
-      triCorner[o3] = p;
-      triCorner[o3 + 1] = p;
-      triCorner[o3 + 2] = p;
-    } else {
-      triCorner[o3] = attrIsVertex ? v : v2p[v];
-      triCorner[o3 + 1] = attrIsVertex ? v + 1 : v2p[v + 1];
-      triCorner[o3 + 2] = attrIsVertex ? v + 2 : v2p[v + 2];
-    }
+    triSource[nt * 2] = v;
+    triSource[nt * 2 + 1] = triPrim[t];
     const bx0 = Math.min(ax, ax + e1x, ax + e2x);
     const by0 = Math.min(ay, ay + e1y, ay + e2y);
     const bz0 = Math.min(az, az + e1z, az + e2z);
@@ -812,7 +797,7 @@ function compactRaycastTriangles(
     triBox[o6 + 5] = bz1 + pad;
     nt++;
   }
-  return { triGeo, triCorner, triBox, nt };
+  return { triGeo, triSource, triBox, nt };
 }
 
 /** Uniform grid over the triangle bboxes, used to narrow each ray. */
@@ -901,6 +886,32 @@ export function transferRaycast(
   attrName: string,
   options: TransferRaycastOptions = {},
 ): TransferMappingResult {
+  // Public callers can mutate the source between queries.
+  return transferRaycastInCook(dst, src, attrName, options);
+}
+
+// Internal to the CPU executor. Graph inputs are immutable for one cook.
+// Retain at most one position/grid configuration per source. Query-specific
+// directions, dedup stamps, weights and destination storage stay local.
+interface PreparedRaycast {
+  position: Attribute<"f32">;
+  triangles: CompactedTriangles;
+  cellSize?: number;
+  grid?: RaycastGrid;
+}
+
+export const raycastScope = Symbol("raycastScope");
+export interface RaycastScope {
+  entries?: WeakMap<Geometry, PreparedRaycast>;
+}
+
+export function transferRaycastInCook(
+  dst: Geometry,
+  src: Geometry,
+  attrName: string,
+  options: TransferRaycastOptions,
+  scope?: RaycastScope,
+): TransferMappingResult {
   const fn = "transferRaycast";
   const posName = options.positionAttr ?? "P";
   const attrDomain = options.attrDomain ?? "point";
@@ -931,13 +942,13 @@ export function transferRaycast(
   }
 
   const perPrim = attrDomain === "primitive";
-  const { triGeo, triCorner, triBox, nt } = compactRaycastTriangles(
-    src,
-    srcP.data,
-    srcP.tupleSize,
-    attrDomain,
-    fn,
-  );
+  const attrIsVertex = attrDomain === "vertex";
+  let prepared = scope?.entries?.get(src);
+  if (!prepared || prepared.position !== srcP) {
+    prepared = { position: srcP, triangles: compactRaycastTriangles(src, srcP.data, srcP.tupleSize, fn) };
+    if (scope) (scope.entries ??= new WeakMap()).set(src, prepared);
+  }
+  const { triGeo, triSource, triBox, nt } = prepared.triangles;
 
   const nd = dst.attrs.point.count;
   const cornerElem = new Uint32Array(nd * 3);
@@ -945,12 +956,11 @@ export function transferRaycast(
   const hit = new Uint8Array(nd);
 
   if (nt > 0) {
-    const { cells, cell, nx, ny, nz, minX, minY, minZ, maxX, maxY, maxZ } = buildRaycastGrid(
-      triBox,
-      nt,
-      options.cellSize,
-      fn,
-    );
+    if (!prepared.grid || prepared.cellSize !== options.cellSize) {
+      prepared.grid = buildRaycastGrid(triBox, nt, options.cellSize, fn);
+      prepared.cellSize = options.cellSize;
+    }
+    const { cells, cell, nx, ny, nz, minX, minY, minZ, maxX, maxY, maxZ } = prepared.grid;
 
     // Per-query dedup stamp so triangles spanning several cells are tested
     // once (results are unaffected either way — same (t, index) outcome).
@@ -1128,10 +1138,11 @@ export function transferRaycast(
         weights[o] = w0 * s;
         weights[o + 1] = w1 * s;
         weights[o + 2] = w2 * s;
-        const t3 = bestTri * 3;
-        cornerElem[o] = triCorner[t3];
-        cornerElem[o + 1] = triCorner[t3 + 1];
-        cornerElem[o + 2] = triCorner[t3 + 2];
+        const v = triSource[bestTri * 2];
+        const prim = triSource[bestTri * 2 + 1];
+        for (let k = 0; k < 3; k++) {
+          cornerElem[o + k] = perPrim ? prim : attrIsVertex ? v + k : src.vertexToPoint[v + k];
+        }
         hit[j] = 1;
       }
     }

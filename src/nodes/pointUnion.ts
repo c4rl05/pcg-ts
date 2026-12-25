@@ -10,12 +10,28 @@
  */
 import {
   type AttrDefault,
+  type Attribute,
   type AttributeSet,
   type Domain,
   Geometry,
   PRIMTYPE_ATTR,
 } from "../data/index.js";
-import { resizeForOverwrite } from "../data/overwrite.js";
+import { isUniformDefault, resizeForOverwrite } from "../data/overwrite.js";
+
+function matchesDefault(src: Attribute, dst: Attribute): boolean {
+  if (!isUniformDefault(src)) return false;
+  const a = src.defaultValue, b = dst.defaultValue;
+  return typeof a !== "string" && typeof b !== "string" && a.every((v, i) => Object.is(v, b[i]));
+}
+
+// Absent columns contribute the union's default. Empty inputs contribute
+// no values but can still determine that default through first occurrence.
+export function sizeMergedPoints(set: AttributeSet, count: number, geos: readonly Geometry[]): void {
+  resizeForOverwrite(set, count, dst => geos.every(geo => {
+    const src = geo.attrs.point.get(dst.name);
+    return !src || !geo.pointCount || matchesDefault(src, dst);
+  }));
+}
 
 /**
  * Union the attribute columns of one domain across every input into
@@ -78,8 +94,9 @@ export function unionColumns(
  */
 export function appendBlock(into: AttributeSet, from: AttributeSet, offset: number, n: number): void {
   for (const dst of into) {
+    if (isUniformDefault(dst)) continue;
     const src = from.get(dst.name);
-    if (src === undefined) dst.fillDefault(offset, offset + n);
+    if (src === undefined || matchesDefault(src, dst)) dst.fillDefault(offset, offset + n);
     else dst.copyFrom(src, 0, offset, n);
   }
 }
@@ -103,7 +120,7 @@ export function concatPointClouds(who: string, geos: readonly Geometry[]): Geome
   unionColumns(who, items, "point", outSet);
   let total = 0;
   for (const geo of geos) total += geo.pointCount;
-  resizeForOverwrite(outSet, total);
+  sizeMergedPoints(outSet, total, geos);
   let offset = 0;
   for (const geo of geos) {
     appendBlock(outSet, geo.attrs.point, offset, geo.pointCount);
@@ -149,7 +166,7 @@ export function concatPointCloudsDropping(geos: readonly Geometry[]): { geo: Geo
   }
   let total = 0;
   for (const geo of geos) total += geo.pointCount;
-  resizeForOverwrite(outSet, total);
+  sizeMergedPoints(outSet, total, geos);
   let offset = 0;
   for (const geo of geos) {
     appendBlock(outSet, geo.attrs.point, offset, geo.pointCount);

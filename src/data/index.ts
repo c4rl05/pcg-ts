@@ -25,4 +25,8 @@ export * from "./geometry.js";
 export * from "./points.js";
 export * from "./promote.js";
 export * from "./transfer.js";
-export * from "./transferMapping.js";
+export {
+  TRANSFER_AREA_EPS, TRANSFER_BARY_EPS, TRANSFER_BOX_PAD_REL, TRANSFER_DET_EPS,
+  transferRaycast, transferUv,
+  type TransferAttrDomain, type TransferMappingResult, type TransferRaycastOptions, type TransferUvOptions,
+} from "./transferMapping.js";

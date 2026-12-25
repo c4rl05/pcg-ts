@@ -109,7 +109,12 @@ export function addUniformDefault(
  *   `resize`, whose doubling keeps appends amortized. A later `resize` past
  *   an exact capacity doubles from there as usual.
  */
-export function resizeForOverwrite(set: AttributeSet, count: number): void {
+export function resizeForOverwrite(
+  set: AttributeSet,
+  count: number,
+  // Fresh schemas only. The caller skips writes to these columns.
+  keepDefault?: (attr: Attribute) => boolean,
+): void {
   if (!Number.isInteger(count) || count < 0) {
     throw new Error(`resize: count must be a non-negative integer, got ${count}`);
   }
@@ -117,7 +122,15 @@ export function resizeForOverwrite(set: AttributeSet, count: number): void {
   if (s.map.size === 0) {
     s._capacity = count;
   } else if (count > s._capacity) {
-    for (const attr of s.map.values()) attr._grow(count);
+    for (const attr of s.map.values()) {
+      if (keepDefault && s._capacity === 0 && count > 1 && attr.type !== "string" && keepDefault(attr)) {
+        s.map.set(attr.name, new UniformAttribute(
+          attr.name, attr.type, attr.tupleSize, count, attr.defaultValue, true,
+        ));
+      } else {
+        attr._grow(count);
+      }
+    }
     s._capacity = count;
   }
   s._count = count;

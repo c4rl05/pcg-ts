@@ -1,3 +1,4 @@
+import type { RaycastScope, raycastScope } from "../data/transferMapping.js";
 import type { GpuFieldResolver } from "../fields/index.js";
 import type { DataCollection } from "./data.js";
 import type { Tripwire } from "./tripwire.js";
@@ -78,6 +79,7 @@ export type NodeOutputs = Record<string, DataCollection>;
  * a world-anchored node needs.
  */
 export interface NodeExecuteArgs<P> {
+  readonly [raycastScope]?: RaycastScope;
   /**
    * One collection per input pin (empty when unconnected; multi pins
    * concatenate their connections in connection order). Inputs are

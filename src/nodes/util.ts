@@ -18,6 +18,7 @@ import {
 // internal to the library and no barrel re-exports them (see the module
 // docs there).
 import { adoptTopology } from "../data/adoptTopology.js";
+import { shareColumn } from "../data/derive.js";
 import { addForOverwrite, addUniformDefault, isUniformDefault, resizeForOverwrite } from "../data/overwrite.js";
 import {
   type Column,
@@ -989,11 +990,22 @@ export function copyElements(
   // that moved; the doc comment above states it as the precondition it
   // now is.
   const bad = indices === undefined ? -1 : firstOutOfRange(indices, count, srcCount);
-  const ends = indices !== undefined && bad < 0 ? contiguousEnds(indices, count) : undefined;
+  // Equal sizes alone don't rule out a permutation or duplicate indices.
+  // Share only full domains, never a prefix retaining a larger selection.
+  let identity = bad < 0 && count > 0 && count === srcCount && count === to.capacity;
+  if (identity && indices !== undefined) {
+    for (let i = 0; i < count; i++) {
+      if (indices[i] !== i) {
+        identity = false;
+        break;
+      }
+    }
+  }
+  const ends = !identity && indices !== undefined && bad < 0 ? contiguousEnds(indices, count) : undefined;
   // Fractional or NaN indices follow the ordinary typed-array read rules.
   // A successful run scan already proves integrality. Check other maps at
   // most once, and only if a uniform column can actually use the answer.
-  let whole = indices === undefined ? count <= srcCount : undefined;
+  let whole = identity ? true : indices === undefined ? count <= srcCount : undefined;
   for (const attr of from) {
     if (bad < 0 && count >= 2 && count === to.capacity && isUniformDefault(attr)) {
       whole ??= ends !== undefined || (indices !== undefined && allIntegerIndices(indices, count));
@@ -1002,12 +1014,14 @@ export function copyElements(
         continue;
       }
     }
-    addForOverwrite(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
+    // Strings still need their own compacted intern table.
+    if (identity && attr.type !== "string") shareColumn(to, attr, count);
+    else addForOverwrite(to, attr.name, attr.type, attr.tupleSize, attr.defaultValue);
   }
   for (const attr of from) {
     const dst = to.require(attr.name);
     if (bad >= 0) throw copyRangeError(dst.name);
-    if (isUniformDefault(dst)) continue;
+    if (isUniformDefault(dst) || (identity && attr.type !== "string")) continue;
     if (indices === undefined) {
       if (count > srcCount) throw copyRangeError(dst.name);
       dst.copyFrom(attr, 0, 0, count);

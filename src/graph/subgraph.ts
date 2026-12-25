@@ -1,3 +1,4 @@
+import { raycastScope } from "../data/transferMapping.js";
 import { type Field, isField } from "../fields/index.js";
 // The field grammar's parser, reached by MODULE and not through
 // `../nodes/index.js`. It imports only `../fields` and `../noise`, so
@@ -882,7 +883,7 @@ export function subgraphNode(
     // number is a composite's either way. See NodeDef.selfMetered.
     selfMetered: true,
     memoKey: () => transitiveVersionKey(inner, new Set()),
-    async execute({ inputs, params, seed, signal, budgetMs, gpu, tripwire }) {
+    async execute({ inputs, params, seed, signal, budgetMs, gpu, [raycastScope]: scope, tripwire }) {
       // The writes and the cook are ONE indivisible step. One inner graph
       // can back several wrapper instances — the same def used twice, or,
       // once primitives are named, the same primitive referenced from two
@@ -906,7 +907,7 @@ export function subgraphNode(
           // gpu forwards like signal/budgetMs: the inner cook applies the
           // same policy (its per-cook stats view reports into the outer
           // cook's sink; see gpuStatsView in execute.ts).
-          const result = await cook(inner, { signal, budgetMs, gpu, tripwireSession: tripwire });
+          const result = await cook(inner, { signal, budgetMs, gpu, tripwireSession: tripwire, [raycastScope]: scope });
           const out: Record<string, DataCollection> = {};
           for (const exp of exposedOutputs) {
             out[exp.name] = result.outputs[`__out_${exp.name}`] ?? [];

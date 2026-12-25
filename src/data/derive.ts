@@ -125,7 +125,8 @@ export function isColumnShared(attr: Attribute): boolean {
  * to. A source carrying the slack of growth by doubling therefore lends
  * its live prefix and not its allocation.
  */
-function shareColumn(set: AttributeSet, src: Attribute, count: number): void {
+export function shareColumn(set: AttributeSet, src: Attribute, count: number): void {
+  if (set.has(src.name)) throw new Error(`attribute "${src.name}" already exists`);
   const held = new Attribute(src.name, src.type, src.tupleSize, 0, src.defaultValue);
   const from = columnState(src);
   const to = columnState(held);

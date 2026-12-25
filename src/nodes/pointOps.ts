@@ -15,8 +15,8 @@ import {
   createPointCloud,
 } from "../data/index.js";
 import { adoptTopology } from "../data/adoptTopology.js";
-import { resizeForOverwrite } from "../data/overwrite.js";
-import { appendBlock, concatPointClouds, unionColumns } from "./pointUnion.js";
+import { isUniformDefault, resizeForOverwrite } from "../data/overwrite.js";
+import { appendBlock, concatPointClouds, sizeMergedPoints, unionColumns } from "./pointUnion.js";
 import { pointIdentities } from "../data/identity.js";
 import { deriveGeometry } from "../data/derive.js";
 import { type GeometryItem, makeGeometryItem } from "../graph/index.js";
@@ -1189,9 +1189,13 @@ export const copyToPoints = standardNode<
     // tile `[0, total)`, and each kind of column covers every block: the
     // target index is filled per target, a source column is gathered
     // through `pointSrc` (one source per slot), a carried target column is
-    // broadcast per target, and a standard the source lacks (P, rot, scale,
-    // seed) is composed per copy in the transform loop.
-    resizeForOverwrite(outSet, total);
+    // broadcast per target, and P, rot, scale and seed are composed below.
+    // An untouched default needs no gather even with a group selection.
+    resizeForOverwrite(outSet, total, dst => {
+      const src = srcSet.get(dst.name);
+      return !!src && isUniformDefault(src) && !rotate.point.includes(dst.name)
+        && !COPY_STANDARD.some(std => std.name === dst.name);
+    });
 
     // Written per TARGET, not per copy: one fill over the block of copies
     // that landed on it, at the same offsets the transform loop below
@@ -1203,12 +1207,11 @@ export const copyToPoints = standardNode<
       for (let t = 0; t < nT; t++) dst.fill(t, starts[t], starts[t + 1]);
     }
 
-    // Bulk-carry every source attribute into each target block, then
-    // overwrite the composed transform attributes. `gatherInto` coalesces
-    // the runs, which with no selection is exactly one ranged copy per
-    // block — the same calls this loop made when it was written by hand.
+    // The transform loop writes every lane of each composed column.
     for (const attr of srcSet) {
-      gatherInto(outSet.require(attr.name), attr, pointSrc);
+      const dst = outSet.require(attr.name);
+      if (isUniformDefault(dst) || COPY_STANDARD.some(std => std.name === attr.name)) continue;
+      gatherInto(dst, attr, pointSrc);
     }
 
     // The target carry is a BROADCAST, not a range copy: one target
@@ -1580,7 +1583,7 @@ export const mergePrimitives = standardNode<
     // right size and do nothing, where it used to grow them by doubling
     // and fill them with defaults this node then copied over. The point
     // domain is sized here too, which is why nothing sizes it below.
-    resizeForOverwrite(out.attrs.point, totalPoints);
+    sizeMergedPoints(out.attrs.point, totalPoints, items.map(item => item.geo));
     resizeForOverwrite(out.attrs.vertex, totalVerts);
     resizeForOverwrite(out.attrs.primitive, totalPrims);
 

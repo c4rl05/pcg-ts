@@ -92,6 +92,7 @@
 // Imported from the graph modules directly, as `repeatUntil.ts` does: the
 // wrapper machinery is `@internal` and must not ride out through
 // `../graph/index.js` into the package surface.
+import { raycastScope } from "../data/transferMapping.js";
 import { STANDARD_POINT_ATTRS } from "../data/index.js";
 import type { Geometry } from "../data/geometry.js";
 import { pointIdentities } from "../data/identity.js";
@@ -641,7 +642,7 @@ export function applyRulesNode(
     gpu: "always",
     selfMetered: true,
     memoKey: () => transitiveVersionKey(inner, new Set()),
-    async execute({ inputs, params, seed, signal, budgetMs, gpu, tripwire, checkCancelled, readOutputs }) {
+    async execute({ inputs, params, seed, signal, budgetMs, gpu, [raycastScope]: scope, tripwire, checkCancelled, readOutputs }) {
       // Decided once: absent means a direct call, which builds every output.
       const buildTrail = readOutputs === undefined || readOutputs.has(APPLY_RULES_TRAIL_OUTPUT);
       const maxDepth = params.maxDepth as number;
@@ -911,7 +912,7 @@ export function applyRulesNode(
                 signal,
                 budgetMs,
                 gpu,
-                tripwireSession: tripwire,
+                tripwireSession: tripwire, [raycastScope]: scope,
               });
             } catch (err) {
               // Cancellation and tripwire failures pass through UNWRAPPED,

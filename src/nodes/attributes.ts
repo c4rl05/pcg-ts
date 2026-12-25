@@ -6,7 +6,6 @@
 import {
   promote,
   transferNearest,
-  transferRaycast,
   transferUv,
   type AttrType,
   type Domain,
@@ -15,6 +14,7 @@ import {
   type TransferAttrDomain,
   type TransferRaycastOptions,
 } from "../data/index.js";
+import { raycastScope, transferRaycastInCook } from "../data/transferMapping.js";
 import { attributeNotFound } from "../data/attributeNotFound.js";
 import { deriveGeometry } from "../data/derive.js";
 import { isField, type Column } from "../fields/index.js";
@@ -708,7 +708,7 @@ export const transferAttribute = standardNode<
         "When non-empty, writes a per-point flag of this name onto the OUTPUT'S POINT DOMAIN (bool, tuple 1). The polarity is the HIT, not the miss — the inverse of missCountAttr, which counts the zeros: 1 means this point found a source and received a transferred value, 0 means it missed and kept its prior value (the attribute default when it had none). Every point is written, so the column never carries a stale value: mapping 'nearest' leaves it all 1 (every point is assigned), and a source with nothing to search — every triangle degenerate — leaves it all 0, since nothing was found. Feed it to filterByAttribute (comparison 'eq', value 1) to keep only the points that landed, then removeAttribute to clean it up. Two names are refused rather than written: `name`, which the flag would otherwise overwrite, and any point attribute the input ALREADY holds under a different shape — the flag's shape is this node's to pick, so writing it there would delete that column and everything in it while the cook still looked fine (hitAttr \"P\" would leave a point cloud with no positions). An existing bool tuple-1 column of the same name IS reused and reset, which is what keeps the flag describing THIS transfer only. On a clash, give the flag a name of its own (a \"__\" prefix marks it internal, e.g. \"__hit\") or removeAttribute the existing column first. Empty = don't record.",
     },
   },
-  execute({ inputs, params, seed: nodeSeed }) {
+  execute({ inputs, params, seed: nodeSeed, [raycastScope]: scope }) {
     const dst = deriveGeometry(requireGeometry(inputs, "in", "transferAttribute"));
     const src = requireGeometry(inputs, "source", "transferAttribute");
     const attrDomain = params.attrDomain as TransferAttrDomain;
@@ -798,7 +798,7 @@ export const transferAttribute = standardNode<
       } else if ((params.maxDistance as number) > 0) {
         opts.maxDistance = params.maxDistance as number;
       }
-      const res = transferRaycast(dst, src, params.name, opts);
+      const res = transferRaycastInCook(dst, src, params.name, opts, scope);
       if (capScratch !== "") dst.attrs.point.remove(capScratch);
       // Removed on the way out: the scratch directions are this node's
       // working memory, not an output. (A throw above leaves them on a
