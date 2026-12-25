@@ -94,10 +94,10 @@ function emitPlan(root: Field, grid: boolean) {
     const literal = scalarLiterals.get(field);
     const op = scalarOps.get(field);
     let expression: string | undefined;
-    if (literal) {
+    if (literal !== undefined) {
       const name = `k${literals.length}`;
       setup.push(`const ${name} = literals[${literals.length}];`);
-      literals.push(literal.data[0]);
+      literals.push(literal);
       locals.set(field.key, name);
       return name;
     } else if (op?.kind === "binary") {

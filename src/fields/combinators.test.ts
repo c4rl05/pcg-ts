@@ -52,7 +52,7 @@ import {
 } from "./combinators.js";
 import { attribute, constant, position } from "./inputs.js";
 import { getFieldSpec } from "./spec.js";
-import { type EvalContext, evaluateField } from "./types.js";
+import { type EvalContext, evaluateField, scalarLiterals } from "./types.js";
 
 /** Point cloud with P set from a flat xyz array. */
 function cloudCtx(positions: number[], seed = 0): EvalContext {
@@ -94,14 +94,35 @@ describe("scalar binary evaluation", () => {
     it(name + " repeats scalar literals on either side with f32 precision", () => {
       const a = attribute("a");
       const scalar = context(1), tuple = context(2);
-      for (const value of [0.1, -0, -3, NaN, Infinity, 16777217]) {
+      for (const value of [0.1, 0, -0, -3, NaN, Infinity, 16777217, -1e-50, 1e40]) {
         for (const field of [op(a, value), op(constant([value]), a)]) {
           const expected = asArray(tuple, field);
           expect(asArray(scalar, field)).toEqual(left.map((_, i) => expected[2 * i]));
         }
       }
     });
+
+    it(name + " broadcasts two rounded literals just like two stored columns", () => {
+      const ctx = context(1);
+      const a = attribute("a"), b = attribute("b");
+      const expected = asArray(ctx, op(a, b));
+      const tiny = cloudCtx([0, 0, 0, 1, 1, 1]);
+      for (let i = 0; i < left.length; i++) {
+        expect(asArray(tiny, op(left[i], right[i]))).toEqual([expected[i], expected[i]]);
+      }
+    });
   }
+
+  it("keeps the authored key and spec separate from the rounded scalar operand", () => {
+    const values = [16777217];
+    const k = constant(values);
+    values[0] = 0;
+    expect(k.key).toBe("const(16777217)");
+    expect(getFieldSpec(k)).toEqual({ fn: "constant", value: [16777217] });
+    expect(scalarLiterals.get(k)).toBe(16777216);
+    expect(scalarLiterals.get(constant([-1e-50]))).toBe(-0);
+    expect(scalarLiterals.get(constant([1, 2]))).toBeUndefined();
+  });
 
   it("preserves full literal columns for other consumers and rounds both constants", () => {
     const ctx = cloudCtx([0, 0, 0, 1, 1, 1]);

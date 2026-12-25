@@ -31,6 +31,14 @@ function compare(field: Field, geo = createPointCloud(n)) {
 }
 
 describe("CPU scalar fusion", () => {
+  it("fuses falsy scalar operands and preserves signed zero and f32 rounding", () => {
+    const cloud = createPointCloud(n);
+    for (const value of [0, -0, NaN, -1e-50, 16777217, 1e40]) {
+      const result = compare(mul(add(x, 1), value), cloud);
+      expect(result[0]).toBe(Math.fround(value));
+    }
+  });
+
   it("round-trips the Grid mask and preserves the f32 boundary over successive geometries", () => {
     const restored = fieldFromJson(JSON.parse(JSON.stringify(fieldToJson(grid))));
     for (const field of [grid, restored]) {

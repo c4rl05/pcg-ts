@@ -15,6 +15,10 @@ import {
 } from "./types.js";
 import { broadcastTupleSize, readColumnAt as readAt } from "./broadcast.js";
 
+// The kernels branch on the operand shapes once. Keep the operation in
+// each loop: dispatching a shared callback per row defeats V8 inlining.
+type ScalarOperand = ColumnData | number;
+
 /**
  * Build an elementwise combinator field: inputs are broadcast per the
  * scalar rule, computed in f64, and stored as f32.
@@ -24,24 +28,22 @@ function elementwise(
   inputs: readonly FieldLike[],
   fn: (args: readonly number[]) => number,
   scalarPair?: (
-    left: ColumnData, right: ColumnData, out: Float32Array, leftStride: number, rightStride: number,
+    left: ScalarOperand, right: ScalarOperand, out: Float32Array,
   ) => void,
 ): Field {
   const fields = inputs.map(resolveField);
   const staticTs = broadcastTupleSize(kind, fields.map((f) => f.tupleSize));
   const key = `${kind}(${fields.map((f) => keyRef(f.key)).join(",")})`;
-  // Stride zero repeats the literal's correctly rounded f32 without
-  // materializing a domain-sized column. Resolve dynamic widths at cook time.
+  // Keep literals scalar. Resolve dynamic widths at cook time.
   const left = scalarPair && scalarLiterals.get(fields[0]);
   const right = scalarPair && scalarLiterals.get(fields[1]);
   const field = makeField(key, staticTs, (ctx) => {
     if (scalarPair && (staticTs === 1 || staticTs === undefined)) {
       const a = left ?? evaluateField(fields[0], ctx);
       const b = right ?? evaluateField(fields[1], ctx);
-      if (a.tupleSize === 1 && b.tupleSize === 1) {
+      if ((typeof a === "number" || a.tupleSize === 1) && (typeof b === "number" || b.tupleSize === 1)) {
         const out = new Float32Array(elementCount(ctx));
-        if (left && right) out.fill(fn([a.data[0], b.data[0]]));
-        else scalarPair(a.data, b.data, out, left ? 0 : 1, right ? 0 : 1);
+        scalarPair(typeof a === "number" ? a : a.data, typeof b === "number" ? b : b.data, out);
         return { data: out, tupleSize: 1 };
       }
     }
@@ -72,43 +74,85 @@ function elementwise(
 
 /** Elementwise a + b. */
 export function add(a: FieldLike, b: FieldLike): Field {
-  return elementwise("add", [a, b], (v) => v[0] + v[1], (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] + y[i * dy];
+  return elementwise("add", [a, b], (v) => v[0] + v[1], (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x + y);
+      else for (let i = 0; i < out.length; i++) out[i] = x + y[i];
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] + y;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] + y[i];
+    }
   });
 }
 
 /** Elementwise a - b. */
 export function sub(a: FieldLike, b: FieldLike): Field {
-  return elementwise("sub", [a, b], (v) => v[0] - v[1], (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] - y[i * dy];
+  return elementwise("sub", [a, b], (v) => v[0] - v[1], (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x - y);
+      else for (let i = 0; i < out.length; i++) out[i] = x - y[i];
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] - y;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] - y[i];
+    }
   });
 }
 
 /** Elementwise a * b. */
 export function mul(a: FieldLike, b: FieldLike): Field {
-  return elementwise("mul", [a, b], (v) => v[0] * v[1], (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] * y[i * dy];
+  return elementwise("mul", [a, b], (v) => v[0] * v[1], (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x * y);
+      else for (let i = 0; i < out.length; i++) out[i] = x * y[i];
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] * y;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] * y[i];
+    }
   });
 }
 
 /** Elementwise a / b. */
 export function div(a: FieldLike, b: FieldLike): Field {
-  return elementwise("div", [a, b], (v) => v[0] / v[1], (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] / y[i * dy];
+  return elementwise("div", [a, b], (v) => v[0] / v[1], (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x / y);
+      else for (let i = 0; i < out.length; i++) out[i] = x / y[i];
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] / y;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] / y[i];
+    }
   });
 }
 
 /** Elementwise minimum. */
 export function min(a: FieldLike, b: FieldLike): Field {
-  return elementwise("min", [a, b], (v) => Math.min(v[0], v[1]), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = Math.min(x[i * dx], y[i * dy]);
+  return elementwise("min", [a, b], (v) => Math.min(v[0], v[1]), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(Math.min(x, y));
+      else for (let i = 0; i < out.length; i++) out[i] = Math.min(x, y[i]);
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = Math.min(x[i], y);
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = Math.min(x[i], y[i]);
+    }
   });
 }
 
 /** Elementwise maximum. */
 export function max(a: FieldLike, b: FieldLike): Field {
-  return elementwise("max", [a, b], (v) => Math.max(v[0], v[1]), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = Math.max(x[i * dx], y[i * dy]);
+  return elementwise("max", [a, b], (v) => Math.max(v[0], v[1]), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(Math.max(x, y));
+      else for (let i = 0; i < out.length; i++) out[i] = Math.max(x, y[i]);
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = Math.max(x[i], y);
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = Math.max(x[i], y[i]);
+    }
   });
 }
 
@@ -202,8 +246,15 @@ export function fract(a: FieldLike): Field {
  * is infinite, and `0 * Infinity` is NaN.
  */
 export function mod(a: FieldLike, b: FieldLike): Field {
-  return elementwise("mod", [a, b], (v) => modValue(v[0], v[1]), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = modValue(x[i * dx], y[i * dy]);
+  return elementwise("mod", [a, b], (v) => modValue(v[0], v[1]), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(modValue(x, y));
+      else for (let i = 0; i < out.length; i++) out[i] = modValue(x, y[i]);
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = modValue(x[i], y);
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = modValue(x[i], y[i]);
+    }
   });
 }
 
@@ -246,8 +297,15 @@ function modValue(a: number, b: number): number {
  * because `trunc(x / 0)` is infinite and `0 * Infinity` is NaN.
  */
 export function rem(a: FieldLike, b: FieldLike): Field {
-  return elementwise("rem", [a, b], (v) => remValue(v[0], v[1]), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = remValue(x[i * dx], y[i * dy]);
+  return elementwise("rem", [a, b], (v) => remValue(v[0], v[1]), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(remValue(x, y));
+      else for (let i = 0; i < out.length; i++) out[i] = remValue(x, y[i]);
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = remValue(x[i], y);
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = remValue(x[i], y[i]);
+    }
   });
 }
 
@@ -542,36 +600,71 @@ export function select(cond: FieldLike, a: FieldLike, b: FieldLike): Field {
 
 /** Elementwise a < b as 1/0. */
 export function lt(a: FieldLike, b: FieldLike): Field {
-  return elementwise("lt", [a, b], (v) => (v[0] < v[1] ? 1 : 0), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] < y[i * dy] ? 1 : 0;
+  return elementwise("lt", [a, b], (v) => (v[0] < v[1] ? 1 : 0), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x < y ? 1 : 0);
+      else for (let i = 0; i < out.length; i++) out[i] = x < y[i] ? 1 : 0;
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] < y ? 1 : 0;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] < y[i] ? 1 : 0;
+    }
   });
 }
 
 /** Elementwise a <= b as 1/0. */
 export function le(a: FieldLike, b: FieldLike): Field {
-  return elementwise("le", [a, b], (v) => (v[0] <= v[1] ? 1 : 0), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] <= y[i * dy] ? 1 : 0;
+  return elementwise("le", [a, b], (v) => (v[0] <= v[1] ? 1 : 0), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x <= y ? 1 : 0);
+      else for (let i = 0; i < out.length; i++) out[i] = x <= y[i] ? 1 : 0;
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] <= y ? 1 : 0;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] <= y[i] ? 1 : 0;
+    }
   });
 }
 
 /** Elementwise a > b as 1/0. */
 export function gt(a: FieldLike, b: FieldLike): Field {
-  return elementwise("gt", [a, b], (v) => (v[0] > v[1] ? 1 : 0), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] > y[i * dy] ? 1 : 0;
+  return elementwise("gt", [a, b], (v) => (v[0] > v[1] ? 1 : 0), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x > y ? 1 : 0);
+      else for (let i = 0; i < out.length; i++) out[i] = x > y[i] ? 1 : 0;
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] > y ? 1 : 0;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] > y[i] ? 1 : 0;
+    }
   });
 }
 
 /** Elementwise a >= b as 1/0. */
 export function ge(a: FieldLike, b: FieldLike): Field {
-  return elementwise("ge", [a, b], (v) => (v[0] >= v[1] ? 1 : 0), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] >= y[i * dy] ? 1 : 0;
+  return elementwise("ge", [a, b], (v) => (v[0] >= v[1] ? 1 : 0), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x >= y ? 1 : 0);
+      else for (let i = 0; i < out.length; i++) out[i] = x >= y[i] ? 1 : 0;
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] >= y ? 1 : 0;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] >= y[i] ? 1 : 0;
+    }
   });
 }
 
 /** Elementwise exact equality as 1/0. */
 export function eq(a: FieldLike, b: FieldLike): Field {
-  return elementwise("eq", [a, b], (v) => (v[0] === v[1] ? 1 : 0), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] === y[i * dy] ? 1 : 0;
+  return elementwise("eq", [a, b], (v) => (v[0] === v[1] ? 1 : 0), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x === y ? 1 : 0);
+      else for (let i = 0; i < out.length; i++) out[i] = x === y[i] ? 1 : 0;
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] === y ? 1 : 0;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] === y[i] ? 1 : 0;
+    }
   });
 }
 
@@ -583,8 +676,15 @@ export function eq(a: FieldLike, b: FieldLike): Field {
  * `gt(abs(sub(a, b)), epsilon)` when you meant approximate.
  */
 export function ne(a: FieldLike, b: FieldLike): Field {
-  return elementwise("ne", [a, b], (v) => (v[0] !== v[1] ? 1 : 0), (x, y, out, dx, dy) => {
-    for (let i = 0; i < out.length; i++) out[i] = x[i * dx] !== y[i * dy] ? 1 : 0;
+  return elementwise("ne", [a, b], (v) => (v[0] !== v[1] ? 1 : 0), (x, y, out) => {
+    if (typeof x === "number") {
+      if (typeof y === "number") out.fill(x !== y ? 1 : 0);
+      else for (let i = 0; i < out.length; i++) out[i] = x !== y[i] ? 1 : 0;
+    } else if (typeof y === "number") {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] !== y ? 1 : 0;
+    } else {
+      for (let i = 0; i < out.length; i++) out[i] = x[i] !== y[i] ? 1 : 0;
+    }
   });
 }
 

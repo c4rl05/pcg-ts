@@ -44,7 +44,8 @@ export function constant(value: number | readonly number[]): Field {
     }
     return { data, tupleSize: ts };
   });
-  if (ts === 1) scalarLiterals.set(field, { data: new Float32Array(values), tupleSize: 1 });
+  // Match the f32 column store without rounding the authored key or spec.
+  if (ts === 1) scalarLiterals.set(field, Math.fround(values[0]));
   // The grammar's `constant` takes a finite number or a non-empty array
   // of finite numbers; this constructor accepts NaN/±Infinity too, and a
   // spec carrying one would be rejected by `fieldFromJson`.
