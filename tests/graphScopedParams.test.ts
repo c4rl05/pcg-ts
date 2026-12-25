@@ -12,6 +12,7 @@
  * cannot see, because the reader would look right either way.
  */
 import { describe, expect, it } from "vitest";
+import { paramScan } from "../src/graph/paramScan.js";
 import {
   type Geometry,
   Graph,
@@ -109,6 +110,24 @@ describe("a graph-scoped param is the literal it stands for", () => {
 });
 
 describe("setGraphParam", () => {
+  it("retains authored readers across rebinds and invalidates them when a slot changes", async () => {
+    const graph = deserializeGraph(JSON.parse(graphText({ declared: true })));
+    const initial = paramScan(graph);
+    for (const lift of [3, 7, 2]) {
+      graph.setGraphParam("lift", lift);
+      expect(paramScan(graph).refs).toBe(initial.refs);
+      expect(paramScan(graph).version).toBe(graph.version);
+      const literal = deserializeGraph(JSON.parse(graphText({ declared: false, lift })));
+      expect(await positions(graph)).toEqual(await positions(literal));
+    }
+    const a = { id: "dunesA" } as NodeHandle<{ translate: number[] }>;
+    graph.setParam(a, "translate", [1, 0, 0]);
+    graph.setGraphParam("lift", 4);
+    expect(paramScan(graph).refs.map(ref => ref.node)).toEqual(["dunesB"]);
+    expect(graph.getParams(a).translate).toEqual([1, 0, 0]);
+    expect(await positions(graph)).toEqual(await positions(deserializeGraph(serializeGraph(graph))));
+  });
+
   it("moves every reader and cooks the new value", async () => {
     const graph = deserializeGraph(JSON.parse(graphText({ declared: true })));
     const before = await positions(graph);

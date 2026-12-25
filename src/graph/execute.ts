@@ -23,7 +23,7 @@ import {
   type GeometryItem,
 } from "./data.js";
 import { deferredSources } from "./deferred.js";
-import { cpuPlan, cpuStep } from "./cpuPlan.js";
+import { cpuPlan, cpuStep, reuseCpuHit } from "./cpuPlan.js";
 import { CookCancelledError, GraphCycleError, GraphValidationError, NodeExecutionError } from "./errors.js";
 import { deriveNodeSeed, type Graph, type NodeState, type OutputDecl } from "./graph.js";
 import { isDataItemValue, isSettled, settledHash } from "./paramValue.js";
@@ -1098,6 +1098,10 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
   const decls = selectOutputs(graph, opts.outputs);
   const plan = gpu === undefined ? cpuPlan(graph, decls, topoOrder) : undefined;
   const order = plan?.order ?? topoOrder(graph, decls);
+  // A proven CPU hit needs neither a per-node timer nor an async boundary.
+  // Keep the original scheduling points when a caller can observe them.
+  const fastPlan = plan?.steps && !tripwire && !onNodeDone && !signal && budgetMs === undefined
+    ? plan : undefined;
 
   // Device-resident runs exist only when the resolver implements both
   // optional run methods; otherwise (including CPU-only cooks, and any
@@ -1566,6 +1570,10 @@ async function cookRun(graph: Graph, opts: CookOptions): Promise<CookResult> {
   const outputs: Record<string, DataCollection> = {};
   try {
     for (const id of order) {
+      if (fastPlan && reuseCpuHit(graph, fastPlan, id)) {
+        stats.cached++;
+        continue;
+      }
       checkCancelled();
       if (handled !== undefined && handled.has(id)) continue;
       const run = runsByFirst?.get(id);

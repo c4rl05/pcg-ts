@@ -113,7 +113,7 @@ const ROOT_SURFACE = [
   // published copy is docs/graph.schema.json.
   "graphJsonSchema",
   "hasNodeType", "hasRegisteredSubgraph", "hashCombine", "hashFloat", "hashString",
-  "index",
+  "immutableParamArray", "index",
   // Which wrapper a registered recipe was written for, read off its
   // reserved exposed-pin names. Public because building a node around a
   // registered recipe is something outside code does, and the recipe

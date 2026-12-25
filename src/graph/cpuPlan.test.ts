@@ -3,6 +3,7 @@ import { CpuStep } from "./cpuPlan.js";
 import { makeValueItem, type DataCollection } from "./data.js";
 import { cook } from "./execute.js";
 import { Graph } from "./graph.js";
+import { immutableParamArray } from "./paramValue.js";
 import { defineNode } from "./node.js";
 import { counterNode, mergeNode } from "./testNodes.js";
 import { subgraphNode } from "./subgraph.js";
@@ -17,6 +18,55 @@ async function warm(g: Graph) {
 }
 
 describe("persistent CPU plans", () => {
+  it("owns flat snapshots, preserves signed zero and tracks adjacent mutable values", async () => {
+    const source = [-0, 2];
+    const data = immutableParamArray(source);
+    source[0] = 9;
+    expect(data[0]).toBe(-0);
+    expect(Object.isFrozen(data)).toBe(true);
+    expect(immutableParamArray(data)).toBe(data);
+    expect(() => immutableParamArray([[1]] as unknown as number[])).toThrow(TypeError);
+    const labels = ["a"];
+    const g = new Graph();
+    const h = g.add(defineNode({
+      type: "snapshot", inputs: [], outputs: [{ name: "out", kind: "value" }],
+      defaultParams: { data, labels },
+      execute: ({ params }) => ({ out: [makeValueItem(params.data[0]), makeValueItem(params.labels[0])] }),
+    }));
+    g.output(h, "out", "res");
+    await warm(g);
+    expect(values((await cook(g)).outputs.res)).toEqual([-0, "a"]);
+    labels[0] = "b";
+    expect(values((await cook(g)).outputs.res)).toEqual([-0, "b"]);
+    g.setParam(h, "data", immutableParamArray([0, 2]));
+    expect(values((await cook(g)).outputs.res)).toEqual([0, "b"]);
+    g.setParam(h, "data", source);
+    await warm(g);
+    source[0] = 7;
+    expect(values((await cook(g)).outputs.res)).toEqual([7, "b"]);
+  });
+
+  it("bypasses async hit processing only on unobserved CPU cooks", async () => {
+    const g = new Graph();
+    const h = g.add(counterNode(1).def);
+    g.output(h, "out", "res");
+    await warm(g);
+    const parameters = vi.spyOn(CpuStep.prototype, "parameters");
+    try {
+      expect((await cook(g, { tripwire: false })).stats.cached).toBe(1);
+      expect(parameters).not.toHaveBeenCalled();
+      const progress = vi.fn();
+      await cook(g, { onNodeDone: progress });
+      expect(progress).toHaveBeenCalledWith(expect.objectContaining({ cached: true }));
+      await cook(g, { budgetMs: 10 });
+      await cook(g, { signal: new AbortController().signal });
+      await cook(g, { tripwire: "node" });
+      expect(parameters).toHaveBeenCalledTimes(4);
+    } finally {
+      parameters.mockRestore();
+    }
+  });
+
   it("prepares lazily and preserves progress, ordering and tripwire on proven hits", async () => {
     const g = new Graph();
     const a = g.add(counterNode(1).def, {}, "a");

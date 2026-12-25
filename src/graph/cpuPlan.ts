@@ -1,6 +1,6 @@
 import { isField } from "../fields/index.js";
 import type { Graph, NodeCache, NodeState, OutputDecl } from "./graph.js";
-import { isSettled } from "./paramValue.js";
+import { isImmutableParamArray, isSettled } from "./paramValue.js";
 
 // Keep only the most recent output selection. Graph.version also changes
 // on seed and parameter edits, which do not affect traversal or wiring.
@@ -70,7 +70,7 @@ function unchanged({ source, snapshot, numeric }: ArrayCheck): boolean {
 }
 
 function immutable(value: object): boolean {
-  return isField(value) || isSettled(value);
+  return isField(value) || isSettled(value) || isImmutableParamArray(value);
 }
 
 function parameterChecks(params: NodeState["params"]): ArrayCheck[] | undefined {
@@ -116,6 +116,11 @@ export class CpuStep {
     return signature;
   }
 
+  /** Check dependencies first so a miss need not walk large arrays twice. */
+  canReuse(cache: NodeCache, seed: number): boolean {
+    return this.matches(cache, seed, "") && this.checks?.every(unchanged) === true;
+  }
+
   matches(cache: NodeCache, seed: number, extra: string): boolean {
     if (this.revision === undefined || this.seed !== seed || this.extra !== extra ||
         this.revision !== tokens.get(cache)) return false;
@@ -138,6 +143,18 @@ export class CpuStep {
     this.extra = extra;
     this.revision = token(cache);
   }
+}
+
+export function reuseCpuHit(graph: Graph, plan: CpuPlan, id: string): boolean {
+  if (plans.get(graph) !== plan) return false;
+  const step = plan.steps?.get(id);
+  if (!step) return false;
+  const node = graph.require(id);
+  if (node.def.memoKey || !node.cache || node.cache.volatile || !step.canReuse(node.cache, graph.seed)) {
+    return false;
+  }
+  node.dirty = false;
+  return true;
 }
 
 export function cpuStep(graph: Graph, plan: CpuPlan, id: string): CpuStep | undefined {

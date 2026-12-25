@@ -15,7 +15,7 @@ import { suggestNames } from "../diagnostics/didYouMean.js";
 import type { JsonValue } from "../diagnostics/index.js";
 import { GraphCycleError, GraphValidationError } from "./errors.js";
 import type { NodeDef, PinDef } from "./node.js";
-import { paramScan, refLabel } from "./paramScan.js";
+import { paramScan, refLabel, retainParamScan } from "./paramScan.js";
 import { defParamSchemas } from "./paramSchemaLink.js";
 import {
   canonicalEnumValue,
@@ -610,6 +610,9 @@ export class Graph {
         rebuilt as never,
       );
     }
+    // A direct target can replace a field slot entirely. Only field-only
+    // edits preserve the set of references, and only after every write succeeds.
+    if (!next.targets?.length) retainParamScan(this, scan);
   }
 
   /**

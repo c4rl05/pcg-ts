@@ -25,6 +25,7 @@ import {
   component,
   connectByIndex,
   copyToPoints,
+  immutableParamArray,
   index,
   lerp,
   meshPrimitive,
@@ -169,10 +170,10 @@ export function pointTable(
   return g.add(
     pointList,
     {
-      positions: flat(at),
+      positions: immutableParamArray(flat(at)),
       columnNames: list.map(([name]) => name),
       columnTypes: list.map(([, [type]]) => type),
-      columnValues: list.flatMap(([, [, values]]) => flat(values)),
+      columnValues: immutableParamArray(list.flatMap(([, [, values]]) => flat(values))),
     },
     id,
   );

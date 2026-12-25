@@ -6,6 +6,31 @@
 import type { DataItem } from "./data.js";
 import type { ParamValue } from "./params.js";
 
+const immutableArrays = new WeakSet<object>();
+
+/**
+ * Copy a flat parameter array into an immutable snapshot. Repeated CPU
+ * cooks can reuse its signature without comparing every element. Pass a
+ * new snapshot to graph.setParam to change it. The original stays writable.
+ */
+export function immutableParamArray<T extends number | string | boolean>(
+  values: readonly T[],
+): readonly T[] {
+  if (immutableArrays.has(values)) return values;
+  const copy = Array.from(values);
+  for (const item of copy) {
+    if (typeof item !== "number" && typeof item !== "string" && typeof item !== "boolean") {
+      throw new TypeError("immutableParamArray expects numbers, strings or booleans");
+    }
+  }
+  immutableArrays.add(copy);
+  return Object.freeze(copy);
+}
+
+export function isImmutableParamArray(value: object): boolean {
+  return immutableArrays.has(value);
+}
+
 export function isDataItemValue(v: object): v is DataItem {
   const it = v as { kind?: unknown; rev?: unknown };
   return (

@@ -1,4 +1,5 @@
 export * from "./errors.js";
+export { immutableParamArray } from "./paramValue.js";
 // Named rather than `export *`: data.js also exports three things the
 // package must not promise, and each fails a different way if a caller
 // takes it up.

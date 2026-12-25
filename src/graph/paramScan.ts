@@ -66,6 +66,15 @@ export interface ParamScan {
 
 const scans = new WeakMap<Graph, ParamScan>();
 
+/** A successful field-only rebind substitutes values but preserves the
+ * authored specs, including inline defaults and names of other readers.
+ * Keep the old scan immutable for callers still holding that version. */
+export function retainParamScan(graph: Graph, scan: ParamScan): void {
+  if (scan.version !== graph.version && scans.get(graph) === scan) {
+    scans.set(graph, { ...scan, version: graph.version });
+  }
+}
+
 /**
  * What `graph` reads by name, computed once per edit of it.
  *
