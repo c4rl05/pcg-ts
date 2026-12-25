@@ -1514,8 +1514,8 @@ export interface PolylineWalk {
  * Which points each polyline visits, in order — the part of
  * {@link polylineArcTables} that does not measure anything.
  *
- * Split out because arc length is not free: the full table allocates four
- * Float64Arrays per polyline and takes a square root per segment, and a
+ * Split out because arc length is not free: the full table stores eight
+ * doubles per segment and takes a square root per segment, and a
  * node that only walks the topology pays all of it for nothing. `pathScan`
  * is exactly that node — it accumulates one add per component and reads no
  * distance at all — so on a long path the measuring it did not ask for
@@ -1535,12 +1535,22 @@ export function polylineWalks(
   const counts = geo.primVertexCount;
   const primType = geo.attrs.primitive.get(PRIMTYPE_ATTR);
   const walks: PolylineWalk[] = [];
+  // Own the indices even when source primitives overlap or the caller
+  // replaces topology. Each walk gets a disjoint span of the snapshot.
+  const include = (p: number) =>
+    counts[p] >= 2 && (!primType || primType.getString(p) === "polyline");
+  let total = 0;
   for (let p = 0; p < geo.primitiveCount; p++) {
+    if (include(p)) total += counts[p];
+  }
+  const indices = new Uint32Array(total);
+  let offset = 0;
+  for (let p = 0; p < geo.primitiveCount; p++) {
+    if (!include(p)) continue;
     const nv = counts[p];
-    if (nv < 2) continue;
-    if (primType && primType.getString(p) !== "polyline") continue;
     const v0 = starts[p];
-    const points = new Uint32Array(nv);
+    const points = indices.subarray(offset, offset + nv);
+    offset += nv;
     for (let k = 0; k < nv; k++) points[k] = v2p[v0 + k];
     walks.push({ prim: p, points, closed: v2p[v0] === v2p[v0 + nv - 1] });
   }
@@ -1594,14 +1604,24 @@ export function polylineArcTables(
   const pd = P.data;
   const ps = P.tupleSize;
   const tables: PolylineArcTable[] = [];
-  for (const walk of polylineWalks(geo, nodeType, onEmpty)) {
+  const walks = polylineWalks(geo, nodeType, onEmpty);
+  const segments = walks.reduce((sum, walk) => sum + walk.points.length - 1, 0);
+  // A sweep can cache cumulative lengths. Keep them separate so the
+  // cache never pins the transient segment coordinates and lengths.
+  const scratch = new Float64Array(segments * 7);
+  const distances = new Float64Array(segments + walks.length);
+  let offset = 0;
+  let distanceOffset = 0;
+  for (const walk of walks) {
     const { prim: p, points, closed } = walk;
     const nv = points.length;
     const nSeg = nv - 1;
-    const segStart = new Float64Array(nSeg * 3);
-    const segDir = new Float64Array(nSeg * 3);
-    const segLen = new Float64Array(nSeg);
-    const cum = new Float64Array(nSeg + 1);
+    const segStart = scratch.subarray(offset, offset + 3 * nSeg);
+    const segDir = scratch.subarray(offset + 3 * nSeg, offset + 6 * nSeg);
+    const segLen = scratch.subarray(offset + 6 * nSeg, offset + 7 * nSeg);
+    offset += 7 * nSeg;
+    const cum = distances.subarray(distanceOffset, distanceOffset + nv);
+    distanceOffset += nv;
     for (let k = 0; k < nSeg; k++) {
       const a = points[k] * ps;
       const b = points[k + 1] * ps;

@@ -469,9 +469,12 @@ interface SegmentDirs {
 
 function segmentDirs(table: PolylineArcTable): SegmentDirs {
   const nSeg = table.segLen.length;
-  const dir = new Float64Array(nSeg * 3);
-  const fwd = new Int32Array(nSeg);
-  const bwd = new Int32Array(nSeg);
+  // The three arrays have identical lifetimes. Put doubles first for
+  // alignment, followed by the two signed lookups (including -1).
+  const storage = new Float64Array(nSeg * 4);
+  const dir = storage.subarray(0, nSeg * 3);
+  const fwd = new Int32Array(storage.buffer, dir.byteLength, nSeg);
+  const bwd = new Int32Array(storage.buffer, dir.byteLength + fwd.byteLength, nSeg);
   for (let k = 0; k < nSeg; k++) {
     const len = table.segLen[k];
     if (len === 0) continue;
@@ -891,7 +894,10 @@ export const sweepProfile = standardNode<
     if (!paths && layouts.length) {
       // Keep only what later sweeps read. The arc builder's start, delta
       // and length arrays can go once we have directions and distances.
-      const bytes = src.vertexCount * 44 + layouts.length * 512;
+      // Shared index and distance buffers include skipped degenerate
+      // walks. Charge both once, even for overlapping primitive ranges.
+      let bytes = layouts[0].table.points.buffer.byteLength + layouts[0].table.cum.buffer.byteLength;
+      for (const layout of layouts) bytes += layout.dirs.dir.buffer.byteLength + 512;
       sweepPaths.remember(input, bytes, () => layouts.map(({ table, dirs }) => {
         const { points, cum, closed, prim, length } = table;
         return { table: { points, cum, closed, prim, length }, dirs };

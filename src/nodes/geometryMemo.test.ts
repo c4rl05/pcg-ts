@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { isColumnShared } from "../data/derive.js";
+import { setPolylineTopology } from "../data/geometry.js";
+import { pointIdentities } from "../data/identity.js";
+import { hashCombine, hashFloat } from "../random/hash.js";
+import { polylineArcTables } from "./util.js";
 import { createPolyline, type Geometry } from "../data/index.js";
 import { type GeometryItem, makeGeometryItem } from "../graph/index.js";
 import { encodeOutputs } from "../worker/protocol.js";
@@ -23,6 +27,69 @@ async function sweep(item: GeometryItem, params: Partial<SweepProfileParams> = {
 }
 
 describe("geometry preparation", () => {
+  it("matches the complete axis hash bit for bit for broadcast and vector amounts", async () => {
+    const geo = path();
+    geo.attrs.point.add("seed", "u32").writable().set([0, 13, 0xffffffff]);
+    const item = makeGeometryItem(geo);
+    const ids = pointIdentities(geo, "jitterPoints");
+    const before = snapshotGeometry(geo);
+    for (const [nodeSeed, seed, amount] of [
+      [0, 0, 0.25], [1, 0xffffffff, [0.125, -2, 0]], [0xffffffff, 0, 1], [7, 42, [2, 1, 3]],
+    ] as const) {
+      const expected = Float32Array.from(geo.attrs.point.require("P").data.subarray(0, ids.length * 3));
+      for (let i = 0; i < ids.length; i++) {
+        for (let k = 0; k < 3; k++) {
+          const hash = hashCombine(hashCombine(nodeSeed, seed), ids[i], k);
+          expected[i * 3 + k] += (hashFloat(hash) * 2 - 1) * (typeof amount === "number" ? amount : amount[k]);
+        }
+      }
+      const out = firstGeo((await runNode(jitterPoints, { seed, amount }, { in: [item] }, nodeSeed)).out);
+      expect(out.attrs.point.require("P").data).toEqual(expected);
+      out.attrs.point.require("P").writable().fill(0);
+      expect(snapshotGeometry(geo)).toEqual(before);
+    }
+  });
+
+  it("packs overlapping walks into disjoint snapshots and separates retained distances from scratch", () => {
+    const geo = path();
+    setPolylineTopology(geo, [0, 1, 1, 2, 0], [0, 1, 2], [5, 2, 3]);
+    const [a, b, c] = polylineArcTables(geo, "test");
+    expect(a.closed).toBe(true);
+    expect([...a.cum]).toEqual([0, 1, 1, 2, 2 + Math.SQRT2]);
+    expect([...b.cum]).toEqual([0, 0]);
+    expect([...c.cum]).toEqual([0, 1, 1 + Math.SQRT2]);
+    expect(a.points.buffer).toBe(c.points.buffer);
+    expect(a.points.buffer).not.toBe(geo.vertexToPoint.buffer);
+    expect(a.segStart.buffer).toBe(c.segLen.buffer);
+    expect(a.cum.buffer).toBe(c.cum.buffer);
+    expect(a.cum.buffer).not.toBe(a.segStart.buffer);
+    for (const view of [a.points, a.cum, a.segStart, a.segDir, a.segLen]) view.fill(99);
+    expect([...c.points]).toEqual([1, 2, 0]);
+    expect([...c.segStart]).toEqual([1, 0, 0, 1, 1, 0]);
+    expect([...c.segDir]).toEqual([0, 1, 0, -1, -1, 0]);
+    expect([...c.segLen]).toEqual([1, Math.SQRT2]);
+    expect([...c.cum]).toEqual([0, 1, 1 + Math.SQRT2]);
+    expect([...geo.vertexToPoint]).toEqual([0, 1, 1, 2, 0]);
+    expect(polylineArcTables(geo, "test")[0].points.buffer).not.toBe(a.points.buffer);
+  });
+
+  it("invalidates packed sweep directions after degenerate paths and connectivity change", async () => {
+    const geo = path();
+    setPolylineTopology(geo, [0, 0, 1, 1, 2, 0], [0, 1, 3], [2, 4, 3]);
+    const item = makeGeometryItem(geo);
+    const held = await sweep(item);
+    const before = snapshotGeometry(held);
+    await sweep(item);
+    expect(snapshotGeometry(await sweep(item))).toEqual(before);
+    setPolylineTopology(geo, [0, 2, 1, 0], [0, 2], [2, 2]);
+    const fresh = path();
+    setPolylineTopology(fresh, [0, 2, 1, 0], [0, 2], [2, 2]);
+    const expected = snapshotGeometry(await sweep(makeGeometryItem(fresh)));
+    expect(expected).not.toEqual(before);
+    expect(snapshotGeometry(await sweep(makeGeometryItem(geo)))).toEqual(expected);
+    expect(snapshotGeometry(held)).toEqual(before);
+  });
+
   it("admits on a second matching use, bypasses oversized entries and evicts at the budget", () => {
     const memo = new GeometryMemo<number>(8);
     const a = makeGeometryItem(path());

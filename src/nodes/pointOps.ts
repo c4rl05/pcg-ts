@@ -21,7 +21,7 @@ import { pointIdentities } from "../data/identity.js";
 import { GeometryMemo } from "./geometryMemo.js";
 import { deriveGeometry } from "../data/derive.js";
 import { type GeometryItem, makeGeometryItem } from "../graph/index.js";
-import { hashCombine, hashFloat } from "../random/index.js";
+import { hashCombine, hashFinalize, hashFloat, hashMix, hashSeed } from "../random/hash.js";
 import { standardNode } from "./registry.js";
 import { isField, type Column } from "../fields/index.js";
 import { canonicalOneOf } from "../diagnostics/canonical.js";
@@ -240,10 +240,16 @@ export const jitterPoints = standardNode<
     const cached = jitterIdentities.get(input);
     const ident = cached ?? pointIdentities(geo, "jitterPoints");
     if (!cached) jitterIdentities.remember(input, ident.byteLength, () => ident);
+    // hashCombine(seed, identity, axis) has the same first two rounds
+    // for all three axes. Only the incoming identity survives a reroll.
+    const prefix = hashMix(hashSeed(3), seed);
+    const values = amount.data;
+    const stride = amount.tupleSize;
     for (let i = 0; i < n; i++) {
+      const h = hashMix(prefix, ident[i]);
       for (let k = 0; k < 3; k++) {
-        pd[i * ps + k] +=
-          (hashFloat(hashCombine(seed, ident[i], k)) * 2 - 1) * readComp(amount, i, k);
+        const scale = values[stride === 1 ? i : i * stride + k];
+        pd[i * ps + k] += (hashFloat(hashFinalize(hashMix(h, k))) * 2 - 1) * scale;
       }
     }
     return { out: [makeGeometryItem(geo)] };
